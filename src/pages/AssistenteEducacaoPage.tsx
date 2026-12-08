@@ -14,9 +14,17 @@ import {
 import { calcularProjecaoMultiMeses, calcularSaldosContas } from '../domain/cashflow';
 import { formatarCompetenciaBR } from '../domain/date';
 import { Badge, Card, MoneyText } from '../components/ui/Primitives';
+import { AssistantPageGuide } from '../components/ui/AssistantPageGuide';
 
 export const AssistenteEducacaoPage: React.FC = () => {
-  const { estado, competenciaSelecionada, setRota, setModalRevisaoAberto } = useApp();
+  const {
+    estado,
+    competenciaSelecionada,
+    setRota,
+    setModalRevisaoAberto,
+    abrirEntrevistaGuiada,
+  } = useApp();
+  const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
   const [aba, setAba] = useState<'assistente' | 'educacao' | 'relatorio'>('assistente');
   const [termoAberto, setTermoAberto] = useState<string | null>(GLOSSARIO_FINANCEIRO[0].id);
 
@@ -29,15 +37,38 @@ export const AssistenteEducacaoPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <AssistantPageGuide
+        selo="Assistente • Dúvidas e Dicas"
+        tom="padrao"
+        titulo="Aqui estão as explicações simples sobre suas finanças, sem termos difíceis."
+        resumo="Veja o que o aplicativo identificou nos seus números, tire dúvidas no dicionário fácil ou gere um resumo limpo para salvar ou imprimir."
+        acaoPrincipal={{
+          rotulo: 'Responder perguntas na entrevista guiada',
+          onClick: () => void abrirEntrevistaGuiada(),
+        }}
+      />
+
       <div
         className="inline-flex flex-wrap p-1 rounded-xl gap-1"
         style={{ backgroundColor: 'var(--color-surface-muted)' }}
         role="tablist"
       >
         {[
-          { id: 'assistente' as const, label: 'Assistente por regras', icon: Compass },
-          { id: 'educacao' as const, label: 'Educação contextual', icon: BookOpen },
-          { id: 'relatorio' as const, label: 'Relatório executivo', icon: FileSpreadsheet },
+          {
+            id: 'assistente' as const,
+            label: modoAssistente ? 'O que percebi nas contas' : 'Assistente por regras',
+            icon: Compass,
+          },
+          {
+            id: 'educacao' as const,
+            label: modoAssistente ? 'Dicionário fácil' : 'Educação contextual',
+            icon: BookOpen,
+          },
+          {
+            id: 'relatorio' as const,
+            label: modoAssistente ? 'Resumo para imprimir' : 'Relatório executivo',
+            icon: FileSpreadsheet,
+          },
         ].map((tab) => {
           const Icon = tab.icon;
           const ativo = aba === tab.id;

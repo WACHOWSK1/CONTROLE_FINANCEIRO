@@ -166,3 +166,12 @@ export function centavosParaInput(centavos: Centavos | null | undefined): string
     maximumFractionDigits: 2,
   });
 }
+
+/**
+ * Masks any BRL currency amount embedded inside prose strings when Privacy Mode is active
+ * (e.g. "Faltam R$ 50,00" -> "Faltam R$ •••••").
+ */
+export function mascararTextoSePrivado(texto: string, privacidade: boolean): string {
+  if (!privacidade) return texto;
+  return texto.replace(/[+\-\u2212]?R\$\s*[+\-\u2212]?[\d.]+,\d{2}/g, 'R$ •••••');
+}

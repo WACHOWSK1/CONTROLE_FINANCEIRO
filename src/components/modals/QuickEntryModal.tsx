@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
@@ -66,8 +66,15 @@ export const QuickEntryModal: React.FC = () => {
   const [jaIncluidaNaRef, setJaIncluidaNaRef] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
+  const abertoAntesRef = useRef(false);
   useEffect(() => {
-    if (!modalRegistroAberto) return;
+    if (!modalRegistroAberto) {
+      abertoAntesRef.current = false;
+      return;
+    }
+    if (abertoAntesRef.current) return;
+    abertoAntesRef.current = true;
+
     setTipo(tipoRegistroInicial);
     setValorStr('');
     setValorCentavos(null);
@@ -76,6 +83,9 @@ export const QuickEntryModal: React.FC = () => {
     setJaIncluidaNaRef(false);
     setData(estado.dataReferenciaHoje);
     setErro(null);
+    setContaId(
+      estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ?? estado.contas[0]?.id ?? 'principal',
+    );
     setCategoriaId(estado.preferencias.ultimaCategoriaId ?? estado.categorias[0]?.id ?? '');
     const prefMeio = estado.preferencias.ultimoMeioPagamento;
     if (

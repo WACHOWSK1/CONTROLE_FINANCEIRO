@@ -321,11 +321,15 @@ export const GlossaryTooltip: React.FC<{
 
   useEffect(() => {
     if (!aberto) return;
+    const unlock = lockBodyScroll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setAberto(false);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      unlock();
+      window.removeEventListener('keydown', onKey);
+    };
   }, [aberto]);
 
   if (!termo) return null;
@@ -354,7 +358,7 @@ export const GlossaryTooltip: React.FC<{
             role="dialog"
             aria-modal="true"
             aria-label={termo.termo}
-            className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-2xl p-5 pb-safe text-left block"
+            className="w-full sm:max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-2xl p-5 pb-safe text-left block"
             style={{
               backgroundColor: 'var(--color-surface)',
               border: '1px solid var(--color-border-strong)',
@@ -408,6 +412,25 @@ export const GlossaryTooltip: React.FC<{
 // Accessible Modal / Material Design 3 Responsive Bottom Sheet
 // ============================================================================
 
+// Reference-counted body scroll lock prevents overlapping modals from ever leaving body permanently locked!
+let activeScrollLocks = 0;
+
+function lockBodyScroll(): () => void {
+  activeScrollLocks += 1;
+  if (activeScrollLocks === 1) {
+    document.body.style.overflow = 'hidden';
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    activeScrollLocks = Math.max(0, activeScrollLocks - 1);
+    if (activeScrollLocks === 0) {
+      document.body.style.overflow = '';
+    }
+  };
+}
+
 export const Modal: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -421,14 +444,13 @@ export const Modal: React.FC<{
 
   useEffect(() => {
     if (!open) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlock = lockBodyScroll();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => {
-      document.body.style.overflow = prev;
+      unlock();
       window.removeEventListener('keydown', onKey);
     };
   }, [open, onClose]);
@@ -498,7 +520,10 @@ export const Modal: React.FC<{
           </button>
         </div>
 
-        <div className={`p-4 sm:p-5 overflow-y-auto flex-1 ${footer ? '' : 'pb-safe'}`}>
+        <div
+          className={`p-4 sm:p-5 overflow-y-auto overscroll-contain flex-1 min-h-0 touch-pan-y ${footer ? '' : 'pb-safe'}`}
+          style={{ WebkitOverflowScrolling: 'touch' }}
+        >
           {children}
         </div>
 

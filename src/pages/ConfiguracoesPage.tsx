@@ -9,10 +9,12 @@ import {
   FlaskConical,
   HardDrive,
   Laptop,
+  MessageSquareText,
   Monitor,
   Moon,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
@@ -35,6 +37,8 @@ export const ConfiguracoesPage: React.FC = () => {
     apagarTodosOsDados,
     entrarModoDemo,
     sairModoDemo,
+    abrirEntrevistaGuiada,
+    alternarModoRecuperacao,
     podeInstalarPWA,
     appInstaladoStandalone,
     dispararInstalacaoPWA,
@@ -104,6 +108,55 @@ export const ConfiguracoesPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      {/* App-Wide Assistant Mode Master Switch */}
+      <Card padding="lg" className="space-y-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <span
+              className="w-10 h-10 rounded-2xl inline-flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: estado.planejamento.modoRecuperacaoAtivo
+                  ? 'var(--color-primary-subtle)'
+                  : 'var(--color-surface-muted)',
+                color: estado.planejamento.modoRecuperacaoAtivo
+                  ? 'var(--color-primary)'
+                  : 'var(--color-text-secondary)',
+              }}
+            >
+              <Sparkles className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display font-bold text-base">
+                  Modo Assistente em todo o aplicativo
+                </h2>
+                <Badge variant={estado.planejamento.modoRecuperacaoAtivo ? 'positivo' : 'neutro'}>
+                  {estado.planejamento.modoRecuperacaoAtivo ? 'Ativado' : 'Desativado (Completo)'}
+                </Badge>
+              </div>
+              <p className="text-xs sm:text-sm mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                {estado.planejamento.modoRecuperacaoAtivo
+                  ? 'Todas as telas usam linguagem simples, mostram um guia no topo dizendo o que fazer e recolhem gráficos avançados para facilitar o uso.'
+                  : 'Você está no Painel Completo: todos os gráficos, tabelas comparativas e ferramentas técnicas aparecem abertos diretamente em todas as telas.'}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={alternarModoRecuperacao}
+            aria-pressed={estado.planejamento.modoRecuperacaoAtivo}
+            className={`btn-base btn-sm shrink-0 w-full sm:w-auto ${
+              estado.planejamento.modoRecuperacaoAtivo ? 'btn-secondary' : 'btn-primary'
+            }`}
+          >
+            {estado.planejamento.modoRecuperacaoAtivo
+              ? 'Desativar assistente (Painel Completo)'
+              : 'Ativar Modo Assistente'}
+          </button>
+        </div>
+      </Card>
+
       {/* Privacy & Storage Transparency Banner (Section 19) */}
       <AlertBanner
         severity="info"
@@ -296,6 +349,23 @@ export const ConfiguracoesPage: React.FC = () => {
             >
               {privacidade ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               {privacidade ? 'Oculto' : 'Visível'}
+            </button>
+          </div>
+
+          <div className="surface-subtle p-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-semibold text-sm">Entrevista guiada de configuração</p>
+              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                Responda perguntas simples de múltipla escolha para completar pendências ou mudar o estilo do painel.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void abrirEntrevistaGuiada()}
+              className="btn-base btn-sm btn-primary shrink-0"
+            >
+              <MessageSquareText className="w-4 h-4" />
+              Abrir entrevista
             </button>
           </div>
         </Card>

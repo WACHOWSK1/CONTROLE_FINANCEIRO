@@ -2,6 +2,7 @@ import React from 'react';
 import { AppProvider, useApp } from './state/AppContext';
 import { AppShell } from './components/layout/AppShell';
 import { OnboardingPage } from './pages/OnboardingPage';
+import { PostImportInterviewPage } from './pages/PostImportInterviewPage';
 import { HojePage } from './pages/HojePage';
 import { CalendarioPage } from './pages/CalendarioPage';
 import { CartoesPage } from './pages/CartoesPage';
@@ -40,6 +41,8 @@ const AppRouter: React.FC = () => {
     <>
       {!estado.inicializado ? (
         <OnboardingPage />
+      ) : !estado.entrevistaConcluida ? (
+        <PostImportInterviewPage />
       ) : (
         <AppShell>
           {rota === 'hoje' && <HojePage />}

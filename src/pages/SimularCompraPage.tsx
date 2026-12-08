@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ShoppingBag } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { simularCompraCabeComprar } from '../domain/cashflow';
@@ -13,6 +13,7 @@ import {
   MoneyInput,
   MoneyText,
 } from '../components/ui/Primitives';
+import { AssistantPageGuide } from '../components/ui/AssistantPageGuide';
 
 export const SimularCompraPage: React.FC = () => {
   const { estado, competenciaSelecionada, atualizarEstado, setRota } = useApp();
@@ -29,6 +30,20 @@ export const SimularCompraPage: React.FC = () => {
   const [categoriaId, setCategoriaId] = useState(
     estado.categorias.find((c) => c.id === 'outros')?.id ?? estado.categorias[0]?.id ?? '',
   );
+
+  // Keep selected card and first month synchronized if cards or top month selector change
+  useEffect(() => {
+    setPrimeiroMes(competenciaSelecionada);
+  }, [competenciaSelecionada]);
+
+  useEffect(() => {
+    if (estado.cartoes.length === 0) {
+      if (meio === 'credito') setMeio('pix');
+      setCartaoId('');
+    } else if (!estado.cartoes.some((c) => c.id === cartaoId)) {
+      setCartaoId(estado.cartoes[0].id);
+    }
+  }, [estado.cartoes, cartaoId, meio]);
 
   const simulacao = useMemo(() => {
     if (!valorC || valorC <= 0) return null;
@@ -101,6 +116,14 @@ export const SimularCompraPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <AssistantPageGuide
+        selo="Assistente • Posso Comprar?"
+        tom="padrao"
+        titulo="Teste qualquer compra aqui antes de passar o cartão ou o Pix."
+        resumo="Digite o valor e escolha se vai pagar à vista ou parcelado. Eu mostro na hora se cabe com tranquilidade ou em qual mês vai faltar dinheiro — nada é gravado até você clicar em 'Registrar compra'."
+        dicaEvitar="Não compre por impulso sem ver como ficam os próximos meses quando a parcela se junta às outras faturas."
+      />
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Form Card */}
         <Card padding="lg" className="lg:col-span-5 space-y-4">

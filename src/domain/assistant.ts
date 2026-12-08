@@ -5,7 +5,8 @@ import {
   calcularSaldosContas,
 } from './cashflow';
 import { formatBRL } from './money';
-import { formatarCompetenciaBR } from './date';
+import { formatarCompetenciaBR, formatarDataBR } from './date';
+import { contarPendenciasEntrevista } from './interview';
 
 export type SeveridadeAlerta = 'critico' | 'atencao' | 'info' | 'positivo';
 
@@ -566,4 +567,302 @@ export function calcularEtapaRecuperacao(estado: EstadoApp): {
 
 export function formatarDiferencaCaixa(valor: Centavos): string {
   return formatBRL(valor, { mostrarSinal: true });
+}
+
+// ============================================================================
+// Layperson Assistant Dashboard Guide (Zero-Jargon Actionable Guidance)
+// ============================================================================
+
+export type DestinoGuiaLeigo =
+  | 'entrevista'
+  | 'calendario'
+  | 'cartoes'
+  | 'plano'
+  | 'dividas'
+  | 'simular'
+  | 'revisao';
+
+export interface PassoFazerLeigo {
+  id: string;
+  titulo: string;
+  porQue: string;
+  botaoRotulo: string;
+  destino: DestinoGuiaLeigo;
+  urgente?: boolean;
+}
+
+export interface RegraEvitarLeigo {
+  id: string;
+  titulo: string;
+  motivo: string;
+}
+
+export interface ResumoMesLeigo {
+  competencia: Competencia;
+  mesRotulo: string;
+  status: 'sobra' | 'falta' | 'incompleto';
+  frasePrincipal: string;
+  detalhe: string;
+  destinoAoTocar: 'cartoes' | 'plano' | 'calendario';
+}
+
+export interface GuiaAssistenteLeigo {
+  semaforo: 'segurar' | 'atencao' | 'tranquilo';
+  selo: string;
+  manchete: string;
+  explicacao: string;
+  fazerAgora: PassoFazerLeigo[];
+  evitarAgora: RegraEvitarLeigo[];
+  proximosMeses: ResumoMesLeigo[];
+  pendenciasEntrevista: number;
+}
+
+/**
+ * Translates exact financial calculations into plain, everyday Brazilian Portuguese
+ * for lay users: clear verdict ("can I spend today?"), 1-3 concrete "do now" actions,
+ * 2-3 concrete "avoid now" guardrails, and a chart-free 3-month plain-text forecast.
+ * Strictly deterministic — never invents data or alters calculation rules.
+ */
+export function gerarGuiaAssistenteLeigo(
+  estado: EstadoApp,
+  competenciaSelecionada?: Competencia,
+): GuiaAssistenteLeigo {
+  const saldos = calcularSaldosContas(estado);
+  const hojeCalc = calcularQuantoCabeGastarHoje(estado);
+  const proj = calcularProjecaoMultiMeses(estado, 6);
+  const compRef = competenciaSelecionada ?? proj.virada.primeiroMesFinanciado;
+  const mesRef = proj.meses.find((m) => m.competencia === compRef) ?? proj.meses[0];
+  const pendenciasEntrevista = contarPendenciasEntrevista(estado);
+
+  // 1. Plain-Portuguese verdict ("Semáforo do dia")
+  let semaforo: GuiaAssistenteLeigo['semaforo'];
+  let selo: string;
+  let manchete: string;
+  let explicacao: string;
+
+  if (saldos.saldoOperacionalRealCentavos < 0) {
+    semaforo = 'segurar';
+    selo = 'Momento de segurar gastos';
+    manchete = 'Hoje não dá para fazer gastos extras.';
+    explicacao = `Sua conta está negativa em ${formatBRL(Math.abs(saldos.saldoOperacionalRealCentavos))} (sem contar cheque especial). O foco agora é esperar a próxima entrada para sair do vermelho.`;
+  } else if (hojeCalc.menorSaldoProjetadoCentavos < 0) {
+    semaforo = 'segurar';
+    selo = 'Atenção antes de gastar';
+    manchete = 'Guarde esse dinheiro: tem conta vencendo antes do salário.';
+    explicacao = `Mesmo com ${formatBRL(saldos.saldoOperacionalRealCentavos)} na conta agora, vai faltar ${formatBRL(Math.abs(hojeCalc.menorSaldoProjetadoCentavos))} em ${formatarDataBR(hojeCalc.primeiraDataCritica)} antes do próximo pagamento.`;
+  } else if (!hojeCalc.conclusivo) {
+    semaforo = 'atencao';
+    selo = 'Falta confirmar algumas datas';
+    manchete = 'Ainda não dá para garantir quanto pode gastar em extras.';
+    explicacao =
+      pendenciasEntrevista > 0
+        ? `Faltam ${pendenciasEntrevista} resposta(s) rápida(s) sobre datas e faturas para eu calcular sua folga com segurança.`
+        : 'Complete as datas das contas e dos cartões para eu liberar o valor exato que pode gastar hoje.';
+  } else if ((hojeCalc.disponivelParaExtrasHojeCentavos ?? 0) <= 0) {
+    semaforo = 'atencao';
+    selo = 'Dinheiro contado até o salário';
+    manchete = 'Suas contas estão cobertas, mas não sobrou margem para extras hoje.';
+    explicacao = `Todo o dinheiro da conta já tem destino certo até ${formatarDataBR(hojeCalc.dataFimHorizonte)}. Gaste apenas com o essencial já planejado.`;
+  } else {
+    semaforo = 'tranquilo';
+    selo = 'Tudo sob controle';
+    manchete = `Você pode gastar até ${formatBRL(hojeCalc.disponivelParaExtrasHojeCentavos ?? 0)} em extras sem se apertar.`;
+    explicacao = `Mesmo depois de pagar tudo o que vence até ${formatarDataBR(hojeCalc.dataFimHorizonte)}, esse valor continua livre na conta.`;
+  }
+
+  // 2. Plain "O que fazer agora" (max 3 clear, human actions)
+  const fazerAgora: PassoFazerLeigo[] = [];
+
+  if (pendenciasEntrevista > 0) {
+    fazerAgora.push({
+      id: 'guia-entrevista',
+      titulo: `Responder ${pendenciasEntrevista} pergunta(s) rápida(s) que faltam`,
+      porQue: 'Assim eu sei as datas das suas contas e te aviso antes de qualquer aperto.',
+      botaoRotulo: 'Responder agora',
+      destino: 'entrevista',
+      urgente: true,
+    });
+  }
+
+  if (saldos.saldoOperacionalRealCentavos < 0) {
+    const contaOp = estado.contas.find((c) => c.incluirNoCaixaOperacional);
+    const temJurosIndefinidos = contaOp?.encargosPendentesCentavos === null;
+    fazerAgora.push({
+      id: 'guia-virada',
+      titulo: temJurosIndefinidos
+        ? 'Conferir no banco se há juros do cheque especial'
+        : 'Acompanhar quando cai o próximo dinheiro na conta',
+      porQue: temJurosIndefinidos
+        ? 'Olhe no app do banco se há juros ou IOF previstos para não ter surpresa quando cair o pagamento.'
+        : 'Veja a ordem das entradas e contas para garantir que o saldo volte para o azul.',
+      botaoRotulo: temJurosIndefinidos && pendenciasEntrevista > 0 ? 'Informar na entrevista' : 'Ver próximas entradas',
+      destino: temJurosIndefinidos && pendenciasEntrevista > 0 ? 'entrevista' : 'calendario',
+      urgente: true,
+    });
+  }
+
+  if (mesRef && mesRef.resultadoMesCentavos < 0 && fazerAgora.length < 3) {
+    const falta = Math.abs(mesRef.resultadoMesCentavos);
+    const faturaMaior = [...mesRef.faturasDetalhe].sort(
+      (a, b) => b.totalSelecionadoCentavos - a.totalSelecionadoCentavos,
+    )[0];
+
+    fazerAgora.push({
+      id: 'guia-fechar-mes',
+      titulo: `Reduzir ${formatBRL(falta)} para ${formatarCompetenciaBR(mesRef.competencia, true)} não fechar no vermelho`,
+      porQue: faturaMaior
+        ? `Os cartões somam ${formatBRL(mesRef.faturasCartoesPrevistasCentavos)} — o que mais pesa é ${faturaMaior.cartaoNome} (${formatBRL(faturaMaior.totalSelecionadoCentavos)}).`
+        : `Suas contas previstas para o mês passam da renda em ${formatBRL(falta)}.`,
+      botaoRotulo: 'Ver o que pesa nos cartões',
+      destino: 'cartoes',
+    });
+  }
+
+  if (
+    estado.consignado &&
+    estado.consignado.saldoQuitacaoCentavos === null &&
+    fazerAgora.length < 3
+  ) {
+    fazerAgora.push({
+      id: 'guia-ddc',
+      titulo: `Pedir no banco o extrato para quitar o empréstimo (${estado.consignado.credor})`,
+      porQue: `É gratuito (chamado DDC) e permite descobrir se dá para pagar menos do que ${formatBRL(estado.consignado.parcelaCentavos)}/mês.`,
+      botaoRotulo: 'Ver como pedir',
+      destino: 'dividas',
+    });
+  }
+
+  if (fazerAgora.length < 3) {
+    fazerAgora.push({
+      id: 'guia-checagem',
+      titulo: 'Fazer a checagem rápida da semana (5 minutos)',
+      porQue: 'Olhar se o saldo do banco bate com o aplicativo evita esquecer gastos pequenos.',
+      botaoRotulo: 'Fazer checagem',
+      destino: 'revisao',
+    });
+  }
+
+  // 3. Plain "O que evitar agora" (2-3 concrete, non-judgmental guardrails)
+  const evitarAgora: RegraEvitarLeigo[] = [];
+
+  if (saldos.saldoOperacionalRealCentavos < 0 || hojeCalc.menorSaldoProjetadoCentavos < 0) {
+    evitarAgora.push({
+      id: 'evitar-extras',
+      titulo: 'Não fazer compras fora do essencial hoje',
+      motivo:
+        saldos.saldoOperacionalRealCentavos < 0
+          ? 'Com a conta negativa, cada gasto extra vira mais juros no cheque especial.'
+          : 'Há contas grandes vencendo antes do próximo salário que precisam desse saldo.',
+    });
+  }
+
+  if (
+    mesRef &&
+    (mesRef.resultadoMesCentavos < 0 ||
+      mesRef.faturasCartoesPrevistasCentavos > 0)
+  ) {
+    const pesoCartoes =
+      mesRef.receitasPrevistasCentavos > 0
+        ? Math.round(
+            (mesRef.faturasCartoesPrevistasCentavos / mesRef.receitasPrevistasCentavos) * 100,
+          )
+        : 0;
+
+    if (mesRef.resultadoMesCentavos < 0 || pesoCartoes >= 25) {
+      evitarAgora.push({
+        id: 'evitar-parcelar',
+        titulo: 'Não parcelar compras novas no cartão agora',
+        motivo: `Suas faturas já somam ${formatBRL(mesRef.faturasCartoesPrevistasCentavos)} em ${formatarCompetenciaBR(mesRef.competencia, true)}. Deixar as parcelas antigas terminarem alivia os próximos meses.`,
+      });
+    }
+  }
+
+  const metaReserva = estado.planejamento.metaInicialReservaCentavos;
+  if (estado.consignado && metaReserva > 0 && saldos.saldoReservaSeparadaCentavos < metaReserva) {
+    evitarAgora.push({
+      id: 'evitar-adiantar-divida',
+      titulo: 'Não adiantar parcelas do empréstimo antes de ter reserva',
+      motivo: `Primeiro junte sua reserva inicial de ${formatBRL(metaReserva)} para emergências; só depois use sobras para abater o empréstimo.`,
+    });
+  }
+
+  if (
+    evitarAgora.length < 2 &&
+    estado.ajudaMensal?.ativa &&
+    estado.ajudaMensal.valorCentavos > 0
+  ) {
+    evitarAgora.push({
+      id: 'evitar-contar-antes',
+      titulo: 'Não gastar contando com dinheiro que ainda não caiu',
+      motivo: `Aguarde valores como a ajuda de ${formatBRL(estado.ajudaMensal.valorCentavos)} ou renda extra aparecerem na conta antes de assumir gastos novos.`,
+    });
+  }
+
+  if (evitarAgora.length < 2) {
+    evitarAgora.push({
+      id: 'evitar-misturar-reserva',
+      titulo: 'Não misturar a reserva de emergência com a conta do dia a dia',
+      motivo: 'Manter a reserva separada evita gastar por engano o dinheiro que protege você de imprevistos.',
+    });
+  }
+
+  // 4. Plain-Portuguese 3-month lookahead (NO charts required!)
+  const idxInicio = Math.max(
+    0,
+    proj.meses.findIndex((m) => m.competencia === compRef),
+  );
+  const proximosMeses: ResumoMesLeigo[] = proj.meses
+    .slice(idxInicio, idxInicio + 3)
+    .map((m) => {
+      const totalSaidas =
+        m.despesasForaCartoesPrevistasCentavos +
+        m.faturasCartoesPrevistasCentavos +
+        m.provisoesMesCentavos +
+        m.extraAmortizacaoCentavos;
+
+      if (m.incompleto) {
+        return {
+          competencia: m.competencia,
+          mesRotulo: formatarCompetenciaBR(m.competencia, true),
+          status: 'incompleto',
+          frasePrincipal: m.motivosIncompletos[0] ?? 'Faltam informações deste mês',
+          detalhe: `Já previstos: entra ${formatBRL(m.receitasPrevistasCentavos)} • sai pelo menos ${formatBRL(totalSaidas)}`,
+          destinoAoTocar: 'cartoes',
+        };
+      }
+
+      if (m.resultadoMesCentavos < 0) {
+        return {
+          competencia: m.competencia,
+          mesRotulo: formatarCompetenciaBR(m.competencia, true),
+          status: 'falta',
+          frasePrincipal: `Faltam ${formatBRL(Math.abs(m.resultadoMesCentavos))}`,
+          detalhe: `Entra ${formatBRL(m.receitasPrevistasCentavos)} • Sai ${formatBRL(totalSaidas)}`,
+          destinoAoTocar: 'plano',
+        };
+      }
+
+      return {
+        competencia: m.competencia,
+        mesRotulo: formatarCompetenciaBR(m.competencia, true),
+        status: 'sobra',
+        frasePrincipal:
+          m.resultadoMesCentavos === 0
+            ? 'Empata certinho (R$ 0,00)'
+            : `Sobra ${formatBRL(m.resultadoMesCentavos)}`,
+        detalhe: `Entra ${formatBRL(m.receitasPrevistasCentavos)} • Sai ${formatBRL(totalSaidas)}`,
+        destinoAoTocar: 'plano',
+      };
+    });
+
+  return {
+    semaforo,
+    selo,
+    manchete,
+    explicacao,
+    fazerAgora: fazerAgora.slice(0, 3),
+    evitarAgora: evitarAgora.slice(0, 3),
+    proximosMeses,
+    pendenciasEntrevista,
+  };
 }

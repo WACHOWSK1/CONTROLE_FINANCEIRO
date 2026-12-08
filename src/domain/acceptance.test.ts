@@ -42,7 +42,21 @@ import {
   transferirEntreContas,
   vincularValorRealRecorrenciaMes,
 } from './actions';
-import { distribuirParcelas, parseBRLParaCentavos } from './money';
+import { distribuirParcelas, mascararTextoSePrivado, parseBRLParaCentavos } from './money';
+import {
+  aplicarPreferenciasPainel,
+  aplicarRespostaAjudaDezembro,
+  aplicarRespostaCoberturaFaturaEmLote,
+  aplicarRespostaConsignado,
+  aplicarRespostaDatasCartao,
+  aplicarRespostaDatasRenda,
+  aplicarRespostaEncargosConta,
+  aplicarRespostaParcelamentos,
+  aplicarRespostaRecorrenciaSituacao,
+  contarPendenciasEntrevista,
+  gerarPassosEntrevista,
+} from './interview';
+import { gerarGuiaAssistenteLeigo } from './assistant';
 import { apagarBase, carregarEstado, salvarEstado } from '../storage/db';
 import type { ArquivoInicialPlano, EstadoApp } from './types';
 
@@ -1635,5 +1649,208 @@ describe('Suíte completa dos 27 testes de aceitação (Briefing)', () => {
     expect(simComPausa.cronograma[1].extraAplicadoCentavos).toBe(0);
     expect(simComPausa.cronograma[2].extraAplicadoCentavos).toBe(0);
     expect(simComPausa.mesesAteQuitar).toBe(9);
+  });
+
+  // =========================================================================
+  // Entrevista guiada pós-importação (geração dinâmica e reversibilidade)
+  // =========================================================================
+  it('Entrevista guiada: importação pessoal inicia entrevista dinâmica, aplica respostas reversíveis e reduz pendências', () => {
+    // Fresh personal JSON import triggers interview (entrevistaConcluida === false)
+    const { estado: importado } = aplicarImportacaoInicial(
+      criarEstadoVazio(false),
+      PLANO_DEMONSTRACAO_FICTICIO,
+      { modoDemo: false },
+    );
+    expect(importado.entrevistaConcluida).toBe(false);
+
+    const passosIniciais = gerarPassosEntrevista(importado);
+    const tipos = passosIniciais.map((p) => p.tipo);
+    expect(tipos[0]).toBe('boas_vindas');
+    expect(tipos).toContain('encargos_conta');
+    expect(tipos).toContain('ajuda_dezembro');
+    expect(tipos).toContain('datas_renda');
+    expect(tipos).toContain('datas_cartao');
+    expect(tipos).toContain('recorrencias_confirmar');
+    expect(tipos).toContain('parcelas_revisao');
+    expect(tipos).toContain('consignado');
+    // Demo c1 has coberturaPadraoRecorrencias = 'incluida', so cobertura_fatura is NOT needlessly asked
+    expect(tipos).not.toContain('cobertura_fatura');
+    expect(tipos[tipos.length - 2]).toBe('estilo_painel');
+    expect(tipos[tipos.length - 1]).toBe('resumo_final');
+
+    // When a card DOES have 'a_conferir' on an open reference invoice, cobertura_fatura IS asked and resolvable
+    const planoAConferir = structuredClone(PLANO_DEMONSTRACAO_FICTICIO);
+    planoAConferir.cartoes[0].coberturaPadraoRecorrencias = 'a_conferir';
+    const { estado: impAConferir } = aplicarImportacaoInicial(
+      criarEstadoVazio(false),
+      planoAConferir,
+      { modoDemo: false },
+    );
+    expect(gerarPassosEntrevista(impAConferir).map((p) => p.tipo)).toContain('cobertura_fatura');
+    const resolvidoCob = aplicarRespostaCoberturaFaturaEmLote(
+      impAConferir,
+      'c1',
+      '2031-01',
+      ['musica'],
+      'incluida',
+    );
+    expect(gerarPassosEntrevista(resolvidoCob).map((p) => p.tipo)).not.toContain('cobertura_fatura');
+
+    const pendenciasAntes = contarPendenciasEntrevista(importado);
+    expect(pendenciasAntes).toBeGreaterThanOrEqual(7);
+
+    // Answer bank charges = 0
+    let st = aplicarRespostaEncargosConta(importado, 0);
+    expect(st.contas.find((c) => c.incluirNoCaixaOperacional)!.encargosPendentesCentavos).toBe(0);
+
+    // Answer December help: first "still incoming" (creates predicted mov), then switch back to "already in balance" (cleanly removes it!)
+    st = aplicarRespostaAjudaDezembro(st, false);
+    expect(st.movimentos.some((m) => m.chaveOcorrencia === 'ajuda:2030-12')).toBe(true);
+    st = aplicarRespostaAjudaDezembro(st, true);
+    expect(st.dezembro!.contribuicaoDezembroRecebida).toBe(true);
+    expect(st.movimentos.some((m) => m.chaveOcorrencia === 'ajuda:2030-12')).toBe(false);
+
+    // Answer salary/help days & card due dates (leaving optional closing day null still resolves the card!)
+    st = aplicarRespostaDatasRenda(st, 29, 5);
+    expect(st.folha!.diaHabitualCredito).toBe(29);
+    expect(st.ajudaMensal!.diaCredito).toBe(5);
+
+    st = aplicarRespostaDatasCartao(st, 'c1', 10, null);
+    st = aplicarRespostaDatasCartao(st, 'c2', 15, null);
+    st = aplicarRespostaDatasCartao(st, 'c3', 20, null);
+
+    // Confirm uncertain subscription ('loja') & anchor observed installment ('ex-compra')
+    st = aplicarRespostaRecorrenciaSituacao(st, 'c1', { loja: 'confirmada' });
+    st = aplicarRespostaParcelamentos(
+      st,
+      'c1',
+      {
+        'ex-compra': {
+          acao: 'informar',
+          proximaParcelaNumero: 2,
+          quantidadeOriginal: 3,
+          proximoMesVencimento: '2031-01',
+        },
+      },
+      '2031-01',
+    );
+
+    // Answer payroll loan reconciliation & DDC (idempotent if called twice with same DDC)
+    st = aplicarRespostaConsignado(st, {
+      primeiraParcelaConfirmada: true,
+      ddc: { saldoQuitacaoCentavos: 1100000, prazoRestanteMeses: 46, dataBase: '2030-12-08' },
+    });
+    st = aplicarRespostaConsignado(st, {
+      primeiraParcelaConfirmada: true,
+      ddc: { saldoQuitacaoCentavos: 1100000, prazoRestanteMeses: 46, dataBase: '2030-12-08' },
+    });
+    expect(st.consignado!.ddcs).toHaveLength(1);
+
+    // Choose Simple Dashboard + Cut Targets active
+    st = aplicarPreferenciasPainel(st, { modoSimples: true, metasDeCorteAtivas: true });
+    expect(st.planejamento.modoRecuperacaoAtivo).toBe(true);
+    expect(st.planejamento.metasDeCorteAtivas).toBe(true);
+
+    // All answered pendencies disappear cleanly (0 pending left!)
+    expect(contarPendenciasEntrevista(st)).toBe(0);
+    expect(gerarPassosEntrevista(st).map((p) => p.tipo)).toEqual([
+      'boas_vindas',
+      'estilo_painel',
+      'resumo_final',
+    ]);
+  });
+
+  // =========================================================================
+  // Modo Assistente para leigos (veredicto humano, fazer/evitar e 3 meses sem gráficos)
+  // =========================================================================
+  it('Modo Assistente: traduz números reais em orientação clara de fazer/evitar e previsão textual de 3 meses', () => {
+    const demo = importarDemoLimpo();
+    const guiaNeg = gerarGuiaAssistenteLeigo(demo, '2031-01');
+    expect(guiaNeg.semaforo).toBe('segurar');
+    expect(guiaNeg.manchete).toMatch(/não dá para fazer gastos extras/i);
+    expect(guiaNeg.fazerAgora.length).toBeGreaterThanOrEqual(1);
+    expect(guiaNeg.evitarAgora.length).toBeGreaterThanOrEqual(2);
+    expect(guiaNeg.proximosMeses).toHaveLength(3);
+    expect(guiaNeg.proximosMeses[0].status).toBe('falta');
+    expect(guiaNeg.proximosMeses[0].frasePrincipal).toMatch(/Faltam R\$\s*50,00/);
+    expect(guiaNeg.proximosMeses[1].status).toBe('sobra');
+    expect(guiaNeg.proximosMeses[1].frasePrincipal).toMatch(/Sobra R\$\s*450,00/);
+    expect(guiaNeg.proximosMeses[2].status).toBe('incompleto');
+
+    // Healthy positive balance scenario with complete dates produces a "tranquilo" verdict
+    let saudavel = criarEstadoVazio(false);
+    saudavel.inicializado = true;
+    saudavel.entrevistaConcluida = true;
+    saudavel.dataReferenciaHoje = '2031-03-05';
+    saudavel.contas = [
+      {
+        id: 'principal',
+        nome: 'Conta',
+        tipo: 'corrente',
+        saldoInicialSemLimiteCentavos: 200000,
+        dataBaseSaldo: '2031-03-01',
+        incluirNoCaixaOperacional: true,
+        encargosPendentesCentavos: 0,
+        encargosPendentesData: null,
+      },
+    ];
+    saudavel.folha = {
+      competenciaReferencia: '2031-02',
+      liquidoCreditadoCentavos: 400000,
+      liquidoAntesConsignadoCentavos: 400000,
+      consignadoJaRetido: false,
+      primeiroMesFinanciado: '2031-03',
+      dataPrimeiroCreditoPrevisto: '2031-03-25',
+      diaHabitualCredito: 25,
+    };
+    saudavel.movimentos = [
+      {
+        id: 'sal-prox',
+        chaveOcorrencia: 'salario:2031-04',
+        tipo: 'entrada',
+        descricao: 'Salário abril',
+        contaId: 'principal',
+        categoriaId: null,
+        meioPagamento: 'folha',
+        estado: 'previsto',
+        origem: 'informado',
+        valorPrevistoCentavos: 400000,
+        valorRealizadoCentavos: null,
+        desvioCentavos: 0,
+        dataOcorrencia: '2031-03-25',
+        dataVencimento: '2031-03-25',
+        dataPagamento: null,
+        mesFinanciado: '2031-04',
+        criadoEm: '2031-03-01T00:00:00Z',
+      },
+    ];
+
+    const guiaOk = gerarGuiaAssistenteLeigo(saudavel, '2031-03');
+    expect(guiaOk.semaforo).toBe('tranquilo');
+    expect(guiaOk.manchete).toMatch(/Você pode gastar até R\$\s*2\.000,00/);
+
+    // Privacy masking masks currency amounts embedded inside prose strings cleanly
+    expect(mascararTextoSePrivado('Faltam R$ 50,00 e saldo −R$ 600,00', true)).toBe(
+      'Faltam R$ ••••• e saldo R$ •••••',
+    );
+    expect(mascararTextoSePrivado('Faltam R$ 50,00', false)).toBe('Faltam R$ 50,00');
+
+    // Sanitization: installment answer with proximaParcelaNumero > quantidadeOriginal never drops installments silently
+    const stSanit = aplicarRespostaParcelamentos(
+      demo,
+      'c1',
+      {
+        'ex-compra': {
+          acao: 'informar',
+          proximaParcelaNumero: 5,
+          quantidadeOriginal: 3,
+          proximoMesVencimento: '2031-01',
+        },
+      },
+      '2031-01',
+    );
+    const parcSanit = stSanit.cartoes[0].parcelamentosObservados.find((p) => p.id === 'ex-compra')!;
+    expect(parcSanit.quantidadeOriginal).toBe(5);
+    expect(gerarCronogramaParcelamentoObservado('c1', parcSanit).parcelas).toHaveLength(1);
   });
 });

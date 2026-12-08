@@ -1001,6 +1001,8 @@ function calcularDiferencasRevisao(
 
 export interface OpcoesAplicacaoImportacao {
   modoDemo?: boolean;
+  /** Skip the post-import guided interview (e.g. demo mode or explicit bypass) */
+  pularEntrevista?: boolean;
   /** For conflicting manually edited fields during a revision merge: 'manter_local' | 'usar_arquivo' */
   resolucaoConflitos?: Record<string, 'manter_local' | 'usar_arquivo'>;
   forcarSubstituicao?: boolean;
@@ -1186,9 +1188,12 @@ export function aplicarImportacaoInicial(
       }
     : null;
 
+  const ehModoDemo = opcoes.modoDemo ?? estadoAtual.modoDemo;
+
   const estado: EstadoApp = {
     ...base,
     inicializado: true,
+    entrevistaConcluida: Boolean(ehModoDemo || opcoes.pularEntrevista),
     revisaoLocal: estadoAtual.revisaoLocal + 1,
     atualizadoEm: agora,
     dataReferenciaHoje: arquivo.dataBase,
@@ -1226,7 +1231,8 @@ export function aplicarImportacaoInicial(
       metaInicialReservaCentavos: arquivo.planejamento.metaInicialReservaCentavos,
       mesesMetaSeguinte: arquivo.planejamento.mesesMetaSeguinte,
       extraAmortizacaoAtivo: arquivo.planejamento.extraAmortizacaoAtivo,
-      modoRecuperacaoAtivo: arquivo.conta.saldoSemLimiteCentavos < 0,
+      // Fresh personal plans default to Modo Assistente (beginner-friendly); Demo keeps balance-based default
+      modoRecuperacaoAtivo: !ehModoDemo ? true : arquivo.conta.saldoSemLimiteCentavos < 0,
     },
     preferencias: {
       ...estadoAtual.preferencias,

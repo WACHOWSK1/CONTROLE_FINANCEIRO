@@ -52,9 +52,16 @@ import {
   ProgressBar,
 } from '../components/ui/Primitives';
 import { CardCompositionStackedBar } from '../components/charts/FinancialCharts';
+import { AdvancedDisclosure, AssistantPageGuide } from '../components/ui/AssistantPageGuide';
 
 export const CartoesPage: React.FC = () => {
-  const { estado, competenciaSelecionada, setCompetenciaSelecionada, atualizarEstado } = useApp();
+  const {
+    estado,
+    competenciaSelecionada,
+    setCompetenciaSelecionada,
+    atualizarEstado,
+    abrirEntrevistaGuiada,
+  } = useApp();
 
   const [cartaoAtivoId, setCartaoAtivoId] = useState<string>(estado.cartoes[0]?.id ?? '');
   const cartaoAtivo =
@@ -252,6 +259,9 @@ export const CartoesPage: React.FC = () => {
   const abrirModalPagar = () => {
     setValorPagarStr(centavosParaInput(resumoFatura.saldoPendenteCentavos));
     setValorPagarCentavos(resumoFatura.saldoPendenteCentavos);
+    setContaPagId(
+      estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ?? estado.contas[0]?.id ?? 'principal',
+    );
     setDataPag(estado.dataReferenciaHoje);
     setPagKey(`pag-${cartaoAtivo.id}-${competenciaSelecionada}-${Date.now()}`);
     setModalPagar(true);
@@ -276,6 +286,50 @@ export const CartoesPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <AssistantPageGuide
+        selo={`Assistente • ${cartaoAtivo.nome}`}
+        tom={
+          resumoFatura.incompleta || cartaoAtivo.diaVencimento === null
+            ? 'atencao'
+            : resumoFatura.status === 'paga'
+              ? 'positivo'
+              : 'padrao'
+        }
+        titulo={
+          resumoFatura.incompleta
+            ? `Falta informar o valor da fatura de ${formatarCompetenciaBR(competenciaSelecionada, true)} do ${cartaoAtivo.nome}.`
+            : cartaoAtivo.diaVencimento === null
+              ? `${cartaoAtivo.nome}: fatura prevista em ${formatBRL(resumoFatura.totalSelecionadoCentavos)} — falta o dia de vencimento.`
+              : resumoFatura.status === 'paga'
+                ? `Fatura de ${formatarCompetenciaBR(competenciaSelecionada, true)} do ${cartaoAtivo.nome} já está paga!`
+                : `${cartaoAtivo.nome}: fatura de ${formatarCompetenciaBR(competenciaSelecionada, true)} está em ${formatBRL(resumoFatura.totalSelecionadoCentavos)}.`
+        }
+        resumo={
+          resumoFatura.status === 'paga'
+            ? 'Tudo certo nesta fatura. Você pode selecionar outro cartão acima ou mudar o mês no topo.'
+            : 'Aqui você acompanha o valor da fatura, suas assinaturas mensais e parcelas. Quando olhar o app do banco, use "Atualizar total bancário" ou "Fechar fatura".'
+        }
+        dicaEvitar="Não pague apenas o mínimo da fatura nem faça novas compras parceladas enquanto o mês estiver apertado."
+        acaoPrincipal={
+          cartaoAtivo.diaVencimento === null
+            ? {
+                rotulo: 'Informar vencimento na entrevista',
+                onClick: () => void abrirEntrevistaGuiada(),
+              }
+            : resumoFatura.modoCalculo !== 'fechada'
+              ? {
+                  rotulo: 'Atualizar valor pelo app do banco',
+                  onClick: abrirModalConferirBanco,
+                }
+              : resumoFatura.saldoPendenteCentavos > 0
+                ? {
+                    rotulo: 'Registrar pagamento da fatura',
+                    onClick: abrirModalPagar,
+                  }
+                : undefined
+        }
+      />
+
       {/* Card Selector Strip (horizontal swipe strip on compact Android, wrap on desktop) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div
@@ -438,37 +492,43 @@ export const CartoesPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Visual Composition Stacked Bar (Section 12) */}
-        <CardCompositionStackedBar
-          totalCentavos={resumoFatura.totalSelecionadoCentavos}
-          segmentos={[
-            {
-              label: 'Lançado no banco',
-              valorCentavos: resumoFatura.subtotais.lancadoBancoCentavos,
-              color: '#14283F',
-            },
-            {
-              label: 'Assinaturas',
-              valorCentavos: resumoFatura.subtotais.assinaturasCentavos,
-              color: '#0F766E',
-            },
-            {
-              label: 'Seguro',
-              valorCentavos: resumoFatura.subtotais.seguroCentavos,
-              color: '#2563EB',
-            },
-            {
-              label: 'Parcelas a lançar',
-              valorCentavos: resumoFatura.subtotais.aLancarConfirmadoCentavos,
-              color: '#B45309',
-            },
-            {
-              label: 'A conferir',
-              valorCentavos: resumoFatura.subtotais.aConferirCentavos,
-              color: '#94A3B8',
-            },
-          ]}
-        />
+        {/* Visual Composition Stacked Bar (Progressive disclosure in Assistant Mode) */}
+        <AdvancedDisclosure
+          titulo="Ver gráfico de composição da fatura"
+          subtitulo="Opcional — mostra visualmente o peso de cada parte da fatura."
+          rotuloOcultar="Ocultar gráfico da fatura"
+        >
+          <CardCompositionStackedBar
+            totalCentavos={resumoFatura.totalSelecionadoCentavos}
+            segmentos={[
+              {
+                label: 'Lançado no banco',
+                valorCentavos: resumoFatura.subtotais.lancadoBancoCentavos,
+                color: '#14283F',
+              },
+              {
+                label: 'Assinaturas',
+                valorCentavos: resumoFatura.subtotais.assinaturasCentavos,
+                color: '#0F766E',
+              },
+              {
+                label: 'Seguro',
+                valorCentavos: resumoFatura.subtotais.seguroCentavos,
+                color: '#2563EB',
+              },
+              {
+                label: 'Parcelas a lançar',
+                valorCentavos: resumoFatura.subtotais.aLancarConfirmadoCentavos,
+                color: '#B45309',
+              },
+              {
+                label: 'A conferir',
+                valorCentavos: resumoFatura.subtotais.aConferirCentavos,
+                color: '#94A3B8',
+              },
+            ]}
+          />
+        </AdvancedDisclosure>
 
         {/* Visual Credit Limit Usage (strictly labeled NOT income or balance — Section 12) */}
         {cartaoAtivo.limiteTotalCentavos !== null && cartaoAtivo.limiteTotalCentavos > 0 && (

@@ -495,6 +495,8 @@ export interface EstadoApp {
   atualizadoEm: string;
   ultimoBackupEm: string | null;
   inicializado: boolean;
+  /** False right after a fresh initial JSON import so the guided interview runs before showing the dashboard */
+  entrevistaConcluida: boolean;
   modoDemo: boolean;
   importacao: MetadadosImportacao | null;
   moeda: 'BRL';

@@ -280,17 +280,22 @@ export const ImportPlanModal: React.FC = () => {
 
             {/* Pending items summary */}
             {previa.analise.resumoPrevia.pendenciasIdentificadas.length > 0 && (
-              <div className="surface-subtle p-3.5 space-y-1.5">
-                <p className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--color-warning)' }}>
-                  <AlertTriangle className="w-4 h-4" />
-                  Resumo de pendências para conferir depois da carga (
-                  {previa.analise.resumoPrevia.pendenciasIdentificadas.length})
+              <div
+                className="rounded-2xl p-3.5 space-y-1.5"
+                style={{
+                  backgroundColor: 'var(--color-primary-soft)',
+                  border: '1px solid var(--color-primary-subtle)',
+                }}
+              >
+                <p className="text-xs font-semibold flex items-center gap-1.5" style={{ color: 'var(--color-primary)' }}>
+                  <AlertTriangle className="w-4 h-4 shrink-0" />
+                  Não precisa configurar nada manualmente agora
                 </p>
-                <ul className="list-disc pl-5 text-xs space-y-1" style={{ color: 'var(--color-text-secondary)' }}>
-                  {previa.analise.resumoPrevia.pendenciasIdentificadas.map((p, i) => (
-                    <li key={i}>{p}</li>
-                  ))}
-                </ul>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                  Identificamos {previa.analise.resumoPrevia.pendenciasIdentificadas.length}{' '}
+                  detalhe(s) para confirmar. Ao avançar, o próprio aplicativo fará perguntas rápidas
+                  de múltipla escolha para montar o seu painel pronto.
+                </p>
               </div>
             )}
           </div>
@@ -362,7 +367,12 @@ export const ImportPlanModal: React.FC = () => {
               ? 'Gravando...'
               : previa?.kind === 'backup'
                 ? 'Restaurar backup'
-                : 'Confirmar importação'}
+                : previa?.kind === 'inicial' &&
+                    (previa.analise.tipo === 'nova_base' ||
+                      previa.analise.tipo === 'outro_plano' ||
+                      previa.analise.tipo === 'conflito_conteudo')
+                  ? 'Avançar para perguntas rápidas'
+                  : 'Confirmar importação'}
           </button>
         </div>
       </div>

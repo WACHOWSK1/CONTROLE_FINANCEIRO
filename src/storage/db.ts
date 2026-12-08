@@ -51,6 +51,8 @@ function migrarEstadoSeNecessario(estado: EstadoApp, modoDemo: boolean): EstadoA
   return {
     ...base,
     ...estado,
+    // Existing saved states from before the interview feature stay directly on dashboard
+    entrevistaConcluida: estado.entrevistaConcluida ?? true,
     modoDemo,
     versaoEsquema: VERSAO_ESQUEMA_ATUAL,
     planejamento: {

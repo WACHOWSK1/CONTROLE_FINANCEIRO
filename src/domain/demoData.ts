@@ -201,6 +201,7 @@ export function criarEstadoVazio(modoDemo = false): EstadoApp {
     atualizadoEm: new Date().toISOString(),
     ultimoBackupEm: null,
     inicializado: false,
+    entrevistaConcluida: false,
     modoDemo,
     importacao: null,
     moeda: 'BRL',

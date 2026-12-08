@@ -114,8 +114,8 @@ export const OnboardingPage: React.FC = () => {
                   </div>
                   <h2 className="font-display font-bold text-lg">Importar meu plano</h2>
                   <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-                    Selecione seu arquivo JSON inicial ou backup completo salvo no aparelho. Você
-                    revisa a prévia dos totais e pendências antes de confirmar.
+                    Envie seu arquivo JSON inicial ou backup salvo. Depois disso, o próprio
+                    aplicativo faz perguntas simples de múltipla escolha e monta seu painel pronto.
                   </p>
                 </div>
                 <button

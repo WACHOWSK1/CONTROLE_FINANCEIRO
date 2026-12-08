@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bell,
@@ -15,6 +15,7 @@ import {
   Home,
   Landmark,
   Menu,
+  MessageSquareText,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
@@ -38,16 +39,31 @@ interface NavItem {
   id: RotaApp;
   label: string;
   shortLabel: string;
+  simpleLabel: string;
+  simpleShortLabel: string;
+  simpleHint: string;
   icon: React.ComponentType<{ className?: string }>;
   grupo: 'dia' | 'plano' | 'sistema';
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: 'hoje', label: 'Hoje', shortLabel: 'Hoje', icon: Home, grupo: 'dia' },
+  {
+    id: 'hoje',
+    label: 'Hoje',
+    shortLabel: 'Hoje',
+    simpleLabel: 'Início',
+    simpleShortLabel: 'Início',
+    simpleHint: 'Resumo e o que fazer',
+    icon: Home,
+    grupo: 'dia',
+  },
   {
     id: 'calendario',
     label: 'Calendário e Extrato',
     shortLabel: 'Calendário',
+    simpleLabel: 'Minhas Contas',
+    simpleShortLabel: 'Contas',
+    simpleHint: 'Entradas, saídas e datas',
     icon: CalendarDays,
     grupo: 'dia',
   },
@@ -55,6 +71,9 @@ const NAV_ITEMS: NavItem[] = [
     id: 'cartoes',
     label: 'Cartões e Assinaturas',
     shortLabel: 'Cartões',
+    simpleLabel: 'Cartões',
+    simpleShortLabel: 'Cartões',
+    simpleHint: 'Faturas e assinaturas',
     icon: CreditCard,
     grupo: 'dia',
   },
@@ -62,6 +81,9 @@ const NAV_ITEMS: NavItem[] = [
     id: 'plano',
     label: 'Plano e Orçamento',
     shortLabel: 'Plano',
+    simpleLabel: 'Próximos Meses',
+    simpleShortLabel: 'Meses',
+    simpleHint: 'Vai sobrar ou faltar?',
     icon: Target,
     grupo: 'plano',
   },
@@ -69,6 +91,9 @@ const NAV_ITEMS: NavItem[] = [
     id: 'dividas',
     label: 'Dívidas e Consignado',
     shortLabel: 'Dívidas',
+    simpleLabel: 'Empréstimo',
+    simpleShortLabel: 'Empréstimo',
+    simpleHint: 'Parcela e como baixar',
     icon: Landmark,
     grupo: 'plano',
   },
@@ -76,6 +101,9 @@ const NAV_ITEMS: NavItem[] = [
     id: 'simular',
     label: 'Cabe comprar?',
     shortLabel: 'Simular',
+    simpleLabel: 'Posso Comprar?',
+    simpleShortLabel: 'Comprar?',
+    simpleHint: 'Teste antes de gastar',
     icon: ShoppingBag,
     grupo: 'plano',
   },
@@ -83,6 +111,9 @@ const NAV_ITEMS: NavItem[] = [
     id: 'assistente',
     label: 'Assistente e Educação',
     shortLabel: 'Guias',
+    simpleLabel: 'Dúvidas e Dicas',
+    simpleShortLabel: 'Dúvidas',
+    simpleHint: 'Explicações simples',
     icon: BookOpen,
     grupo: 'sistema',
   },
@@ -90,6 +121,9 @@ const NAV_ITEMS: NavItem[] = [
     id: 'configuracoes',
     label: 'Configurações',
     shortLabel: 'Ajustes',
+    simpleLabel: 'Ajustes',
+    simpleShortLabel: 'Ajustes',
+    simpleHint: 'Backup e Modo Assistente',
     icon: Settings,
     grupo: 'sistema',
   },
@@ -124,6 +158,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     temaEfetivo,
     alternarTemaRapido,
     alternarModoRecuperacao,
+    abrirEntrevistaGuiada,
     sairModoDemo,
     abrirRegistroRapido,
     erroEspacoDisco,
@@ -139,15 +174,28 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [menuMobileAberto, setMenuMobileAberto] = useState(false);
   const [painelPendenciasAberto, setPainelPendenciasAberto] = useState(false);
 
+  // Reset scroll to top cleanly on route change
+  useEffect(() => {
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+  }, [rota]);
+
   const hojeCalc = useMemo(() => calcularQuantoCabeGastarHoje(estado), [estado]);
   const pendenciasCount = hojeCalc.pendenciasBloqueantes.length;
   const itemAtivo = NAV_ITEMS.find((i) => i.id === rota) ?? NAV_ITEMS[0];
+  const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
 
-  const grupos: Array<{ key: NavItem['grupo']; titulo: string }> = [
-    { key: 'dia', titulo: 'Dia a dia' },
-    { key: 'plano', titulo: 'Planejamento' },
-    { key: 'sistema', titulo: 'Apoio e sistema' },
-  ];
+  const grupos: Array<{ key: NavItem['grupo']; titulo: string }> = modoAssistente
+    ? [
+        { key: 'dia', titulo: 'Seu dia a dia' },
+        { key: 'plano', titulo: 'Decisões e futuro' },
+        { key: 'sistema', titulo: 'Ajuda e ajustes' },
+      ]
+    : [
+        { key: 'dia', titulo: 'Dia a dia' },
+        { key: 'plano', titulo: 'Planejamento' },
+        { key: 'sistema', titulo: 'Apoio e sistema' },
+      ];
 
   const renderMobileNavTab = (tabId: RotaApp) => {
     const item = NAV_ITEMS.find((i) => i.id === tabId)!;
@@ -172,7 +220,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         >
           <Icon className="w-5 h-5" aria-hidden="true" />
         </span>
-        <span className="leading-none">{item.shortLabel}</span>
+        <span className="leading-none">
+          {modoAssistente ? item.simpleShortLabel : item.shortLabel}
+        </span>
       </button>
     );
   };
@@ -225,14 +275,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               {NAV_ITEMS.filter((i) => i.grupo === g.key).map((item) => {
                 const Icon = item.icon;
                 const ativo = rota === item.id;
+                const rotulo = modoAssistente ? item.simpleLabel : item.label;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => setRota(item.id)}
                     aria-current={ativo ? 'page' : undefined}
-                    title={sidebarRecolhida ? item.label : undefined}
-                    className={`w-full min-h-[44px] rounded-xl flex items-center gap-3 px-3 text-sm font-medium transition-colors ${
+                    title={sidebarRecolhida ? rotulo : undefined}
+                    className={`w-full min-h-[44px] rounded-xl flex items-center gap-3 px-3 py-1.5 text-left text-sm font-medium transition-colors ${
                       sidebarRecolhida ? 'justify-center px-0' : ''
                     }`}
                     style={{
@@ -241,7 +292,21 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     }}
                   >
                     <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
-                    {!sidebarRecolhida && <span className="truncate">{item.label}</span>}
+                    {!sidebarRecolhida && (
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate leading-tight">{rotulo}</span>
+                        {modoAssistente && (
+                          <span
+                            className="block truncate text-[11px] font-normal mt-0.5 leading-tight"
+                            style={{
+                              color: ativo ? 'rgba(255,255,255,0.85)' : 'var(--color-sidebar-muted)',
+                            }}
+                          >
+                            {item.simpleHint}
+                          </span>
+                        )}
+                      </span>
+                    )}
                   </button>
                 );
               })}
@@ -250,6 +315,31 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </nav>
 
         <div className="p-3 border-t border-white/10 space-y-2">
+          {!sidebarRecolhida && (
+            <button
+              type="button"
+              onClick={alternarModoRecuperacao}
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left text-xs flex items-center justify-between gap-2 transition-colors"
+              style={{
+                backgroundColor: 'var(--color-sidebar-surface)',
+                border: modoAssistente
+                  ? '1px solid rgba(94, 234, 212, 0.35)'
+                  : '1px solid rgba(255,255,255,0.1)',
+              }}
+            >
+              <span className="min-w-0">
+                <strong className="block text-xs leading-tight">
+                  {modoAssistente ? 'Modo Assistente' : 'Painel Completo'}
+                </strong>
+                <span className="block text-[10px] opacity-75 truncate mt-0.5">
+                  {modoAssistente ? 'Toque para ver completo' : 'Toque para modo simples'}
+                </span>
+              </span>
+              <Badge variant={modoAssistente ? 'positivo' : 'neutro'}>
+                {modoAssistente ? 'Ativo' : 'Off'}
+              </Badge>
+            </button>
+          )}
           {podeInstalarPWA && !sidebarRecolhida && (
             <button
               type="button"
@@ -330,7 +420,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 className="font-display font-bold text-base sm:text-lg leading-none truncate"
                 style={{ color: 'var(--color-text)' }}
               >
-                {itemAtivo.label}
+                {modoAssistente ? itemAtivo.simpleLabel : itemAtivo.label}
               </h1>
               {!online && (
                 <span
@@ -397,7 +487,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               type="button"
               onClick={alternarModoRecuperacao}
               aria-pressed={estado.planejamento.modoRecuperacaoAtivo}
-              title="Alternar Modo Foco: Recuperação Financeira"
+              title="Alternar entre Modo Assistente (Simples) e Painel Completo"
               className="hidden md:inline-flex items-center gap-1.5 min-h-[42px] px-3 rounded-xl text-xs font-semibold border transition-colors"
               style={{
                 backgroundColor: estado.planejamento.modoRecuperacaoAtivo
@@ -412,7 +502,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               }}
             >
               <ShieldAlert className="w-4 h-4" />
-              <span className="hidden xl:inline">Recuperação</span>
+              <span className="hidden xl:inline">
+                {estado.planejamento.modoRecuperacaoAtivo ? 'Assistente' : 'Completo'}
+              </span>
             </button>
 
             {/* Notifications / Pending Items trigger — opens MD3 Bottom Sheet Modal (zero clipping!) */}
@@ -547,7 +639,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             }}
           >
             <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-            <span>{estado.planejamento.modoRecuperacaoAtivo ? 'Foco: Ativo' : 'Modo Foco'}</span>
+            <span>
+              {estado.planejamento.modoRecuperacaoAtivo ? 'Modo Assistente' : 'Painel Completo'}
+            </span>
           </button>
         </div>
 
@@ -601,7 +695,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         {/* Main Content Area — generous bottom clearance above MD3 bottom bar */}
         <main
           id="conteudo-principal"
-          className="flex-1 w-full max-w-[1400px] mx-auto px-3 sm:px-6 py-3.5 sm:py-6 pb-24 lg:pb-10"
+          className="flex-1 w-full max-w-[1400px] mx-auto px-3 sm:px-6 py-3.5 sm:py-6 pb-28 lg:pb-10"
         >
           {children}
         </main>
@@ -663,33 +757,46 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </p>
           </div>
         ) : (
-          <ul className="space-y-2.5">
-            {hojeCalc.pendenciasBloqueantes.map((p, idx) => (
-              <li
-                key={idx}
-                className="rounded-xl p-3.5 flex items-center justify-between gap-3"
-                style={{
-                  backgroundColor: 'var(--color-warning-bg)',
-                  border: '1px solid var(--color-warning-border)',
-                }}
-              >
-                <span className="text-sm leading-snug min-w-0" style={{ color: 'var(--color-text)' }}>
-                  {p}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPainelPendenciasAberto(false);
-                    setRota(p.toLowerCase().includes('cartão') ? 'cartoes' : 'calendario');
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => {
+                setPainelPendenciasAberto(false);
+                void abrirEntrevistaGuiada();
+              }}
+              className="btn-base btn-primary w-full"
+            >
+              <MessageSquareText className="w-4 h-4" />
+              Responder tudo passo a passo (entrevista)
+            </button>
+            <ul className="space-y-2.5">
+              {hojeCalc.pendenciasBloqueantes.map((p, idx) => (
+                <li
+                  key={idx}
+                  className="rounded-xl p-3.5 flex items-center justify-between gap-3"
+                  style={{
+                    backgroundColor: 'var(--color-warning-bg)',
+                    border: '1px solid var(--color-warning-border)',
                   }}
-                  className="btn-base btn-sm btn-secondary shrink-0"
                 >
-                  Resolver
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
+                  <span className="text-sm leading-snug min-w-0" style={{ color: 'var(--color-text)' }}>
+                    {p}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPainelPendenciasAberto(false);
+                      setRota(p.toLowerCase().includes('cartão') ? 'cartoes' : 'calendario');
+                    }}
+                    className="btn-base btn-sm btn-secondary shrink-0"
+                  >
+                    Resolver
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </Modal>
 
@@ -723,10 +830,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-3 space-y-1">
+            <div
+              className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 pb-safe space-y-1"
+              style={{ WebkitOverflowScrolling: 'touch' }}
+            >
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const ativo = rota === item.id;
+                const rotulo = modoAssistente ? item.simpleLabel : item.label;
                 return (
                   <button
                     key={item.id}
@@ -735,19 +846,45 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       setRota(item.id);
                       setMenuMobileAberto(false);
                     }}
-                    className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-medium active:scale-[0.98]"
+                    className="w-full min-h-[48px] px-3.5 py-2 rounded-xl flex items-center gap-3 text-left text-sm font-medium active:scale-[0.98]"
                     style={{
                       backgroundColor: ativo ? 'var(--color-primary)' : 'transparent',
                       color: ativo ? 'var(--color-on-primary)' : 'var(--color-sidebar-text)',
                     }}
                   >
                     <Icon className="w-5 h-5 shrink-0" />
-                    <span>{item.label}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate leading-tight">{rotulo}</span>
+                      {modoAssistente && (
+                        <span
+                          className="block truncate text-[11px] font-normal mt-0.5 leading-tight"
+                          style={{
+                            color: ativo ? 'rgba(255,255,255,0.85)' : 'var(--color-sidebar-muted)',
+                          }}
+                        >
+                          {item.simpleHint}
+                        </span>
+                      )}
+                    </span>
                   </button>
                 );
               })}
 
               <div className="pt-4 mt-4 border-t border-white/10 space-y-2 px-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuMobileAberto(false);
+                    void abrirEntrevistaGuiada();
+                  }}
+                  className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center justify-between text-xs font-semibold"
+                  style={{ backgroundColor: 'var(--color-sidebar-surface)' }}
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <MessageSquareText className="w-4 h-4" /> Entrevista guiada
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 opacity-80" />
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -758,10 +895,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   style={{ backgroundColor: 'var(--color-sidebar-surface)' }}
                 >
                   <span className="inline-flex items-center gap-2">
-                    <ShieldAlert className="w-4 h-4" /> Modo Recuperação
+                    <ShieldAlert className="w-4 h-4" /> Modo Assistente
                   </span>
                   <Badge variant={estado.planejamento.modoRecuperacaoAtivo ? 'positivo' : 'neutro'}>
-                    {estado.planejamento.modoRecuperacaoAtivo ? 'Ativo' : 'Desligado'}
+                    {estado.planejamento.modoRecuperacaoAtivo ? 'Ativo' : 'Completo'}
                   </Badge>
                 </button>
                 <button

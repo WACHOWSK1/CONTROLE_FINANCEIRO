@@ -33,6 +33,7 @@ import {
   MoneyInput,
   MoneyText,
 } from '../components/ui/Primitives';
+import { AssistantPageGuide } from '../components/ui/AssistantPageGuide';
 
 export const CalendarioPage: React.FC = () => {
   const {
@@ -42,8 +43,10 @@ export const CalendarioPage: React.FC = () => {
     setBuscaGlobal,
     atualizarEstado,
     abrirRegistroRapido,
+    abrirEntrevistaGuiada,
     setRota,
   } = useApp();
+  const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
 
   const [aba, setAba] = useState<'calendario' | 'extrato'>('calendario');
   const [filtroEstado, setFiltroEstado] = useState<'todos' | 'previsto' | 'confirmado'>('todos');
@@ -100,7 +103,7 @@ export const CalendarioPage: React.FC = () => {
         const db = b.dataPagamento ?? b.dataVencimento ?? b.dataOcorrencia ?? '9999-99-99';
         return db.localeCompare(da);
       });
-  }, [estado.movimentos, filtroEstado, buscaGlobal]);
+  }, [estado.movimentos, filtroEstado, filtroContaId, buscaGlobal]);
 
   const previstosPendentes = useMemo(
     () => estado.movimentos.filter((m) => m.estado === 'previsto'),
@@ -244,6 +247,53 @@ export const CalendarioPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <AssistantPageGuide
+        selo="Assistente • Minhas Contas"
+        tom={
+          saldos.saldoOperacionalRealCentavos < 0 || hojeCalc.menorSaldoProjetadoCentavos < 0
+            ? 'critico'
+            : hojeCalc.pendenciasBloqueantes.length > 0
+              ? 'atencao'
+              : 'positivo'
+        }
+        titulo={
+          saldos.saldoOperacionalRealCentavos < 0
+            ? `Sua conta está em ${formatBRL(saldos.saldoOperacionalRealCentavos)} hoje.`
+            : hojeCalc.pendenciasBloqueantes.length > 0
+              ? `Faltam ${hojeCalc.pendenciasBloqueantes.length} informação(ões) para completar o calendário.`
+              : `Seu saldo atual é ${formatBRL(saldos.saldoOperacionalRealCentavos)} com as datas em ordem.`
+        }
+        resumo={
+          previstosPendentes.length > 0
+            ? `Aqui você vê a ordem em que o dinheiro entra e sai. Há ${previstosPendentes.length} lançamento(s) previsto(s): quando o dinheiro cair ou você pagar, toque em "Confirmar" com o valor real.`
+            : 'Aqui você acompanha suas entradas e saídas por data. Toque no botão abaixo sempre que fizer um gasto ou receber dinheiro.'
+        }
+        dicaEvitar={
+          saldos.saldoOperacionalRealCentavos < 0
+            ? 'Evite considerar o limite do cheque especial como dinheiro disponível.'
+            : 'Não confirme um pagamento ou salário antes de ele realmente aparecer no extrato do banco.'
+        }
+        acaoPrincipal={
+          hojeCalc.pendenciasBloqueantes.length > 0
+            ? {
+                rotulo: 'Completar datas na entrevista',
+                onClick: () => void abrirEntrevistaGuiada(),
+              }
+            : {
+                rotulo: 'Anotar gasto ou entrada',
+                onClick: () => abrirRegistroRapido('saida'),
+              }
+        }
+        acaoSecundaria={
+          hojeCalc.pendenciasBloqueantes.length > 0
+            ? {
+                rotulo: 'Anotar gasto agora',
+                onClick: () => abrirRegistroRapido('saida'),
+              }
+            : undefined
+        }
+      />
+
       {/* Top Action Strip & Tab Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div
@@ -262,7 +312,7 @@ export const CalendarioPage: React.FC = () => {
               color: aba === 'calendario' ? 'var(--color-text)' : 'var(--color-text-secondary)',
             }}
           >
-            Calendário e vencimentos
+            {modoAssistente ? 'Datas e contas' : 'Calendário e vencimentos'}
           </button>
           <button
             type="button"
@@ -275,7 +325,7 @@ export const CalendarioPage: React.FC = () => {
               color: aba === 'extrato' ? 'var(--color-text)' : 'var(--color-text-secondary)',
             }}
           >
-            Extrato ({estado.movimentos.length})
+            {modoAssistente ? `Tudo registrado (${estado.movimentos.length})` : `Extrato (${estado.movimentos.length})`}
           </button>
         </div>
 
@@ -295,11 +345,24 @@ export const CalendarioPage: React.FC = () => {
           {estado.contas.length >= 2 && (
             <button
               type="button"
-              onClick={() => setModalTransf(true)}
+              onClick={() => {
+                setOrigemId(
+                  estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ??
+                    estado.contas[0]?.id ??
+                    'principal',
+                );
+                setDestinoId(
+                  estado.contas.find((c) => !c.incluirNoCaixaOperacional)?.id ??
+                    estado.contas[1]?.id ??
+                    'reserva',
+                );
+                setDataTransf(estado.dataReferenciaHoje);
+                setModalTransf(true);
+              }}
               className="btn-base btn-sm btn-secondary"
             >
               <ArrowLeftRight className="w-4 h-4" />
-              Transferir entre contas
+              {modoAssistente ? 'Mover para reserva' : 'Transferir entre contas'}
             </button>
           )}
           <button
@@ -308,7 +371,7 @@ export const CalendarioPage: React.FC = () => {
             className="btn-base btn-sm btn-primary"
           >
             <Plus className="w-4 h-4" />
-            Registrar movimento
+            {modoAssistente ? 'Anotar gasto/entrada' : 'Registrar movimento'}
           </button>
         </div>
       </div>

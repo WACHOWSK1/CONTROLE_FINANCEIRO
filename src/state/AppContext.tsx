@@ -66,6 +66,8 @@ interface AppContextValue {
   setTema: (tema: TemaPreferido) => void;
   alternarTemaRapido: () => void;
   alternarModoRecuperacao: () => void;
+  abrirEntrevistaGuiada: () => Promise<void>;
+  concluirEntrevistaGuiada: () => Promise<void>;
 
   // State mutations with atomic IndexedDB save & undo snapshot
   atualizarEstado: (
@@ -540,15 +542,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toast: {
           tipo: 'info',
           titulo: estado.planejamento.modoRecuperacaoAtivo
-            ? 'Visão completa ativada'
-            : 'Modo Recuperação ativado',
+            ? 'Painel Completo ativado'
+            : 'Modo Assistente ativado',
           descricao: estado.planejamento.modoRecuperacaoAtivo
-            ? 'Exibindo todos os módulos e gráficos completos.'
-            : 'Interface simplificada com foco no caixa real, vencimentos e dívidas.',
+            ? 'Exibindo todos os gráficos e detalhamentos técnicos.'
+            : 'Linguagem simples dizendo o que fazer, o que evitar e como ficam os próximos meses.',
         },
       },
     );
   }, [estado.planejamento.modoRecuperacaoAtivo, atualizarEstado]);
+
+  const abrirEntrevistaGuiada = useCallback(async () => {
+    await atualizarEstado((e) => ({
+      ...e,
+      entrevistaConcluida: false,
+    }));
+  }, [atualizarEstado]);
+
+  const concluirEntrevistaGuiada = useCallback(async () => {
+    await atualizarEstado((e) => ({
+      ...e,
+      entrevistaConcluida: true,
+    }));
+    setRota('hoje');
+  }, [atualizarEstado]);
 
   const entrarModoDemo = useCallback(async () => {
     const { estado: estadoDemo } = aplicarImportacaoInicial(
@@ -617,6 +634,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const novoEstado: EstadoApp = {
         ...base,
         inicializado: true,
+        entrevistaConcluida: true,
         revisaoLocal: 1,
         atualizadoEm: agora,
         preferencias: { ...estado.preferencias },
@@ -814,9 +832,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? 'Arquivo já importado anteriormente. Nenhuma duplicação foi criada.'
           : analise.tipo === 'revisao_posterior'
             ? `Revisão ${analise.revisaoNova} mesclada preservando seus lançamentos e edições.`
-            : 'Plano importado com sucesso no armazenamento local deste aparelho.';
+            : 'Arquivo lido! Agora responda perguntas rápidas para montarmos seu painel.';
 
-      notificar({ tipo: 'sucesso', titulo: 'Importação concluída', descricao: msg });
+      notificar({ tipo: 'sucesso', titulo: 'Arquivo importado', descricao: msg });
       return { ok: true, mensagem: msg };
     },
     [estado, notificar],
@@ -828,6 +846,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...estadoRestaurado,
         modoDemo: false,
         inicializado: true,
+        entrevistaConcluida: estadoRestaurado.entrevistaConcluida ?? true,
         revisaoLocal: Math.max(estado.revisaoLocal + 1, estadoRestaurado.revisaoLocal + 1),
         atualizadoEm: new Date().toISOString(),
       };
@@ -953,6 +972,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTema,
     alternarTemaRapido,
     alternarModoRecuperacao,
+    abrirEntrevistaGuiada,
+    concluirEntrevistaGuiada,
     atualizarEstado,
     desfazerUltimaAcao,
     temDesfazer,

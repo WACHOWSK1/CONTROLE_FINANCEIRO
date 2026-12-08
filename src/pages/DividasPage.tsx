@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calculator,
@@ -35,6 +35,7 @@ import {
   MoneyText,
 } from '../components/ui/Primitives';
 import { DebtPayoffChart } from '../components/charts/FinancialCharts';
+import { AdvancedDisclosure, AssistantPageGuide } from '../components/ui/AssistantPageGuide';
 
 export const DividasPage: React.FC = () => {
   const { estado, atualizarEstado } = useApp();
@@ -69,6 +70,18 @@ export const DividasPage: React.FC = () => {
   const [simPrazo, setSimPrazo] = useState(() =>
     temDDC && contrato?.prazoRestanteMeses ? String(contrato.prazoRestanteMeses) : '12',
   );
+
+  // Sync Price simulator inputs automatically whenever a real DDC is registered/updated
+  useEffect(() => {
+    if (contrato && contrato.saldoQuitacaoCentavos !== null && contrato.prazoRestanteMeses !== null) {
+      setSimSaldoStr(centavosParaInput(contrato.saldoQuitacaoCentavos));
+      setSimSaldoC(contrato.saldoQuitacaoCentavos);
+      setSimPrazo(String(contrato.prazoRestanteMeses));
+      if (contrato.jurosMensaisBp !== null && contrato.jurosMensaisBp > 0) {
+        setSimTaxaPct((contrato.jurosMensaisBp / 100).toFixed(2).replace('.', ','));
+      }
+    }
+  }, [contrato?.saldoQuitacaoCentavos, contrato?.prazoRestanteMeses, contrato?.jurosMensaisBp]);
   const [simExtraStr, setSimExtraStr] = useState('50,00');
   const [simExtraC, setSimExtraC] = useState<Centavos | null>(5000);
   const [simMesInicioExtra, setSimMesInicioExtra] = useState('1');
@@ -158,6 +171,38 @@ export const DividasPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <AssistantPageGuide
+        selo="Assistente • Empréstimo"
+        tom={!contrato ? 'padrao' : !temDDC ? 'atencao' : 'positivo'}
+        titulo={
+          !contrato
+            ? 'Nenhum empréstimo cadastrado por enquanto.'
+            : !temDDC
+              ? `Seu empréstimo (${contrato.credor}) desconta ${formatBRL(contrato.parcelaCentavos)}/mês — próximo passo: pedir o DDC gratuito.`
+              : `Empréstimo com ${contrato.credor}: saldo oficial de ${formatBRL(contrato.saldoQuitacaoCentavos)} registrado.`
+        }
+        resumo={
+          !contrato
+            ? 'Se você tiver um empréstimo consignado ou parcelamento bancário, cadastre aqui para acompanhar e testar se vale a pena trocar por juros menores.'
+            : !temDDC
+              ? 'O DDC é um resumo gratuito que o banco é obrigado a entregar. Com ele em mãos, você consegue comparar ofertas de outros bancos para tentar reduzir sua parcela mensal.'
+              : 'Agora você pode cadastrar contrapropostas ou ofertas de portabilidade abaixo para ver, sem pegadinhas, qual realmente faz você pagar menos.'
+        }
+        dicaEvitar={
+          saldos.saldoOperacionalRealCentavos < 0 ||
+          saldos.saldoReservaSeparadaCentavos < estado.planejamento.metaInicialReservaCentavos
+            ? 'Não use sobras para adiantar parcelas do empréstimo antes de zerar a conta negativa e montar sua reserva inicial.'
+            : 'Não aceite uma parcela menor que alonga muito o prazo sem comparar o total final em reais.'
+        }
+        acaoPrincipal={
+          !contrato
+            ? { rotulo: 'Cadastrar empréstimo', onClick: () => setModalNovoEmp(true) }
+            : !temDDC
+              ? { rotulo: 'Informar DDC do banco', onClick: () => setModalDDC(true) }
+              : { rotulo: 'Comparar proposta de banco', onClick: () => setModalProp(true) }
+        }
+      />
+
       {!contrato ? (
         <EmptyState
           icon={<Landmark className="w-7 h-7" />}
@@ -509,8 +554,13 @@ export const DividasPage: React.FC = () => {
         </>
       )}
 
-      {/* Mathematical Price Simulator (Explicitly separated didactic mode when DDC is absent!) */}
-      <Card padding="lg" className="space-y-4">
+      {/* Mathematical Price Simulator (Progressive disclosure in Assistant Mode) */}
+      <AdvancedDisclosure
+        titulo="Abrir simulador de amortização e gráfico (avançado)"
+        subtitulo="Opcional — simule pagar valores extras todo mês para ver quantos meses e juros você economiza."
+        rotuloOcultar="Ocultar simulador avançado"
+      >
+        <Card padding="lg" className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex items-center gap-2">
             <Calculator className="w-5 h-5" style={{ color: 'var(--color-primary)' }} />
@@ -686,7 +736,8 @@ export const DividasPage: React.FC = () => {
           base={simBasePrice}
           comparado={(simExtraC ?? 0) > 0 ? simComExtraPrice : null}
         />
-      </Card>
+        </Card>
+      </AdvancedDisclosure>
 
       {/* Modal: Register Manual Loan */}
       <Modal

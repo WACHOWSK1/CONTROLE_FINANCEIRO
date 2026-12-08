@@ -15,7 +15,6 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-size-adjust: 100%;
-    overflow-x: hidden;
   }
 
   body {
@@ -24,8 +23,8 @@
     background-color: var(--color-bg);
     color: var(--color-text);
     line-height: 1.5;
-    overflow-x: hidden;
-    overscroll-behavior-y: contain;
+    /* Use overflow-x: clip (NEVER overflow-x: hidden on html+body) so Android Chrome native vertical scrolling & sticky headers never lock */
+    overflow-x: clip;
   }
 
   h1,

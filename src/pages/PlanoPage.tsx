@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   CheckCircle2,
@@ -39,9 +39,11 @@ import {
   CashWaterfallChart,
   CashflowEvolutionChart,
 } from '../components/charts/FinancialCharts';
+import { AdvancedDisclosure, AssistantPageGuide } from '../components/ui/AssistantPageGuide';
 
 export const PlanoPage: React.FC = () => {
   const { estado, competenciaSelecionada, atualizarEstado } = useApp();
+  const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
 
   const [subAba, setSubAba] = useState<'cenarios' | 'envelopes' | 'provisoes' | 'renda_extra'>(
     'cenarios',
@@ -56,6 +58,17 @@ export const PlanoPage: React.FC = () => {
     estado.planejamento.hipoteseFaturaNoCalendario,
   );
   const [simRendaExtra, setSimRendaExtra] = useState(false);
+
+  // Keep sandbox toggles synchronized whenever base planning changes (e.g. after interview)
+  useEffect(() => {
+    setSimCortes(estado.planejamento.metasDeCorteAtivas);
+    setSimProvisao(estado.planejamento.provisaoTesteAtiva);
+    setSimHipotese(estado.planejamento.hipoteseFaturaNoCalendario);
+  }, [
+    estado.planejamento.metasDeCorteAtivas,
+    estado.planejamento.provisaoTesteAtiva,
+    estado.planejamento.hipoteseFaturaNoCalendario,
+  ]);
 
   // Modal: New Annual Provision
   const [modalProv, setModalProv] = useState(false);
@@ -151,6 +164,28 @@ export const PlanoPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
+      <AssistantPageGuide
+        selo="Assistente • Próximos Meses"
+        tom={
+          mesFocoBase && mesFocoBase.resultadoMesCentavos < 0
+            ? 'atencao'
+            : mesFocoBase?.incompleto
+              ? 'atencao'
+              : 'positivo'
+        }
+        titulo={
+          mesFocoBase
+            ? mesFocoBase.incompleto
+              ? `Ainda faltam dados para fechar a conta de ${formatarCompetenciaBR(mesFocoBase.competencia, true)}.`
+              : mesFocoBase.resultadoMesCentavos < 0
+                ? `Em ${formatarCompetenciaBR(mesFocoBase.competencia, true)}, estão faltando ${formatBRL(Math.abs(mesFocoBase.resultadoMesCentavos))}.`
+                : `Em ${formatarCompetenciaBR(mesFocoBase.competencia, true)}, deve sobrar ${formatBRL(mesFocoBase.resultadoMesCentavos)}.`
+            : 'Veja como ficam seus próximos meses'
+        }
+        resumo="Aqui você testa ideias (como cortar gastos ou ver o que acontece sem uma ajuda mensal) sem mexer no seu saldo real. Nada muda de verdade até você clicar em 'Ativar metas'."
+        dicaEvitar="Não conte com dinheiro incerto para pagar contas essenciais — experimente desmarcar 'Incluir ajuda mensal' para testar sua segurança."
+      />
+
       {/* Sub-navigation tabs (clean 2x2 grid on Android 360px, inline on sm+) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div
@@ -159,9 +194,21 @@ export const PlanoPage: React.FC = () => {
           role="tablist"
         >
           {[
-            { id: 'cenarios' as const, label: 'Cenários e 12 meses', icon: SlidersHorizontal },
-            { id: 'envelopes' as const, label: 'Orçamento e envelopes', icon: TrendingUp },
-            { id: 'provisoes' as const, label: 'Provisões e reserva', icon: PiggyBank },
+            {
+              id: 'cenarios' as const,
+              label: modoAssistente ? 'Próximos meses' : 'Cenários e 12 meses',
+              icon: SlidersHorizontal,
+            },
+            {
+              id: 'envelopes' as const,
+              label: modoAssistente ? 'Limites de gasto' : 'Orçamento e envelopes',
+              icon: TrendingUp,
+            },
+            {
+              id: 'provisoes' as const,
+              label: modoAssistente ? 'Guardar dinheiro' : 'Provisões e reserva',
+              icon: PiggyBank,
+            },
             { id: 'renda_extra' as const, label: 'Renda extra', icon: Briefcase },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -336,19 +383,25 @@ export const PlanoPage: React.FC = () => {
             )}
           </Card>
 
-          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-            <Card padding="lg" className="xl:col-span-7">
-              <CashflowEvolutionChart
-                meses={projAlternativa.meses}
-                titulo={`Projeção de ${horizonteMeses} meses (Cenário simulado)`}
-              />
-            </Card>
-            {mesFocoAlt && (
-              <Card padding="lg" className="xl:col-span-5">
-                <CashWaterfallChart mes={mesFocoAlt} />
+          <AdvancedDisclosure
+            titulo="Ver gráficos comparativos dos próximos meses (opcional)"
+            subtitulo="Abra se quiser visualizar a evolução mês a mês e o gráfico cascata."
+            rotuloOcultar="Ocultar gráficos"
+          >
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
+              <Card padding="lg" className="xl:col-span-7">
+                <CashflowEvolutionChart
+                  meses={projAlternativa.meses}
+                  titulo={`Projeção de ${horizonteMeses} meses (Cenário simulado)`}
+                />
               </Card>
-            )}
-          </div>
+              {mesFocoAlt && (
+                <Card padding="lg" className="xl:col-span-5">
+                  <CashWaterfallChart mes={mesFocoAlt} />
+                </Card>
+              )}
+            </div>
+          </AdvancedDisclosure>
         </div>
       )}
 
