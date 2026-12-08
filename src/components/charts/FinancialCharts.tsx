@@ -56,7 +56,9 @@ export const CashflowEvolutionChart: React.FC<{
     ...meses.map((m) =>
       Math.max(
         m.receitasPrevistasCentavos,
-        m.despesasForaCartoesPrevistasCentavos + m.faturasCartoesPrevistasCentavos + m.provisoesMesCentavos,
+        m.despesasForaCartoesPrevistasCentavos +
+          m.faturasCartoesPrevistasCentavos +
+          m.provisoesMesCentavos,
         Math.abs(m.caixaAcumuladoCentavos),
       ),
     ),
@@ -118,7 +120,6 @@ export const CashflowEvolutionChart: React.FC<{
               aria-label={`${titulo} de ${periodo}`}
               className="w-full h-auto min-w-[280px]"
             >
-              {/* Zero baseline */}
               <line
                 x1={padL}
                 y1={yZero}
@@ -127,7 +128,6 @@ export const CashflowEvolutionChart: React.FC<{
                 stroke="var(--color-border-strong)"
                 strokeWidth="1.2"
               />
-              {/* Bars per month */}
               {meses.map((m, i) => {
                 const cx = padL + i * colW + colW / 2;
                 const barW = Math.min(24, colW * 0.28);
@@ -194,7 +194,6 @@ export const CashflowEvolutionChart: React.FC<{
                 );
               })}
 
-              {/* Projected Accumulated Line */}
               <polyline
                 fill="none"
                 stroke="var(--color-info)"
@@ -320,160 +319,6 @@ export const CashflowEvolutionChart: React.FC<{
             </tbody>
           </table>
         </div>
-      )}
-    </div>
-  );
-};
-
-// ============================================================================
-// 5. Cash Waterfall Composition Chart (Section 10)
-// ============================================================================
-
-export const CashWaterfallChart: React.FC<{
-  mes: ResumoPrevisaoMensal;
-}> = ({ mes }) => {
-  const { privacidade } = useApp();
-  const [showTable, setShowTable] = useState(false);
-
-  const fmt = (v: Centavos) => formatBRL(v, { privacidade });
-
-  const etapas = [
-    {
-      label: 'Receitas',
-      delta: mes.receitasPrevistasCentavos,
-      inicio: 0,
-      fim: mes.receitasPrevistasCentavos,
-      cor: 'var(--color-success)',
-    },
-    {
-      label: 'Fora cartões',
-      delta: -mes.despesasForaCartoesPrevistasCentavos,
-      inicio: mes.receitasPrevistasCentavos,
-      fim: mes.receitasPrevistasCentavos - mes.despesasForaCartoesPrevistasCentavos,
-      cor: 'var(--color-brand-navy)',
-    },
-    {
-      label: 'Faturas',
-      delta: -mes.faturasCartoesPrevistasCentavos,
-      inicio: mes.receitasPrevistasCentavos - mes.despesasForaCartoesPrevistasCentavos,
-      fim: mes.resultadoAntesProvisoesCentavos,
-      cor: 'var(--color-warning)',
-    },
-    ...(mes.provisoesMesCentavos > 0
-      ? [
-          {
-            label: 'Provisões',
-            delta: -mes.provisoesMesCentavos,
-            inicio: mes.resultadoAntesProvisoesCentavos,
-            fim: mes.resultadoMesCentavos,
-            cor: 'var(--color-info)',
-          },
-        ]
-      : []),
-    {
-      label: 'Resultado',
-      delta: mes.resultadoMesCentavos,
-      inicio: 0,
-      fim: mes.resultadoMesCentavos,
-      cor: mes.resultadoMesCentavos < 0 ? 'var(--color-danger)' : 'var(--color-primary)',
-    },
-  ];
-
-  const valores = etapas.flatMap((e) => [e.inicio, e.fim, 0]);
-  const maxV = Math.max(10000, ...valores);
-  const minV = Math.min(0, ...valores);
-  const span = Math.max(10000, maxV - minV);
-
-  const W = 580;
-  const H = 200;
-  const padT = 18;
-  const padB = 34;
-  const padX = 16;
-  const chartH = H - padT - padB;
-  const colW = (W - padX * 2) / etapas.length;
-  const yOf = (v: Centavos) => padT + ((maxV - v) / span) * chartH;
-  const yZero = yOf(0);
-
-  return (
-    <div>
-      <ChartHeader
-        title={`Cascata do fluxo mensal — ${formatarCompetenciaBR(mes.competencia, true)}`}
-        subtitle="Como sua renda se transforma em despesas, faturas e sobra ou déficit no mês (BRL)"
-        showTable={showTable}
-        onToggleTable={() => setShowTable((v) => !v)}
-      />
-
-      {!showTable ? (
-        <div className="w-full overflow-x-auto">
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            role="img"
-            aria-label={`Cascata financeira de ${formatarCompetenciaBR(mes.competencia)}`}
-            className="w-full h-auto min-w-[280px]"
-          >
-            <line
-              x1={padX}
-              y1={yZero}
-              x2={W - padX}
-              y2={yZero}
-              stroke="var(--color-border-strong)"
-              strokeWidth="1.2"
-            />
-            {etapas.map((et, i) => {
-              const cx = padX + i * colW + colW / 2;
-              const bw = Math.min(54, colW * 0.56);
-              const yTop = Math.min(yOf(et.inicio), yOf(et.fim));
-              const h = Math.max(3, Math.abs(yOf(et.fim) - yOf(et.inicio)));
-              return (
-                <g key={et.label}>
-                  <rect
-                    x={cx - bw / 2}
-                    y={yTop}
-                    width={bw}
-                    height={h}
-                    rx="5"
-                    fill={et.cor}
-                    opacity="0.9"
-                  />
-                  <text
-                    x={cx}
-                    y={H - 10}
-                    textAnchor="middle"
-                    fontSize="11"
-                    fontWeight="600"
-                    fill="var(--color-text-secondary)"
-                  >
-                    {et.label}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-      ) : (
-        <table className="w-full text-sm border-collapse">
-          <thead>
-            <tr
-              className="border-b text-left text-xs uppercase"
-              style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}
-            >
-              <th className="py-2">Etapa</th>
-              <th className="py-2 text-right">Impacto</th>
-              <th className="py-2 text-right">Saldo parcial</th>
-            </tr>
-          </thead>
-          <tbody>
-            {etapas.map((et) => (
-              <tr key={et.label} className="border-b" style={{ borderColor: 'var(--color-border)' }}>
-                <td className="py-2 font-medium">{et.label}</td>
-                <td className="py-2 text-right tabular-nums">
-                  {formatBRL(et.delta, { privacidade, mostrarSinal: true })}
-                </td>
-                <td className="py-2 text-right tabular-nums font-semibold">{fmt(et.fim)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
       )}
     </div>
   );
@@ -611,314 +456,6 @@ export const ExpenseDistributionDonut: React.FC<{
 };
 
 // ============================================================================
-// 5. Cash Waterfall Composition Chart (Section 10)
-// ============================================================================
-
-export const CashWaterfallChart: React.FC<{
-  mes: ResumoPrevisaoMensal;
-}> = ({ mes }) => {
-  const { privacidade } = useApp();
-  const [showTable, setShowTable] = useState(false);
-
-  const fmt = (v: Centavos) => formatBRL(v, { privacidade });
-
-  const etapas = [
-    {
-      label: 'Receitas',
-      delta: mes.receitasPrevistasCentavos,
-      inicio: 0,
-      fim: mes.receitasPrevistasCentavos,
-      cor: 'var(--color-success)',
-    },
-    {
-      label: 'Fora cartões',
-      delta: -mes.despesasForaCartoesPrevistasCentavos,
-      inicio: mes.receitasPrevistasCentavos,
-      fim: mes.receitasPrevistasCentavos - mes.despesasForaCartoesPrevistasCentavos,
-      cor: 'var(--color-brand-navy)',
-    },
-    {
-      label: 'Faturas',
-      delta: -mes.faturasCartoesPrevistasCentavos,
-      inicio: mes.receitasPrevistasCentavos - mes.despesasForaCartoesPrevistasCentavos,
-      fim: mes.resultadoAntesProvisoesCentavos,
-      cor: 'var(--color-warning)',
-    },
-    ...(mes.provisoesMesCentavos > 0
-      ? [
-          {
-            label: 'Provisões',
-            delta: -mes.provisoesMesCentavos,
-            inicio: mes.resultadoAntesProvisoesCentavos,
-            fim: mes.resultadoMesCentavos,
-            cor: 'var(--color-info)',
-          },
-        ]
-      : []),
-    {
-      label: 'Resultado',
-      delta: mes.resultadoMesCentavos,
-      inicio: 0,
-      fim: mes.resultadoMesCentavos,
-      cor: mes.resultadoMesCentavos < 0 ? 'var(--color-danger)' : 'var(--color-primary)',
-    },
-  ];
-
-  const valores = etapas.flatMap((e) => [e.inicio, e.fim, 0]);
-  const maxV = Math.max(10000, ...valores);
-  const minV = Math.min(0, ...valores);
-  const span = Math.max(10000, maxV - minV);
-
-  const W = 580;
-  const H = 200;
-  const padT = 18;
-  const padB = 34;
-  const padX = 16;
-  const chartH = H - padT - padB;
-  const colW = (W - padX * 2) / etapas.length;
-  const yOf = (v: Centavos) => padT + ((maxV - v) / span) * chartH;
-  const yZero = yOf(0);
-
-  return (
-    <div>
-      <ChartHeader
-        title={`Cascata do fluxo mensal — ${formatarCompetenciaBR(mes.competencia, true)}`}
-        subtitle="Como sua renda se transforma em despesas, faturas e sobra ou déficit no mês (BRL)"
-        showTable={showTable}
-        onToggleTable={() => setShowTable((v) => !v)}
-      />
-
-      {!showTable ? (
-        <div className="w-full overflow-x-auto">
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            role="img"
-            aria-label={`Cascata financeira de ${formatarCompetenciaBR(mes.competencia)}`}
-            className="w-full h-auto min-w-[280px]"
-          >
-            <line
-              x1={padX}
-              y1={yZero}
-              x2={W - padX}
-              y2={yZero}
-              stroke="var(--color-border-strong)"
-              strokeWidth="1.2"
-            />
-            {etapas.map((et, i) => {
-              const cx = padX + i * colW + colW / 2;
-              const bw = Math.min(54, colW * 0.56);
-              const yTop = Math.min(yOf(et.inicio), yOf(et.fim));
-              const h = Math.max(3, Math.abs(yOf(et.fim) - yOf(et.inicio)));
-              return (
-                <g key={et.label}>
-                  <rect
-                    x={cx - bw / 2}
-                    y={yTop}
-                    width={bw}
-                    height={h}
-                    rx="5"
-                    fill={et.cor}
-                    opacity="0.9"
-                  />
-                  <text
-                    x={cx}
-                    y={H - 10}
-                    textAnchor="middle"
-                    fontSize="11"
-                    fontWeight="600"
-                    fill="var(--color-text-secondary)"
-                  >
-                    {et.label}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-      ) : (
-        <table className="w-full text-sm border-collapse">
-          <thead>
-            <tr
-              className="border-b text-left text-xs uppercase"
-              style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}
-            >
-              <th className="py-2">Etapa</th>
-              <th className="py-2 text-right">Impacto</th>
-              <th className="py-2 text-right">Saldo parcial</th>
-            </tr>
-          </thead>
-          <tbody>
-            {etapas.map((et) => (
-              <tr key={et.label} className="border-b" style={{ borderColor: 'var(--color-border)' }}>
-                <td className="py-2 font-medium">{et.label}</td>
-                <td className="py-2 text-right tabular-nums">
-                  {formatBRL(et.delta, { privacidade, mostrarSinal: true })}
-                </td>
-                <td className="py-2 text-right tabular-nums font-semibold">{fmt(et.fim)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
-  );
-};
-
-// ============================================================================
-// 5. Cash Waterfall Composition Chart (Section 10)
-// ============================================================================
-
-export const CashWaterfallChart: React.FC<{
-  mes: ResumoPrevisaoMensal;
-}> = ({ mes }) => {
-  const { privacidade } = useApp();
-  const [showTable, setShowTable] = useState(false);
-
-  const fmt = (v: Centavos) => formatBRL(v, { privacidade });
-
-  const etapas = [
-    {
-      label: 'Receitas',
-      delta: mes.receitasPrevistasCentavos,
-      inicio: 0,
-      fim: mes.receitasPrevistasCentavos,
-      cor: 'var(--color-success)',
-    },
-    {
-      label: 'Fora cartões',
-      delta: -mes.despesasForaCartoesPrevistasCentavos,
-      inicio: mes.receitasPrevistasCentavos,
-      fim: mes.receitasPrevistasCentavos - mes.despesasForaCartoesPrevistasCentavos,
-      cor: 'var(--color-brand-navy)',
-    },
-    {
-      label: 'Faturas',
-      delta: -mes.faturasCartoesPrevistasCentavos,
-      inicio: mes.receitasPrevistasCentavos - mes.despesasForaCartoesPrevistasCentavos,
-      fim: mes.resultadoAntesProvisoesCentavos,
-      cor: 'var(--color-warning)',
-    },
-    ...(mes.provisoesMesCentavos > 0
-      ? [
-          {
-            label: 'Provisões',
-            delta: -mes.provisoesMesCentavos,
-            inicio: mes.resultadoAntesProvisoesCentavos,
-            fim: mes.resultadoMesCentavos,
-            cor: 'var(--color-info)',
-          },
-        ]
-      : []),
-    {
-      label: 'Resultado',
-      delta: mes.resultadoMesCentavos,
-      inicio: 0,
-      fim: mes.resultadoMesCentavos,
-      cor: mes.resultadoMesCentavos < 0 ? 'var(--color-danger)' : 'var(--color-primary)',
-    },
-  ];
-
-  const valores = etapas.flatMap((e) => [e.inicio, e.fim, 0]);
-  const maxV = Math.max(10000, ...valores);
-  const minV = Math.min(0, ...valores);
-  const span = Math.max(10000, maxV - minV);
-
-  const W = 580;
-  const H = 200;
-  const padT = 18;
-  const padB = 34;
-  const padX = 16;
-  const chartH = H - padT - padB;
-  const colW = (W - padX * 2) / etapas.length;
-  const yOf = (v: Centavos) => padT + ((maxV - v) / span) * chartH;
-  const yZero = yOf(0);
-
-  return (
-    <div>
-      <ChartHeader
-        title={`Cascata do fluxo mensal — ${formatarCompetenciaBR(mes.competencia, true)}`}
-        subtitle="Como sua renda se transforma em despesas, faturas e sobra ou déficit no mês (BRL)"
-        showTable={showTable}
-        onToggleTable={() => setShowTable((v) => !v)}
-      />
-
-      {!showTable ? (
-        <div className="w-full overflow-x-auto">
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            role="img"
-            aria-label={`Cascata financeira de ${formatarCompetenciaBR(mes.competencia)}`}
-            className="w-full h-auto min-w-[280px]"
-          >
-            <line
-              x1={padX}
-              y1={yZero}
-              x2={W - padX}
-              y2={yZero}
-              stroke="var(--color-border-strong)"
-              strokeWidth="1.2"
-            />
-            {etapas.map((et, i) => {
-              const cx = padX + i * colW + colW / 2;
-              const bw = Math.min(54, colW * 0.56);
-              const yTop = Math.min(yOf(et.inicio), yOf(et.fim));
-              const h = Math.max(3, Math.abs(yOf(et.fim) - yOf(et.inicio)));
-              return (
-                <g key={et.label}>
-                  <rect
-                    x={cx - bw / 2}
-                    y={yTop}
-                    width={bw}
-                    height={h}
-                    rx="5"
-                    fill={et.cor}
-                    opacity="0.9"
-                  />
-                  <text
-                    x={cx}
-                    y={H - 10}
-                    textAnchor="middle"
-                    fontSize="11"
-                    fontWeight="600"
-                    fill="var(--color-text-secondary)"
-                  >
-                    {et.label}
-                  </text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-      ) : (
-        <table className="w-full text-sm border-collapse">
-          <thead>
-            <tr
-              className="border-b text-left text-xs uppercase"
-              style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}
-            >
-              <th className="py-2">Etapa</th>
-              <th className="py-2 text-right">Impacto</th>
-              <th className="py-2 text-right">Saldo parcial</th>
-            </tr>
-          </thead>
-          <tbody>
-            {etapas.map((et) => (
-              <tr key={et.label} className="border-b" style={{ borderColor: 'var(--color-border)' }}>
-                <td className="py-2 font-medium">{et.label}</td>
-                <td className="py-2 text-right tabular-nums">
-                  {formatBRL(et.delta, { privacidade, mostrarSinal: true })}
-                </td>
-                <td className="py-2 text-right tabular-nums font-semibold">{fmt(et.fim)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </div>
-  );
-};
-
-// ============================================================================
 // 3. Stacked Bar for Credit Card Invoice Composition (Section 12)
 // ============================================================================
 
@@ -953,7 +490,10 @@ export const CardCompositionStackedBar: React.FC<{
         {ativos.map((seg) => (
           <span key={seg.label} className="inline-flex items-center gap-1.5 tabular-nums">
             <span className="w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: seg.color }} />
-            {seg.label}: <strong style={{ color: 'var(--color-text)' }}>{formatBRL(seg.valorCentavos, { privacidade })}</strong>
+            {seg.label}:{' '}
+            <strong style={{ color: 'var(--color-text)' }}>
+              {formatBRL(seg.valorCentavos, { privacidade })}
+            </strong>
           </span>
         ))}
       </div>
