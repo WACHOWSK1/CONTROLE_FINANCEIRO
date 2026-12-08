@@ -151,10 +151,10 @@ export const PlanoPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      {/* Sub-navigation tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Sub-navigation tabs (clean 2x2 grid on Android 360px, inline on sm+) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div
-          className="inline-flex flex-wrap p-1 rounded-xl gap-1"
+          className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl gap-1"
           style={{ backgroundColor: 'var(--color-surface-muted)' }}
           role="tablist"
         >

@@ -284,7 +284,43 @@ export const SimularCompraPage: React.FC = () => {
                 <h3 className="font-display font-bold text-base">
                   Impacto mês a mês (Antes vs Depois)
                 </h3>
-                <div className="overflow-x-auto">
+
+                {/* Mobile per-month cards (< sm: zero horizontal scroll!) */}
+                <div className="sm:hidden space-y-2.5">
+                  {simulacao.mesesAfetados.map((m) => (
+                    <div key={m.competencia} className="surface-subtle p-3.5 space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <strong className="text-sm">{formatarCompetenciaBR(m.competencia, true)}</strong>
+                        <span className="font-semibold tabular-nums">
+                          Parcela: <MoneyText value={m.parcelaCentavos} />
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 pt-1.5 border-t" style={{ borderColor: 'var(--color-border)' }}>
+                        <div>
+                          <span className="block" style={{ color: 'var(--color-text-muted)' }}>Antes</span>
+                          <strong className="tabular-nums">
+                            <MoneyText value={m.resultadoAntesCentavos} showSign colorize />
+                          </strong>
+                        </div>
+                        <div>
+                          <span className="block" style={{ color: 'var(--color-text-muted)' }}>Depois</span>
+                          <strong className="tabular-nums">
+                            <MoneyText value={m.resultadoDepoisCentavos} showSign colorize />
+                          </strong>
+                        </div>
+                        <div className="text-right">
+                          <span className="block" style={{ color: 'var(--color-text-muted)' }}>Acumulado</span>
+                          <strong className="tabular-nums">
+                            <MoneyText value={m.acumuladoDepoisCentavos} colorize />
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop table (sm+) */}
+                <div className="hidden sm:block overflow-x-auto">
                   <table className="w-full text-sm border-collapse">
                     <thead>
                       <tr

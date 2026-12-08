@@ -201,8 +201,18 @@ export const QuickEntryModal: React.FC = () => {
       title="Registro rápido"
       subtitle="Valor, categoria e meio de pagamento — pronto em poucos segundos."
       maxWidth="md"
+      footer={
+        <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2">
+          <button type="button" onClick={fecharRegistroRapido} className="btn-base btn-secondary">
+            Cancelar
+          </button>
+          <button type="submit" form="quick-entry-form" className="btn-base btn-primary">
+            Salvar lançamento
+          </button>
+        </div>
+      }
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form id="quick-entry-form" onSubmit={handleSubmit} className="space-y-4">
         {/* Expense vs Income segmented control */}
         <div
           className="grid grid-cols-2 p-1 rounded-xl"
@@ -463,7 +473,7 @@ export const QuickEntryModal: React.FC = () => {
                   key={s}
                   type="button"
                   onClick={() => setDescricao(s)}
-                  className="text-xs px-2.5 py-1 rounded-full"
+                  className="text-xs px-3 py-1.5 rounded-full"
                   style={{
                     backgroundColor: 'var(--color-surface-muted)',
                     color: 'var(--color-text-secondary)',
@@ -474,15 +484,6 @@ export const QuickEntryModal: React.FC = () => {
               ))}
             </div>
           )}
-        </div>
-
-        <div className="flex items-center justify-end gap-2 pt-2">
-          <button type="button" onClick={fecharRegistroRapido} className="btn-base btn-secondary">
-            Cancelar
-          </button>
-          <button type="submit" className="btn-base btn-primary">
-            Salvar lançamento
-          </button>
         </div>
       </form>
     </Modal>

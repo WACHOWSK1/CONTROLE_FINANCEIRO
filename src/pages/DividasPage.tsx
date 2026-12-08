@@ -374,8 +374,66 @@ export const DividasPage: React.FC = () => {
                 Nenhuma proposta cadastrada ainda. Peça contraproposta e cotações de portabilidade com a mesma data-base e prazo restante do DDC para comparar lado a lado.
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm border-collapse">
+              <>
+                {/* Mobile-native proposal cards (< md: zero horizontal scroll!) */}
+                <div className="md:hidden space-y-3">
+                  {comparacoes.map((c) => (
+                    <div key={c.propostaId} className="surface-subtle p-3.5 space-y-2.5 text-xs">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <strong className="text-sm">{c.instituicao}</strong>
+                          <Badge variant={c.vantajosa ? 'positivo' : 'atencao'}>
+                            {c.vantajosa ? 'Vantajosa' : 'Revisar'}
+                          </Badge>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label={`Remover proposta ${c.instituicao}`}
+                          onClick={() =>
+                            void atualizarEstado(
+                              (atual) => removerPropostaConsignado(atual, c.propostaId),
+                              {
+                                permitirDesfazer: true,
+                                toast: { tipo: 'info', titulo: 'Proposta removida' },
+                              },
+                            )
+                          }
+                          className="btn-base btn-sm btn-ghost"
+                          style={{ color: 'var(--color-danger)' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <span style={{ color: 'var(--color-text-muted)' }}>Parcela: </span>
+                          <strong><MoneyText value={c.parcelaPropostaCentavos} /></strong>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--color-text-muted)' }}>Economia/mês: </span>
+                          <strong><MoneyText value={c.economiaMensalCentavos} showSign colorize /></strong>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--color-text-muted)' }}>Prazo / CET: </span>
+                          <strong className="tabular-nums">{c.prazoPropostaMeses}m • {formatBP(c.cetAnualBp)}</strong>
+                        </div>
+                        <div>
+                          <span style={{ color: 'var(--color-text-muted)' }}>Total nominal: </span>
+                          <strong><MoneyText value={c.totalNominalPropostaComCustosAParteCentavos} /></strong>
+                        </div>
+                      </div>
+                      {c.alertas.length > 0 && (
+                        <p className="text-xs leading-snug" style={{ color: 'var(--color-warning)' }}>
+                          {c.alertas.map((a) => a.mensagem).join(' • ')}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop comparison table (md+) */}
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-sm border-collapse">
                   <thead>
                     <tr
                       className="border-b text-left text-xs uppercase"
@@ -445,6 +503,7 @@ export const DividasPage: React.FC = () => {
                   </tbody>
                 </table>
               </div>
+              </>
             )}
           </Card>
         </>

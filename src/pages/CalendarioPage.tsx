@@ -245,9 +245,9 @@ export const CalendarioPage: React.FC = () => {
   return (
     <div className="space-y-5">
       {/* Top Action Strip & Tab Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div
-          className="inline-flex p-1 rounded-xl"
+          className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl"
           style={{ backgroundColor: 'var(--color-surface-muted)' }}
           role="tablist"
         >
@@ -691,8 +691,82 @@ export const CalendarioPage: React.FC = () => {
               description="Ajuste o filtro ou clique em Registrar para incluir um lançamento."
             />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm border-collapse">
+            <>
+              {/* Mobile-native card list (< md: zero horizontal scroll!) */}
+              <div className="md:hidden space-y-2.5">
+                {movimentosFiltrados.map((m) => {
+                  const val =
+                    m.estado === 'confirmado'
+                      ? (m.valorRealizadoCentavos ?? m.valorPrevistoCentavos)
+                      : m.valorPrevistoCentavos;
+                  const assinado =
+                    m.tipo === 'saida' || m.tipo === 'transferencia_saida' ? -val : val;
+                  return (
+                    <div key={m.id} className="surface-subtle p-3.5 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-semibold text-sm leading-snug">{m.descricao}</p>
+                          <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-muted)' }}>
+                            {formatarDataBR(m.dataPagamento ?? m.dataVencimento ?? m.dataOcorrencia)} •{' '}
+                            {m.meioPagamento.toUpperCase()}
+                          </p>
+                        </div>
+                        <span className="font-display font-bold text-base shrink-0">
+                          <MoneyText value={assinado} showSign colorize />
+                        </span>
+                      </div>
+                      <div
+                        className="flex items-center justify-between gap-2 pt-2 border-t"
+                        style={{ borderColor: 'var(--color-border)' }}
+                      >
+                        <Badge variant={m.estado === 'confirmado' ? 'realizado' : 'projetado'}>
+                          {m.estado === 'confirmado' ? 'Realizado' : 'Previsto'}
+                        </Badge>
+                        <div className="inline-flex items-center gap-1.5">
+                          {m.estado === 'previsto' && (
+                            <button
+                              type="button"
+                              onClick={() => abrirConfirmacao(m)}
+                              className="btn-base btn-sm btn-primary"
+                            >
+                              <Check className="w-3.5 h-3.5" /> Confirmar
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMovEditarData(m);
+                              setNovaData(
+                                m.dataPagamento ??
+                                  m.dataVencimento ??
+                                  m.dataOcorrencia ??
+                                  estado.dataReferenciaHoje,
+                              );
+                            }}
+                            aria-label={`Editar data de ${m.descricao}`}
+                            className="btn-base btn-sm btn-secondary"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMovExcluir(m)}
+                            aria-label={`Excluir ${m.descricao}`}
+                            className="btn-base btn-sm btn-ghost"
+                            style={{ color: 'var(--color-danger)' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Desktop statement table (md+) */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-sm border-collapse">
                 <thead>
                   <tr
                     className="border-b text-left text-xs uppercase tracking-wide"
@@ -783,6 +857,7 @@ export const CalendarioPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </Card>
       )}

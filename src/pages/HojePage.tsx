@@ -139,11 +139,11 @@ export const HojePage: React.FC = () => {
   }, [mesRef]);
 
   return (
-    <div className="space-y-5">
-      {/* Mode Banner when Recovery Mode is Active */}
+    <div className="space-y-4 sm:space-y-5">
+      {/* Desktop-only Recovery Mode note (on mobile, the compact top pill already signals it without eating above-the-fold height!) */}
       {modoRecuperacao && (
         <div
-          className="rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm"
+          className="hidden md:flex rounded-2xl px-4 py-2.5 flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
           style={{
             backgroundColor: 'var(--color-primary-soft)',
             border: '1px solid var(--color-primary-subtle)',
@@ -167,30 +167,9 @@ export const HojePage: React.FC = () => {
         </div>
       )}
 
-      {/* Single Highest-Priority Alert Banner (Briefing: max 1 main warning on Hoje) */}
-      <AlertBanner
-        severity={diagnostico.avisoPrincipal.severidade}
-        title={diagnostico.avisoPrincipal.titulo}
-        description={diagnostico.avisoPrincipal.motivo}
-        action={
-          <button
-            type="button"
-            onClick={() => {
-              const d = diagnostico.avisoPrincipal.acaoDestino;
-              if (d === 'revisao') setModalRevisaoAberto(true);
-              else setRota(d);
-            }}
-            className="btn-base btn-sm btn-secondary"
-          >
-            {diagnostico.avisoPrincipal.acaoRotulo}
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        }
-      />
-
-      {/* LAYER 1: Immediate 5-Second Financial Diagnosis */}
+      {/* LAYER 1 FIRST ABOVE THE FOLD (5-second comprehension on 360x800 Android!) */}
       <section aria-label="Diagnóstico imediato">
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-3.5">
           {/* Card 1: Real Operational Balance (strictly without credit limit) */}
           <Card padding="md" className="flex flex-col justify-between gap-2">
             <div className="flex items-center justify-between gap-2">
@@ -334,6 +313,27 @@ export const HojePage: React.FC = () => {
           </Card>
         </div>
       </section>
+
+      {/* Single Highest-Priority Alert Banner (Briefing: max 1 main warning on Hoje) */}
+      <AlertBanner
+        severity={diagnostico.avisoPrincipal.severidade}
+        title={diagnostico.avisoPrincipal.titulo}
+        description={diagnostico.avisoPrincipal.motivo}
+        action={
+          <button
+            type="button"
+            onClick={() => {
+              const d = diagnostico.avisoPrincipal.acaoDestino;
+              if (d === 'revisao') setModalRevisaoAberto(true);
+              else setRota(d);
+            }}
+            className="btn-base btn-sm btn-secondary w-full sm:w-auto"
+          >
+            {diagnostico.avisoPrincipal.acaoRotulo}
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        }
+      />
 
       {/* LAYER 2 + LAYER 3: Executive Diagnosis & "O que fazer agora" */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

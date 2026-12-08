@@ -1,8 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Bell,
   BookOpen,
   CalendarDays,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   CreditCard,
@@ -30,7 +32,7 @@ import {
 import { useApp, type RotaApp } from '../../state/AppContext';
 import { adicionarMeses, formatarCompetenciaBR } from '../../domain/date';
 import { calcularQuantoCabeGastarHoje } from '../../domain/cashflow';
-import { AlertBanner, Badge } from '../ui/Primitives';
+import { AlertBanner, Badge, Modal } from '../ui/Primitives';
 
 interface NavItem {
   id: RotaApp;
@@ -93,16 +95,9 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
-const MOBILE_BOTTOM_TABS: RotaApp[] = ['hoje', 'calendario', 'cartoes', 'plano'];
-
 const BrandMark: React.FC<{ compact?: boolean }> = ({ compact = false }) => (
   <div className="flex items-center gap-2.5 min-w-0">
-    <img
-      src="/favicon.svg"
-      alt=""
-      aria-hidden="true"
-      className="w-8 h-8 rounded-lg shrink-0"
-    />
+    <img src="/favicon.svg" alt="" aria-hidden="true" className="w-8 h-8 rounded-lg shrink-0" />
     {!compact && (
       <div className="min-w-0">
         <p className="font-display font-bold text-base leading-tight tracking-tight truncate">
@@ -153,6 +148,34 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     { key: 'plano', titulo: 'Planejamento' },
     { key: 'sistema', titulo: 'Apoio e sistema' },
   ];
+
+  const renderMobileNavTab = (tabId: RotaApp) => {
+    const item = NAV_ITEMS.find((i) => i.id === tabId)!;
+    const Icon = item.icon;
+    const ativo = rota === tabId;
+    return (
+      <button
+        key={tabId}
+        type="button"
+        onClick={() => setRota(tabId)}
+        aria-current={ativo ? 'page' : undefined}
+        className="min-h-[56px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors active:scale-95"
+        style={{
+          color: ativo ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+        }}
+      >
+        <span
+          className="px-3.5 py-1 rounded-full transition-colors inline-flex items-center justify-center"
+          style={{
+            backgroundColor: ativo ? 'var(--color-primary-subtle)' : 'transparent',
+          }}
+        >
+          <Icon className="w-5 h-5" aria-hidden="true" />
+        </span>
+        <span className="leading-none">{item.shortLabel}</span>
+      </button>
+    );
+  };
 
   return (
     <div className="min-h-dvh flex flex-col lg:flex-row">
@@ -226,13 +249,12 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           ))}
         </nav>
 
-        {/* Sidebar Footer: Contextual Install / Privacy badge */}
         <div className="p-3 border-t border-white/10 space-y-2">
           {podeInstalarPWA && !sidebarRecolhida && (
             <button
               type="button"
               onClick={() => void dispararInstalacaoPWA()}
-              className="w-full min-h-[40px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
+              className="w-full min-h-[44px] px-3 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-colors"
               style={{
                 backgroundColor: 'var(--color-sidebar-surface)',
                 color: '#5EEAD4',
@@ -256,23 +278,23 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         {/* Demo Mode Isolation Strip */}
         {estado.modoDemo && (
           <div
-            className="px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+            className="px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
             style={{
               backgroundColor: 'var(--color-info-bg)',
               color: 'var(--color-info)',
               borderBottom: '1px solid var(--color-info-border)',
             }}
           >
-            <span className="inline-flex items-center gap-2">
+            <span className="inline-flex items-center gap-2 min-w-0">
               <FlaskConical className="w-4 h-4 shrink-0" />
-              <span>
-                <strong>Modo Demonstração</strong> — usando dados fictícios isolados. Seus dados pessoais não são afetados.
+              <span className="truncate">
+                <strong>Modo Demonstração</strong> — dados fictícios isolados.
               </span>
             </span>
             <button
               type="button"
               onClick={() => void sairModoDemo()}
-              className="px-3 py-1 rounded-lg font-semibold"
+              className="px-3 py-1.5 rounded-lg font-semibold shrink-0"
               style={{
                 backgroundColor: 'var(--color-surface)',
                 color: 'var(--color-text)',
@@ -284,54 +306,47 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         )}
 
-        {/* Top Bar */}
+        {/* Top App Bar — MD3 clean single-line layout (56px mobile, 64px desktop) */}
         <header
-          className="sticky top-0 z-20 px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-3"
+          className="sticky top-0 z-20 px-2 sm:px-6 h-14 lg:h-16 flex items-center justify-between gap-2"
           style={{
             backgroundColor: 'var(--color-surface)',
             borderBottom: '1px solid var(--color-border)',
           }}
         >
-          {/* Left: Mobile Menu + Title */}
-          <div className="flex items-center gap-2.5 min-w-0">
+          {/* Left: Hamburger (48px target) + Single-line Title */}
+          <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 lg:flex-initial">
             <button
               type="button"
               onClick={() => setMenuMobileAberto(true)}
               aria-label="Abrir menu de seções"
-              className="lg:hidden min-w-[44px] min-h-[44px] -ml-1.5 inline-flex items-center justify-center rounded-xl"
+              className="lg:hidden min-w-[48px] min-h-[48px] inline-flex items-center justify-center rounded-xl active:scale-95"
               style={{ color: 'var(--color-text)' }}
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="min-w-0">
+            <div className="min-w-0 flex items-center gap-2">
               <h1
-                className="font-display font-bold text-base sm:text-lg leading-tight truncate"
+                className="font-display font-bold text-base sm:text-lg leading-none truncate"
                 style={{ color: 'var(--color-text)' }}
               >
                 {itemAtivo.label}
               </h1>
-              <div className="flex items-center gap-2">
-                {!online && (
-                  <span
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold"
-                    style={{ color: 'var(--color-warning)' }}
-                  >
-                    <WifiOff className="w-3 h-3" /> Off-line
-                  </span>
-                )}
-                {estado.planejamento.modoRecuperacaoAtivo && (
-                  <span
-                    className="text-[11px] font-semibold"
-                    style={{ color: 'var(--color-primary)' }}
-                  >
-                    Modo Recuperação ativo
-                  </span>
-                )}
-              </div>
+              {!online && (
+                <span
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full shrink-0"
+                  style={{
+                    backgroundColor: 'var(--color-warning-bg)',
+                    color: 'var(--color-warning)',
+                  }}
+                >
+                  <WifiOff className="w-3 h-3" /> Off-line
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Center: Month Selector (inline on md+ desktop/tablet; mobile gets dedicated sub-bar below for 360px clarity) */}
+          {/* Center: Desktop/Tablet Month Selector */}
           <div
             className="hidden md:flex items-center rounded-xl border p-0.5 shrink-0"
             style={{
@@ -361,8 +376,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             </button>
           </div>
 
-          {/* Right: Search, Mode, Notifications, Privacy, Theme, Quick Add */}
-          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+          {/* Right: Clean trailing icon actions (48px mobile targets; Desktop CTA hidden on mobile!) */}
+          <div className="flex items-center gap-0.5 sm:gap-1.5 shrink-0">
             <div className="hidden xl:flex items-center relative w-52">
               <Search
                 className="w-4 h-4 absolute left-3 pointer-events-none"
@@ -383,7 +398,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               onClick={alternarModoRecuperacao}
               aria-pressed={estado.planejamento.modoRecuperacaoAtivo}
               title="Alternar Modo Foco: Recuperação Financeira"
-              className="hidden md:inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-semibold border transition-colors"
+              className="hidden md:inline-flex items-center gap-1.5 min-h-[42px] px-3 rounded-xl text-xs font-semibold border transition-colors"
               style={{
                 backgroundColor: estado.planejamento.modoRecuperacaoAtivo
                   ? 'var(--color-primary-subtle)'
@@ -400,83 +415,25 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               <span className="hidden xl:inline">Recuperação</span>
             </button>
 
-            {/* Notifications / Pending Items */}
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setPainelPendenciasAberto((v) => !v)}
-                aria-label={`Pendências e avisos (${pendenciasCount})`}
-                aria-expanded={painelPendenciasAberto}
-                className="relative min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl hover:opacity-80"
-                style={{ color: 'var(--color-text-secondary)' }}
-              >
-                <Bell className="w-5 h-5" />
-                {pendenciasCount > 0 && (
-                  <span
-                    className="absolute top-2 right-2 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center"
-                    style={{ backgroundColor: 'var(--color-warning)', color: '#FFFFFF' }}
-                  >
-                    {pendenciasCount}
-                  </span>
-                )}
-              </button>
-
-              {painelPendenciasAberto && (
-                <div
-                  role="dialog"
-                  aria-label="Central de pendências"
-                  className="absolute right-0 top-12 w-80 max-w-[90vw] rounded-2xl p-4 z-40"
-                  style={{
-                    backgroundColor: 'var(--color-surface)',
-                    border: '1px solid var(--color-border-strong)',
-                    boxShadow: 'var(--shadow-md)',
-                  }}
+            {/* Notifications / Pending Items trigger — opens MD3 Bottom Sheet Modal (zero clipping!) */}
+            <button
+              type="button"
+              onClick={() => setPainelPendenciasAberto(true)}
+              aria-label={`Pendências e avisos (${pendenciasCount})`}
+              aria-expanded={painelPendenciasAberto}
+              className="relative min-w-[46px] min-h-[46px] inline-flex items-center justify-center rounded-xl active:scale-95"
+              style={{ color: 'var(--color-text-secondary)' }}
+            >
+              <Bell className="w-5 h-5" />
+              {pendenciasCount > 0 && (
+                <span
+                  className="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center"
+                  style={{ backgroundColor: 'var(--color-warning)', color: '#FFFFFF' }}
                 >
-                  <div className="flex items-center justify-between mb-3">
-                    <h2 className="font-display font-bold text-sm">Pendências de conferência</h2>
-                    <button
-                      type="button"
-                      onClick={() => setPainelPendenciasAberto(false)}
-                      aria-label="Fechar central de pendências"
-                      className="p-1"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                  {pendenciasCount === 0 ? (
-                    <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                      Nenhuma pendência obrigatória encontrada neste ciclo.
-                    </p>
-                  ) : (
-                    <ul className="space-y-2">
-                      {hojeCalc.pendenciasBloqueantes.map((p, idx) => (
-                        <li
-                          key={idx}
-                          className="text-xs p-2.5 rounded-xl flex items-start justify-between gap-2"
-                          style={{
-                            backgroundColor: 'var(--color-warning-bg)',
-                            border: '1px solid var(--color-warning-border)',
-                          }}
-                        >
-                          <span>{p}</span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPainelPendenciasAberto(false);
-                              setRota(p.toLowerCase().includes('cartão') ? 'cartoes' : 'calendario');
-                            }}
-                            className="font-semibold underline shrink-0"
-                            style={{ color: 'var(--color-warning)' }}
-                          >
-                            Resolver
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+                  {pendenciasCount}
+                </span>
               )}
-            </div>
+            </button>
 
             {/* Privacy Mode Toggle */}
             <button
@@ -485,7 +442,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               aria-pressed={privacidade}
               aria-label={privacidade ? 'Mostrar valores monetários' : 'Ocultar valores monetários'}
               title={privacidade ? 'Mostrar valores' : 'Modo privacidade (ocultar valores)'}
-              className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl"
+              className="min-w-[46px] min-h-[46px] inline-flex items-center justify-center rounded-xl active:scale-95"
               style={{
                 color: privacidade ? 'var(--color-primary)' : 'var(--color-text-secondary)',
                 backgroundColor: privacidade ? 'var(--color-primary-subtle)' : 'transparent',
@@ -494,13 +451,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               {privacidade ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
             </button>
 
-            {/* Theme Toggle */}
+            {/* Desktop Theme Toggle */}
             <button
               type="button"
               onClick={alternarTemaRapido}
               aria-label={temaEfetivo === 'escuro' ? 'Ativar tema claro' : 'Ativar tema escuro'}
               title={temaEfetivo === 'escuro' ? 'Tema claro' : 'Tema escuro'}
-              className="hidden sm:inline-flex min-w-[44px] min-h-[44px] items-center justify-center rounded-xl"
+              className="hidden sm:inline-flex min-w-[46px] min-h-[46px] items-center justify-center rounded-xl"
               style={{ color: 'var(--color-text-secondary)' }}
             >
               {temaEfetivo === 'escuro' ? (
@@ -510,22 +467,24 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               )}
             </button>
 
-            {/* Mobile Settings shortcut in header (per Briefing!) */}
+            {/* Mobile Settings shortcut in header (per Briefing) */}
             <button
               type="button"
               onClick={() => setRota('configuracoes')}
               aria-label="Abrir Configurações"
-              className="sm:hidden min-w-[44px] min-h-[44px] inline-flex items-center justify-center rounded-xl"
-              style={{ color: 'var(--color-text-secondary)' }}
+              className="lg:hidden min-w-[46px] min-h-[46px] inline-flex items-center justify-center rounded-xl active:scale-95"
+              style={{
+                color: rota === 'configuracoes' ? 'var(--color-primary)' : 'var(--color-text-secondary)',
+              }}
             >
               <Settings className="w-5 h-5" />
             </button>
 
-            {/* Desktop Primary Quick-Add Button */}
+            {/* Desktop Primary Quick-Add Button — properly hidden on mobile thanks to @layer components! */}
             <button
               type="button"
               onClick={() => abrirRegistroRapido('saida')}
-              className="hidden sm:inline-flex btn-base btn-primary"
+              className="hidden lg:inline-flex btn-base btn-primary"
             >
               <Plus className="w-4 h-4" />
               Registrar
@@ -533,7 +492,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         </header>
 
-        {/* Mobile Compact Context Bar (< md): Month Selector + Recovery Mode pill (prevents 360px header crowding) */}
+        {/* Mobile Compact Context Bar (< md): Month Selector + Single Recovery Mode Pill */}
         <div
           className="md:hidden px-3 py-2 flex items-center justify-between gap-2 border-b"
           style={{
@@ -553,7 +512,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               type="button"
               onClick={() => setCompetenciaSelecionada(adicionarMeses(competenciaSelecionada, -1))}
               aria-label="Mês anterior"
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg"
+              className="w-10 h-9 inline-flex items-center justify-center rounded-lg active:scale-95"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -564,7 +523,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               type="button"
               onClick={() => setCompetenciaSelecionada(adicionarMeses(competenciaSelecionada, 1))}
               aria-label="Próximo mês"
-              className="w-9 h-9 inline-flex items-center justify-center rounded-lg"
+              className="w-10 h-9 inline-flex items-center justify-center rounded-lg active:scale-95"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -574,7 +533,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             type="button"
             onClick={alternarModoRecuperacao}
             aria-pressed={estado.planejamento.modoRecuperacaoAtivo}
-            className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl text-xs font-semibold border"
+            className="inline-flex items-center gap-1.5 min-h-[40px] px-3 rounded-xl text-xs font-semibold border active:scale-95"
             style={{
               backgroundColor: estado.planejamento.modoRecuperacaoAtivo
                 ? 'var(--color-primary-subtle)'
@@ -587,8 +546,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 : 'var(--color-border)',
             }}
           >
-            <ShieldAlert className="w-3.5 h-3.5" />
-            Recuperação
+            <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+            <span>{estado.planejamento.modoRecuperacaoAtivo ? 'Foco: Ativo' : 'Modo Foco'}</span>
           </button>
         </div>
 
@@ -639,70 +598,106 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           )}
         </div>
 
-        {/* Main Content Area */}
+        {/* Main Content Area — generous bottom clearance above MD3 bottom bar */}
         <main
           id="conteudo-principal"
-          className="flex-1 w-full max-w-[1400px] mx-auto px-3 sm:px-6 py-4 sm:py-6 pb-28 lg:pb-10"
+          className="flex-1 w-full max-w-[1400px] mx-auto px-3 sm:px-6 py-3.5 sm:py-6 pb-24 lg:pb-10"
         >
           {children}
         </main>
       </div>
 
-      {/* Mobile Floating Thumb-Reachable "+ Registrar" Action */}
-      <button
-        type="button"
-        onClick={() => abrirRegistroRapido('saida')}
-        aria-label="Registrar nova movimentação"
-        className="sm:hidden fixed right-4 z-30 min-h-[52px] px-4 rounded-full font-semibold text-sm flex items-center gap-2 shadow-lg"
-        style={{
-          bottom: 'calc(var(--bottomnav-height) + 14px)',
-          backgroundColor: 'var(--color-primary)',
-          color: 'var(--color-on-primary)',
-          boxShadow: 'var(--shadow-md)',
-        }}
-      >
-        <Plus className="w-5 h-5" />
-        Registrar
-      </button>
-
-      {/* Mobile Bottom Navigation (4 priority items per Briefing & UX Guidelines) */}
+      {/* MD3 Thumb-Zone 5-Slot Bottom Navigation Bar (4 primary tabs + centered "+ Registrar", ZERO FAB occlusion!) */}
       <nav
         aria-label="Navegação inferior"
         className="lg:hidden fixed bottom-0 inset-x-0 z-30 pb-safe"
         style={{
           backgroundColor: 'var(--color-surface)',
           borderTop: '1px solid var(--color-border)',
+          boxShadow: '0 -2px 12px rgba(11, 18, 32, 0.08)',
         }}
       >
-        <div className="grid grid-cols-4 h-[64px]">
-          {MOBILE_BOTTOM_TABS.map((tabId) => {
-            const item = NAV_ITEMS.find((i) => i.id === tabId)!;
-            const Icon = item.icon;
-            const ativo = rota === tabId;
-            return (
-              <button
-                key={tabId}
-                type="button"
-                onClick={() => setRota(tabId)}
-                aria-current={ativo ? 'page' : undefined}
-                className="flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors"
-                style={{
-                  color: ativo ? 'var(--color-primary)' : 'var(--color-text-secondary)',
-                }}
-              >
-                <Icon className="w-5 h-5" aria-hidden="true" />
-                <span>{item.shortLabel}</span>
-              </button>
-            );
-          })}
+        <div className="grid grid-cols-5 items-center h-[68px] px-1">
+          {renderMobileNavTab('hoje')}
+          {renderMobileNavTab('calendario')}
+
+          {/* Centered ergonomic thumb-zone Registrar button (equally reachable left or right hand!) */}
+          <div className="flex flex-col items-center justify-center">
+            <button
+              type="button"
+              onClick={() => abrirRegistroRapido('saida')}
+              aria-label="Registrar"
+              className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-md active:scale-95 transition-transform"
+              style={{
+                backgroundColor: 'var(--color-primary)',
+                color: 'var(--color-on-primary)',
+              }}
+            >
+              <Plus className="w-6 h-6 stroke-[2.5]" />
+            </button>
+          </div>
+
+          {renderMobileNavTab('cartoes')}
+          {renderMobileNavTab('plano')}
         </div>
       </nav>
+
+      {/* MD3 Modal Bottom Sheet: Notifications / Pendências de conferência (zero left/right clipping!) */}
+      <Modal
+        open={painelPendenciasAberto}
+        onClose={() => setPainelPendenciasAberto(false)}
+        title="Pendências de conferência"
+        subtitle={
+          pendenciasCount > 0
+            ? `${pendenciasCount} item(ns) para completar e liberar a leitura diária completa.`
+            : 'Tudo conferido neste ciclo.'
+        }
+        maxWidth="md"
+      >
+        {pendenciasCount === 0 ? (
+          <div className="py-4 text-center space-y-2">
+            <CheckCircle2 className="w-10 h-10 mx-auto" style={{ color: 'var(--color-success)' }} />
+            <p className="text-sm font-semibold">Nenhuma pendência obrigatória encontrada.</p>
+            <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+              Vencimentos principais, faturas e encargos estão preenchidos.
+            </p>
+          </div>
+        ) : (
+          <ul className="space-y-2.5">
+            {hojeCalc.pendenciasBloqueantes.map((p, idx) => (
+              <li
+                key={idx}
+                className="rounded-xl p-3.5 flex items-center justify-between gap-3"
+                style={{
+                  backgroundColor: 'var(--color-warning-bg)',
+                  border: '1px solid var(--color-warning-border)',
+                }}
+              >
+                <span className="text-sm leading-snug min-w-0" style={{ color: 'var(--color-text)' }}>
+                  {p}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPainelPendenciasAberto(false);
+                    setRota(p.toLowerCase().includes('cartão') ? 'cartoes' : 'calendario');
+                  }}
+                  className="btn-base btn-sm btn-secondary shrink-0"
+                >
+                  Resolver
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Modal>
 
       {/* Mobile Secondary Drawer */}
       {menuMobileAberto && (
         <div
           className="fixed inset-0 z-50 lg:hidden flex"
-          style={{ backgroundColor: 'rgba(11,18,32,0.58)' }}
+          style={{ backgroundColor: 'rgba(11,18,32,0.58)', backdropFilter: 'blur(2px)' }}
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setMenuMobileAberto(false);
           }}
@@ -711,19 +706,19 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             role="dialog"
             aria-modal="true"
             aria-label="Menu completo"
-            className="w-72 max-w-[85vw] h-full flex flex-col"
+            className="w-[290px] max-w-[85vw] h-full flex flex-col"
             style={{
               backgroundColor: 'var(--color-sidebar-bg)',
               color: 'var(--color-sidebar-text)',
             }}
           >
-            <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">
+            <div className="h-14 px-4 flex items-center justify-between border-b border-white/10">
               <BrandMark />
               <button
                 type="button"
                 onClick={() => setMenuMobileAberto(false)}
                 aria-label="Fechar menu"
-                className="min-w-[44px] min-h-[44px] inline-flex items-center justify-center"
+                className="min-w-[48px] min-h-[48px] -mr-2 inline-flex items-center justify-center rounded-xl"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -740,26 +735,26 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                       setRota(item.id);
                       setMenuMobileAberto(false);
                     }}
-                    className="w-full min-h-[46px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium"
+                    className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center gap-3 text-sm font-medium active:scale-[0.98]"
                     style={{
                       backgroundColor: ativo ? 'var(--color-primary)' : 'transparent',
                       color: ativo ? 'var(--color-on-primary)' : 'var(--color-sidebar-text)',
                     }}
                   >
-                    <Icon className="w-5 h-5" />
+                    <Icon className="w-5 h-5 shrink-0" />
                     <span>{item.label}</span>
                   </button>
                 );
               })}
 
-              <div className="pt-4 mt-4 border-t border-white/10 space-y-2 px-2">
+              <div className="pt-4 mt-4 border-t border-white/10 space-y-2 px-1">
                 <button
                   type="button"
                   onClick={() => {
                     alternarModoRecuperacao();
                     setMenuMobileAberto(false);
                   }}
-                  className="w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between text-xs font-semibold"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center justify-between text-xs font-semibold"
                   style={{ backgroundColor: 'var(--color-sidebar-surface)' }}
                 >
                   <span className="inline-flex items-center gap-2">
@@ -772,7 +767,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 <button
                   type="button"
                   onClick={alternarTemaRapido}
-                  className="w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between text-xs font-semibold"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center justify-between text-xs font-semibold"
                   style={{ backgroundColor: 'var(--color-sidebar-surface)' }}
                 >
                   <span className="inline-flex items-center gap-2">
@@ -781,10 +776,26 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     ) : (
                       <Moon className="w-4 h-4" />
                     )}
-                    Tema
+                    Tema visual
                   </span>
                   <span>{temaEfetivo === 'escuro' ? 'Escuro' : 'Claro'}</span>
                 </button>
+                {podeInstalarPWA && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuMobileAberto(false);
+                      void dispararInstalacaoPWA();
+                    }}
+                    className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center justify-center gap-2 text-xs font-semibold"
+                    style={{
+                      backgroundColor: 'var(--color-primary)',
+                      color: 'var(--color-on-primary)',
+                    }}
+                  >
+                    <Download className="w-4 h-4" /> Instalar aplicativo
+                  </button>
+                )}
               </div>
             </div>
           </div>

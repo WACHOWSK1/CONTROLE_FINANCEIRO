@@ -37,6 +37,18 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     expect(screen.getAllByText(/R\$ •••••/).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole('button', { name: /Mostrar valores monetários/i }));
 
+    // Pendências opens as accessible Modal Bottom Sheet (zero screen-edge clipping!)
+    const btnBell = screen.getByRole('button', { name: /Pendências e avisos/i });
+    fireEvent.click(btnBell);
+    expect(await screen.findByRole('dialog', { name: /Pendências de conferência/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Fechar janela/i }));
+
+    // GlossaryTooltip opens as accessible Modal Bottom Sheet (zero screen-edge clipping!)
+    const btnGlossario = screen.getByRole('button', { name: /Explicação sobre Fluxo de caixa/i });
+    fireEvent.click(btnGlossario);
+    expect(await screen.findByRole('dialog', { name: /Fluxo de caixa/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Fechar explicação/i }));
+
     // Light / Dark theme switching updates data-theme attribute
     const btnTema = screen.getByRole('button', { name: /Ativar tema escuro/i });
     fireEvent.click(btnTema);
@@ -51,8 +63,8 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
     await screen.findByRole('button', { name: /Sair da demonstração/i });
 
-    // Open Quick Entry
-    fireEvent.click(screen.getByRole('button', { name: /^Registrar$/i }));
+    // Open Quick Entry (works via desktop header CTA or mobile centered bottom-bar button)
+    fireEvent.click(screen.getAllByRole('button', { name: /^Registrar$/i })[0]);
     const campoValor = await screen.findByLabelText(/^Valor$/i);
     fireEvent.change(campoValor, { target: { value: '42,50' } });
     fireEvent.click(screen.getByRole('button', { name: /Salvar lançamento/i }));

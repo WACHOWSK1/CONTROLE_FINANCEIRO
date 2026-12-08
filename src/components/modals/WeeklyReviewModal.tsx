@@ -164,6 +164,33 @@ export const WeeklyReviewModal: React.FC = () => {
       title="Revisão semanal (10 minutos)"
       subtitle={`Passo ${passo} de 3 — Três verificações objetivas para manter o plano fiel à realidade.`}
       maxWidth="lg"
+      footer={
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            disabled={passo === 1}
+            onClick={() => setPasso((p) => (p > 1 ? ((p - 1) as 1 | 2 | 3) : p))}
+            className="btn-base btn-secondary"
+          >
+            Voltar
+          </button>
+
+          {passo < 3 ? (
+            <button
+              type="button"
+              onClick={() => setPasso((p) => ((p + 1) as 1 | 2 | 3))}
+              className="btn-base btn-primary"
+            >
+              Continuar
+            </button>
+          ) : (
+            <button type="button" onClick={() => void handleFinalizar()} className="btn-base btn-primary">
+              <CheckCircle2 className="w-4 h-4" />
+              Concluir revisão
+            </button>
+          )}
+        </div>
+      }
     >
       <div className="space-y-5">
         {/* Progress Pills */}
@@ -382,32 +409,6 @@ export const WeeklyReviewModal: React.FC = () => {
             </div>
           </div>
         )}
-
-        <div className="flex items-center justify-between pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
-          <button
-            type="button"
-            disabled={passo === 1}
-            onClick={() => setPasso((p) => (p > 1 ? ((p - 1) as 1 | 2 | 3) : p))}
-            className="btn-base btn-secondary"
-          >
-            Voltar
-          </button>
-
-          {passo < 3 ? (
-            <button
-              type="button"
-              onClick={() => setPasso((p) => ((p + 1) as 1 | 2 | 3))}
-              className="btn-base btn-primary"
-            >
-              Continuar
-            </button>
-          ) : (
-            <button type="button" onClick={() => void handleFinalizar()} className="btn-base btn-primary">
-              <CheckCircle2 className="w-4 h-4" />
-              Concluir revisão
-            </button>
-          )}
-        </div>
       </div>
     </Modal>
   );

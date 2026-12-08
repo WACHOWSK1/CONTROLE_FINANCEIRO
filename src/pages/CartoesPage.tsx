@@ -276,9 +276,13 @@ export const CartoesPage: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      {/* Card Selector Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Cartões cadastrados">
+      {/* Card Selector Strip (horizontal swipe strip on compact Android, wrap on desktop) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div
+          className="flex overflow-x-auto snap-x gap-2 pb-1 sm:pb-0 sm:flex-wrap sm:overflow-visible"
+          role="tablist"
+          aria-label="Cartões cadastrados"
+        >
           {estado.cartoes.map((c) => {
             const ativo = c.id === cartaoAtivo.id;
             const resC = calcularFaturaMes(c, competenciaSelecionada, {
@@ -294,7 +298,7 @@ export const CartoesPage: React.FC = () => {
                   setCartaoAtivoId(c.id);
                   setHipotesesParc({});
                 }}
-                className="min-h-[46px] px-4 py-2 rounded-2xl border text-left transition-colors"
+                className="snap-start shrink-0 min-h-[48px] px-4 py-2 rounded-2xl border text-left transition-colors active:scale-[0.98]"
                 style={{
                   backgroundColor: ativo ? 'var(--color-brand-navy)' : 'var(--color-surface)',
                   color: ativo ? '#FFFFFF' : 'var(--color-text)',

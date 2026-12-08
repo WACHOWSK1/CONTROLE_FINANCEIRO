@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -197,30 +197,30 @@ export const AlertBanner: React.FC<{
   return (
     <div
       role={severity === 'critico' || severity === 'atencao' ? 'alert' : 'status'}
-      className={`rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${className}`}
+      className={`rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3 ${className}`}
       style={{
         backgroundColor: styles.bg,
         border: `1px solid ${styles.border}`,
       }}
     >
-      <div className="flex items-start gap-3 min-w-0">
+      <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
         <Icon
           className="w-5 h-5 shrink-0 mt-0.5"
           style={{ color: styles.color }}
           aria-hidden="true"
         />
         <div className="min-w-0">
-          <p className="font-semibold text-sm sm:text-base" style={{ color: 'var(--color-text)' }}>
+          <p className="font-semibold text-sm sm:text-base leading-snug" style={{ color: 'var(--color-text)' }}>
             {title}
           </p>
           {description && (
-            <p className="text-sm mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+            <p className="text-xs sm:text-sm mt-0.5 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
               {description}
             </p>
           )}
         </div>
       </div>
-      {action && <div className="shrink-0">{action}</div>}
+      {action && <div className="shrink-0 flex flex-wrap gap-2">{action}</div>}
     </div>
   );
 };
@@ -309,7 +309,7 @@ export const MoneyInput: React.FC<{
 };
 
 // ============================================================================
-// GlossaryTooltip — Contextual inline financial education popover
+// GlossaryTooltip — MD3 Mobile Bottom Sheet + Centered Desktop Popover (Zero edge clipping!)
 // ============================================================================
 
 export const GlossaryTooltip: React.FC<{
@@ -318,79 +318,85 @@ export const GlossaryTooltip: React.FC<{
 }> = ({ termoId, label }) => {
   const [aberto, setAberto] = useState(false);
   const termo = GLOSSARIO_FINANCEIRO.find((g) => g.id === termoId);
-  const containerRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
     if (!aberto) return;
-    const onDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setAberto(false);
-      }
-    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setAberto(false);
     };
-    document.addEventListener('mousedown', onDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDown);
-      document.removeEventListener('keydown', onKey);
-    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [aberto]);
 
   if (!termo) return null;
 
   return (
-    <span ref={containerRef} className="relative inline-flex items-center">
+    <span className="inline-flex items-center">
       <button
         type="button"
-        onClick={() => setAberto((v) => !v)}
+        onClick={() => setAberto(true)}
         aria-expanded={aberto}
         aria-label={`Explicação sobre ${label ?? termo.termo}`}
-        className="inline-flex items-center justify-center w-6 h-6 rounded-full hover:opacity-85 transition-opacity"
+        className="inline-flex items-center justify-center min-w-[36px] min-h-[36px] -my-2 -mx-1 rounded-full hover:opacity-85 active:scale-95 transition-transform"
         style={{ color: 'var(--color-info)' }}
       >
         <HelpCircle className="w-4 h-4" aria-hidden="true" />
       </button>
       {aberto && (
         <span
-          role="dialog"
-          aria-label={termo.termo}
-          className="absolute z-50 left-0 sm:left-auto sm:right-0 top-8 w-72 sm:w-80 rounded-2xl p-4 text-left block"
-          style={{
-            backgroundColor: 'var(--color-surface)',
-            border: '1px solid var(--color-border-strong)',
-            boxShadow: 'var(--shadow-md)',
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          style={{ backgroundColor: 'rgba(11, 18, 32, 0.56)', backdropFilter: 'blur(3px)' }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setAberto(false);
           }}
         >
-          <span className="flex items-start justify-between gap-2 mb-1.5">
-            <span className="font-display font-bold text-sm" style={{ color: 'var(--color-text)' }}>
-              {termo.termo}
-            </span>
-            <button
-              type="button"
-              onClick={() => setAberto(false)}
-              aria-label="Fechar explicação"
-              className="p-0.5 rounded"
-              style={{ color: 'var(--color-text-muted)' }}
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </span>
-          <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--color-primary)' }}>
-            {termo.resumoCurto}
-          </span>
-          <span className="block text-xs leading-relaxed mb-2" style={{ color: 'var(--color-text-secondary)' }}>
-            {termo.explicacaoPratica}
-          </span>
           <span
-            className="block text-xs rounded-lg p-2"
+            role="dialog"
+            aria-modal="true"
+            aria-label={termo.termo}
+            className="w-full sm:max-w-md rounded-t-[28px] sm:rounded-2xl p-5 pb-safe text-left block"
             style={{
-              backgroundColor: 'var(--color-surface-subtle)',
-              color: 'var(--color-text)',
+              backgroundColor: 'var(--color-surface)',
+              border: '1px solid var(--color-border-strong)',
+              boxShadow: 'var(--shadow-modal)',
             }}
           >
-            <strong>No Prumo:</strong> {termo.comoAplicarAqui}
+            {/* MD3 Mobile drag handle cue */}
+            <span
+              className="sm:hidden block w-10 h-1 rounded-full mx-auto mb-3.5"
+              style={{ backgroundColor: 'var(--color-border-strong)' }}
+              aria-hidden="true"
+            />
+            <span className="flex items-start justify-between gap-2 mb-2">
+              <span className="font-display font-bold text-base" style={{ color: 'var(--color-text)' }}>
+                {termo.termo}
+              </span>
+              <button
+                type="button"
+                onClick={() => setAberto(false)}
+                aria-label="Fechar explicação"
+                className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-xl"
+                style={{ color: 'var(--color-text-muted)' }}
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </span>
+            <span className="block text-sm font-medium mb-2" style={{ color: 'var(--color-primary)' }}>
+              {termo.resumoCurto}
+            </span>
+            <span className="block text-sm leading-relaxed mb-3" style={{ color: 'var(--color-text-secondary)' }}>
+              {termo.explicacaoPratica}
+            </span>
+            <span
+              className="block text-xs sm:text-sm rounded-xl p-3"
+              style={{
+                backgroundColor: 'var(--color-surface-subtle)',
+                border: '1px solid var(--color-border)',
+                color: 'var(--color-text)',
+              }}
+            >
+              <strong>No Prumo:</strong> {termo.comoAplicarAqui}
+            </span>
           </span>
         </span>
       )}
@@ -399,7 +405,7 @@ export const GlossaryTooltip: React.FC<{
 };
 
 // ============================================================================
-// Accessible Modal / Responsive Bottom-Sheet
+// Accessible Modal / Material Design 3 Responsive Bottom Sheet
 // ============================================================================
 
 export const Modal: React.FC<{
@@ -408,8 +414,9 @@ export const Modal: React.FC<{
   title: string;
   subtitle?: string;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl';
+  footer?: React.ReactNode;
   children: React.ReactNode;
-}> = ({ open, onClose, title, subtitle, maxWidth = 'md', children }) => {
+}> = ({ open, onClose, title, subtitle, maxWidth = 'md', footer, children }) => {
   const titleId = useId();
 
   useEffect(() => {
@@ -447,27 +454,35 @@ export const Modal: React.FC<{
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`w-full ${maxMap[maxWidth]} max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl overflow-hidden`}
+        className={`w-full ${maxMap[maxWidth]} max-h-[88dvh] flex flex-col rounded-t-[28px] sm:rounded-2xl overflow-hidden`}
         style={{
           backgroundColor: 'var(--color-surface)',
           border: '1px solid var(--color-border)',
           boxShadow: 'var(--shadow-modal)',
         }}
       >
+        {/* Material Design 3 drag handle cue on mobile */}
+        <div className="sm:hidden pt-2.5 pb-0.5 flex justify-center shrink-0" aria-hidden="true">
+          <div
+            className="w-10 h-1 rounded-full"
+            style={{ backgroundColor: 'var(--color-border-strong)' }}
+          />
+        </div>
+
         <div
-          className="flex items-start justify-between gap-3 px-5 py-4 border-b shrink-0"
+          className="flex items-start justify-between gap-3 px-4 sm:px-5 py-3.5 sm:py-4 border-b shrink-0"
           style={{ borderColor: 'var(--color-border)' }}
         >
           <div className="min-w-0">
             <h2
               id={titleId}
-              className="font-display font-bold text-lg leading-snug"
+              className="font-display font-bold text-base sm:text-lg leading-snug"
               style={{ color: 'var(--color-text)' }}
             >
               {title}
             </h2>
             {subtitle && (
-              <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+              <p className="text-xs sm:text-sm mt-0.5 leading-snug" style={{ color: 'var(--color-text-secondary)' }}>
                 {subtitle}
               </p>
             )}
@@ -476,13 +491,28 @@ export const Modal: React.FC<{
             type="button"
             onClick={onClose}
             aria-label="Fechar janela"
-            className="min-w-[44px] min-h-[44px] -mr-2 -mt-1 inline-flex items-center justify-center rounded-xl hover:opacity-80"
+            className="min-w-[48px] min-h-[48px] -mr-2.5 -mt-1.5 inline-flex items-center justify-center rounded-xl hover:opacity-80 active:scale-95"
             style={{ color: 'var(--color-text-secondary)' }}
           >
             <X className="w-5 h-5" />
           </button>
         </div>
-        <div className="p-5 overflow-y-auto flex-1">{children}</div>
+
+        <div className={`p-4 sm:p-5 overflow-y-auto flex-1 ${footer ? '' : 'pb-safe'}`}>
+          {children}
+        </div>
+
+        {footer && (
+          <div
+            className="px-4 sm:px-5 py-3 border-t shrink-0 pb-safe"
+            style={{
+              borderColor: 'var(--color-border)',
+              backgroundColor: 'var(--color-surface)',
+            }}
+          >
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -522,7 +552,7 @@ export const ToastStack: React.FC = () => {
   return (
     <div
       aria-live="polite"
-      className="fixed z-[60] bottom-20 sm:bottom-5 right-3 sm:right-5 left-3 sm:left-auto flex flex-col gap-2 max-w-md pointer-events-none"
+      className="fixed z-[60] bottom-[88px] lg:bottom-5 right-3 sm:right-5 left-3 sm:left-auto flex flex-col gap-2 max-w-md pointer-events-none"
     >
       {toasts.map((t) => {
         const s =
