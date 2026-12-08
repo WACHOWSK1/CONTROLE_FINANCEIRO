@@ -1,0 +1,1446 @@
+import type {
+  BasisPoints,
+  CartaoCredito,
+  CategoriaOrcamento,
+  Centavos,
+  Competencia,
+  CompraCartao,
+  DataCivil,
+  EmprestimoConsignado,
+  EstadoApp,
+  EstadoCobertura,
+  HistoricoDDC,
+  MovimentoCaixa,
+  PagamentoFatura,
+  ParcelaCompra,
+  PropostaEmprestimo,
+  ProvisaoAnual,
+  RecorrenciaCartao,
+  RegistroRevisaoSemanal,
+  ServicoRendaExtra,
+  SituacaoRecorrencia,
+  TipoMeioPagamento,
+  TipoRecorrencia,
+} from './types';
+import { adicionarMeses, extrairCompetencia, formatarDataBR } from './date';
+import { distribuirParcelas, formatBRL } from './money';
+import { calcularRendaExtra } from './cashflow';
+
+function gerarId(prefixo: string): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefixo}-${Date.now().toString(36)}-${rand}`;
+}
+
+function avancarRevisao(estado: EstadoApp): EstadoApp {
+  return {
+    ...estado,
+    revisaoLocal: estado.revisaoLocal + 1,
+    atualizadoEm: new Date().toISOString(),
+  };
+}
+
+// ============================================================================
+// Quick Cash Movement Entry & Confirmation of Predicted Events
+// ============================================================================
+
+export interface ParamsMovimentoRapido {
+  tipo: 'entrada' | 'saida';
+  descricao: string;
+  valorCentavos: Centavos;
+  contaId: string;
+  categoriaId: string | null;
+  meioPagamento: Exclude<TipoMeioPagamento, 'credito' | 'transferencia'>;
+  data: DataCivil;
+  mesFinanciado?: Competencia;
+  essencial?: boolean;
+  nota?: string | null;
+  idempotencyKey?: string;
+}
+
+export function registrarMovimentoCaixa(
+  estado: EstadoApp,
+  params: ParamsMovimentoRapido,
+): { estado: EstadoApp; movimentoId: string } {
+  if (params.idempotencyKey) {
+    const existente = estado.movimentos.find((m) => m.idempotencyKey === params.idempotencyKey);
+    if (existente) {
+      return { estado, movimentoId: existente.id };
+    }
+  }
+
+  const id = gerarId('mov');
+  const mesFin = params.mesFinanciado ?? extrairCompetencia(params.data);
+  const novoMov: MovimentoCaixa = {
+    id,
+    chaveOcorrencia: null,
+    tipo: params.tipo,
+    descricao: params.descricao.trim() || (params.tipo === 'saida' ? 'Despesa' : 'Receita'),
+    contaId: params.contaId,
+    categoriaId: params.categoriaId,
+    meioPagamento: params.meioPagamento,
+    estado: 'confirmado',
+    origem: 'informado',
+    valorPrevistoCentavos: params.valorCentavos,
+    valorRealizadoCentavos: params.valorCentavos,
+    desvioCentavos: 0,
+    dataOcorrencia: params.data,
+    dataVencimento: params.data,
+    dataPagamento: params.data,
+    mesFinanciado: mesFin,
+    essencial: params.essencial ?? false,
+    idempotencyKey: params.idempotencyKey ?? null,
+    nota: params.nota ?? null,
+    criadoEm: new Date().toISOString(),
+  };
+
+  return {
+    movimentoId: id,
+    estado: avancarRevisao({
+      ...estado,
+      movimentos: [novoMov, ...estado.movimentos],
+      preferencias: {
+        ...estado.preferencias,
+        ultimoMeioPagamento: params.meioPagamento,
+        ultimaCategoriaId: params.categoriaId ?? estado.preferencias.ultimaCategoriaId,
+      },
+    }),
+  };
+}
+
+/**
+ * Confirms a predicted cash event, replacing its predicted value by the realized amount
+ * and tracking the deviation (e.g., R$ 100 predicted paid as R$ 103 -> 1 outflow of R$ 103, deviation +R$ 3).
+ */
+export function confirmarMovimentoPrevisto(
+  estado: EstadoApp,
+  movimentoId: string,
+  valorRealizadoCentavos: Centavos,
+  dataEfetiva: DataCivil,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    movimentos: estado.movimentos.map((m) => {
+      if (m.id !== movimentoId) return m;
+      return {
+        ...m,
+        estado: 'confirmado',
+        origem: 'informado',
+        valorRealizadoCentavos,
+        desvioCentavos: valorRealizadoCentavos - m.valorPrevistoCentavos,
+        dataPagamento: dataEfetiva,
+        dataOcorrencia: m.dataOcorrencia ?? dataEfetiva,
+        dataVencimento: m.dataVencimento ?? dataEfetiva,
+      };
+    }),
+  });
+}
+
+export function cancelarOuExcluirMovimento(estado: EstadoApp, movimentoId: string): EstadoApp {
+  const mov = estado.movimentos.find((m) => m.id === movimentoId);
+  if (!mov) return estado;
+
+  // If this movement is linked to a card invoice payment, cleanly undo the payment link too (Test 20)
+  let cartoes = estado.cartoes;
+  if (mov.faturaVinculo) {
+    const { cartaoId, pagamentoId } = mov.faturaVinculo;
+    cartoes = estado.cartoes.map((c) => {
+      if (c.id !== cartaoId) return c;
+      return {
+        ...c,
+        pagamentos: c.pagamentos.map((p) =>
+          p.id === pagamentoId ? { ...p, cancelado: true } : p,
+        ),
+      };
+    });
+  }
+
+  // If linked to a transfer pair, remove both sides cleanly
+  const idsParaRemover = new Set([movimentoId]);
+  if (mov.transferenciaVinculoId) {
+    for (const m of estado.movimentos) {
+      if (m.transferenciaVinculoId === mov.transferenciaVinculoId) {
+        idsParaRemover.add(m.id);
+      }
+    }
+  }
+
+  return avancarRevisao({
+    ...estado,
+    cartoes,
+    movimentos: estado.movimentos.filter((m) => !idsParaRemover.has(m.id)),
+  });
+}
+
+/**
+ * Edits the effective payment date of an existing movement and syncs linked invoice payment (Test 20).
+ */
+export function editarDataMovimento(
+  estado: EstadoApp,
+  movimentoId: string,
+  novaData: DataCivil,
+): EstadoApp {
+  const mov = estado.movimentos.find((m) => m.id === movimentoId);
+  if (!mov) return estado;
+
+  let cartoes = estado.cartoes;
+  if (mov.faturaVinculo) {
+    const { cartaoId, pagamentoId } = mov.faturaVinculo;
+    cartoes = estado.cartoes.map((c) => {
+      if (c.id !== cartaoId) return c;
+      return {
+        ...c,
+        pagamentos: c.pagamentos.map((p) =>
+          p.id === pagamentoId ? { ...p, dataPagamento: novaData } : p,
+        ),
+      };
+    });
+  }
+
+  return avancarRevisao({
+    ...estado,
+    cartoes,
+    movimentos: estado.movimentos.map((m) => {
+      if (m.id !== movimentoId) return m;
+      return {
+        ...m,
+        dataPagamento: m.estado === 'confirmado' ? novaData : m.dataPagamento,
+        dataVencimento: novaData,
+        dataOcorrencia: novaData,
+        editadoManual: true,
+      };
+    }),
+  });
+}
+
+// ============================================================================
+// Transfers Between Own Accounts & Provision-Backed Payments (Test 13)
+// ============================================================================
+
+export function transferirEntreContas(
+  estado: EstadoApp,
+  contaOrigemId: string,
+  contaDestinoId: string,
+  valorCentavos: Centavos,
+  data: DataCivil,
+  descricao = 'Transferência entre contas próprias',
+): EstadoApp {
+  if (contaOrigemId === contaDestinoId || valorCentavos <= 0) return estado;
+  const vinculo = gerarId('transf');
+  const comp = extrairCompetencia(data);
+  const agora = new Date().toISOString();
+
+  const saida: MovimentoCaixa = {
+    id: `${vinculo}-out`,
+    tipo: 'transferencia_saida',
+    descricao,
+    contaId: contaOrigemId,
+    categoriaId: null,
+    meioPagamento: 'transferencia',
+    estado: 'confirmado',
+    origem: 'informado',
+    valorPrevistoCentavos: valorCentavos,
+    valorRealizadoCentavos: valorCentavos,
+    desvioCentavos: 0,
+    dataOcorrencia: data,
+    dataVencimento: data,
+    dataPagamento: data,
+    mesFinanciado: comp,
+    transferenciaVinculoId: vinculo,
+    criadoEm: agora,
+  };
+
+  const entrada: MovimentoCaixa = {
+    id: `${vinculo}-in`,
+    tipo: 'transferencia_entrada',
+    descricao,
+    contaId: contaDestinoId,
+    categoriaId: null,
+    meioPagamento: 'transferencia',
+    estado: 'confirmado',
+    origem: 'informado',
+    valorPrevistoCentavos: valorCentavos,
+    valorRealizadoCentavos: valorCentavos,
+    desvioCentavos: 0,
+    dataOcorrencia: data,
+    dataVencimento: data,
+    dataPagamento: data,
+    mesFinanciado: comp,
+    transferenciaVinculoId: vinculo,
+    criadoEm: agora,
+  };
+
+  // Track reserve deposits/withdrawals automatically when target/source is reserve account
+  const contaDestino = estado.contas.find((c) => c.id === contaDestinoId);
+  const contaOrigem = estado.contas.find((c) => c.id === contaOrigemId);
+  const novosAportes = [...estado.aportesReserva];
+  if (contaDestino?.tipo === 'reserva') {
+    novosAportes.unshift({
+      id: gerarId('ap'),
+      data,
+      tipo: 'aporte',
+      valorCentavos,
+      descricao,
+      movimentoId: entrada.id,
+    });
+  } else if (contaOrigem?.tipo === 'reserva') {
+    novosAportes.unshift({
+      id: gerarId('ap'),
+      data,
+      tipo: 'retirada',
+      valorCentavos,
+      descricao,
+      movimentoId: saida.id,
+    });
+  }
+
+  return avancarRevisao({
+    ...estado,
+    movimentos: [entrada, saida, ...estado.movimentos],
+    aportesReserva: novosAportes,
+  });
+}
+
+/**
+ * Pays an expense covered by a provision inside the account balance:
+ * consumes cash ONCE and releases the provision earmark (Test 13).
+ */
+export function pagarDespesaComProvisao(
+  estado: EstadoApp,
+  provisaoId: string,
+  valorCentavos: Centavos,
+  dataPagamento: DataCivil,
+): EstadoApp {
+  const prov = estado.provisoes.find((p) => p.id === provisaoId);
+  if (!prov || prov.liquidada) return estado;
+
+  const movId = gerarId('mov-prov');
+  const mov: MovimentoCaixa = {
+    id: movId,
+    tipo: 'saida',
+    descricao: `${prov.nome} (pago com provisão)`,
+    contaId: prov.contaId,
+    categoriaId: prov.categoriaId,
+    meioPagamento: 'pix',
+    estado: 'confirmado',
+    origem: 'informado',
+    valorPrevistoCentavos: prov.custoEsperadoCentavos,
+    valorRealizadoCentavos: valorCentavos,
+    desvioCentavos: valorCentavos - prov.custoEsperadoCentavos,
+    dataOcorrencia: dataPagamento,
+    dataVencimento: prov.dataVencimento ?? dataPagamento,
+    dataPagamento,
+    mesFinanciado: extrairCompetencia(dataPagamento),
+    provisaoId: prov.id,
+    criadoEm: new Date().toISOString(),
+  };
+
+  return avancarRevisao({
+    ...estado,
+    movimentos: [mov, ...estado.movimentos],
+    provisoes: estado.provisoes.map((p) =>
+      p.id === provisaoId
+        ? {
+            ...p,
+            reservadoCentavos: Math.max(0, p.reservadoCentavos - valorCentavos),
+            liquidada: true,
+            ativa: false,
+            movimentoLiquidacaoId: movId,
+          }
+        : p,
+    ),
+  });
+}
+
+// ============================================================================
+// Credit Card Purchases, Refunds, Reconciliation & Idempotent Invoice Payment
+// ============================================================================
+
+export interface ParamsCompraCartao {
+  cartaoId: string;
+  descricao: string;
+  categoriaId: string | null;
+  dataCompra: DataCivil;
+  valorTotalCentavos: Centavos;
+  quantidadeParcelas: number;
+  primeiroMesVencimento: Competencia;
+  incluidaNaReferencia?: boolean;
+  ehEstorno?: boolean;
+  compraOriginalId?: string | null;
+  nota?: string | null;
+  idempotencyKey?: string;
+}
+
+export function registrarCompraCartao(
+  estado: EstadoApp,
+  params: ParamsCompraCartao,
+): { estado: EstadoApp; compraId: string } {
+  const cartao = estado.cartoes.find((c) => c.id === params.cartaoId);
+  if (!cartao) return { estado, compraId: '' };
+
+  if (params.idempotencyKey) {
+    const existente = cartao.compras.find((c) => c.idempotencyKey === params.idempotencyKey);
+    if (existente) return { estado, compraId: existente.id };
+  }
+
+  const compraId = gerarId(params.ehEstorno ? 'estorno' : 'compra');
+  const qtd = Math.max(1, Math.trunc(params.quantidadeParcelas));
+  const valoresParcelas = distribuirParcelas(Math.abs(params.valorTotalCentavos), qtd);
+
+  const parcelas: ParcelaCompra[] = valoresParcelas.map((valorCentavos, idx) => ({
+    numeroParcela: idx + 1,
+    totalParcelas: qtd,
+    mesVencimento: adicionarMeses(params.primeiroMesVencimento, idx),
+    valorCentavos,
+    incluidaNaReferencia: Boolean(params.incluidaNaReferencia),
+    dataLancamento: idx === 0 ? params.dataCompra : null,
+  }));
+
+  const compra: CompraCartao = {
+    id: compraId,
+    cartaoId: params.cartaoId,
+    descricao: params.descricao.trim() || (params.ehEstorno ? 'Estorno' : 'Compra no cartão'),
+    categoriaId: params.categoriaId,
+    dataCompra: params.dataCompra,
+    valorTotalCentavos: Math.abs(params.valorTotalCentavos),
+    quantidadeParcelas: qtd,
+    primeiroMesVencimento: params.primeiroMesVencimento,
+    incluidaNaReferencia: Boolean(params.incluidaNaReferencia),
+    ehEstorno: Boolean(params.ehEstorno),
+    compraOriginalId: params.compraOriginalId ?? null,
+    parcelas,
+    nota: params.nota ?? null,
+    idempotencyKey: params.idempotencyKey ?? null,
+  };
+
+  return {
+    compraId,
+    estado: avancarRevisao({
+      ...estado,
+      cartoes: estado.cartoes.map((c) =>
+        c.id === params.cartaoId ? { ...c, compras: [compra, ...c.compras] } : c,
+      ),
+      preferencias: {
+        ...estado.preferencias,
+        ultimoMeioPagamento: 'credito',
+        ultimoCartaoId: params.cartaoId,
+        ultimaCategoriaId: params.categoriaId ?? estado.preferencias.ultimaCategoriaId,
+      },
+    }),
+  };
+}
+
+/**
+ * Pays a credit card invoice (full or partial) with strict idempotency key (Tests 10 & 20).
+ * A double-click with the same idempotencyKey NEVER creates a duplicate debit!
+ */
+export function pagarFaturaCartao(
+  estado: EstadoApp,
+  params: {
+    cartaoId: string;
+    mesVencimento: Competencia;
+    contaId: string;
+    valorCentavos: Centavos;
+    dataPagamento: DataCivil;
+    idempotencyKey: string;
+  },
+): { estado: EstadoApp; pagamentoId: string; duplicado: boolean } {
+  const cartao = estado.cartoes.find((c) => c.id === params.cartaoId);
+  if (!cartao || params.valorCentavos <= 0) {
+    return { estado, pagamentoId: '', duplicado: false };
+  }
+
+  const existente = cartao.pagamentos.find(
+    (p) => p.idempotencyKey === params.idempotencyKey && !p.cancelado,
+  );
+  if (existente) {
+    return { estado, pagamentoId: existente.id, duplicado: true };
+  }
+
+  const pagamentoId = gerarId('pagfat');
+  const movimentoId = gerarId('movfat');
+
+  const pagamento: PagamentoFatura = {
+    id: pagamentoId,
+    cartaoId: params.cartaoId,
+    mesVencimento: params.mesVencimento,
+    contaId: params.contaId,
+    valorCentavos: params.valorCentavos,
+    dataPagamento: params.dataPagamento,
+    movimentoId,
+    idempotencyKey: params.idempotencyKey,
+  };
+
+  const mov: MovimentoCaixa = {
+    id: movimentoId,
+    chaveOcorrencia: null,
+    tipo: 'saida',
+    descricao: `Pagamento fatura ${cartao.nome} (${params.mesVencimento})`,
+    contaId: params.contaId,
+    categoriaId: null,
+    meioPagamento: 'pix',
+    estado: 'confirmado',
+    origem: 'informado',
+    valorPrevistoCentavos: params.valorCentavos,
+    valorRealizadoCentavos: params.valorCentavos,
+    desvioCentavos: 0,
+    dataOcorrencia: params.dataPagamento,
+    dataVencimento: params.dataPagamento,
+    dataPagamento: params.dataPagamento,
+    mesFinanciado: params.mesVencimento,
+    essencial: true,
+    faturaVinculo: {
+      cartaoId: params.cartaoId,
+      mesVencimento: params.mesVencimento,
+      pagamentoId,
+    },
+    idempotencyKey: params.idempotencyKey,
+    criadoEm: new Date().toISOString(),
+  };
+
+  return {
+    pagamentoId,
+    duplicado: false,
+    estado: avancarRevisao({
+      ...estado,
+      movimentos: [mov, ...estado.movimentos],
+      cartoes: estado.cartoes.map((c) =>
+        c.id === params.cartaoId ? { ...c, pagamentos: [pagamento, ...c.pagamentos] } : c,
+      ),
+    }),
+  };
+}
+
+/**
+ * Reconciles an updated open bank invoice total and atomically marks selected recurrences,
+ * observed installments, and purchases as 'incluida' without altering other months (Tests 8, 23, 25).
+ */
+export function atualizarReferenciaFatura(
+  estado: EstadoApp,
+  params: {
+    cartaoId: string;
+    mesVencimento: Competencia;
+    novoTotalReferenciaCentavos: Centavos;
+    dataConferencia: DataCivil;
+    recorrenciasIncluidasIds?: string[];
+    parcelamentosIncluidos?: Array<{ parcelamentoId: string; numeroParcela: number; dataLancamento?: DataCivil | null }>;
+    comprasIncluidasIds?: string[];
+  },
+): EstadoApp {
+  const recSet = new Set(params.recorrenciasIncluidasIds ?? []);
+  const compraSet = new Set(params.comprasIncluidasIds ?? []);
+
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) => {
+      if (c.id !== params.cartaoId) return c;
+
+      // Update or add fatura reference
+      const existeFat = c.faturas.some((f) => f.mesVencimento === params.mesVencimento);
+      const faturas = existeFat
+        ? c.faturas.map((f) =>
+            f.mesVencimento === params.mesVencimento
+              ? {
+                  ...f,
+                  totalReferenciaCentavos: params.novoTotalReferenciaCentavos,
+                  dataConferenciaReferencia: params.dataConferencia,
+                }
+              : f,
+          )
+        : [
+            ...c.faturas,
+            {
+              mesVencimento: params.mesVencimento,
+              totalReferenciaCentavos: params.novoTotalReferenciaCentavos,
+              dataConferenciaReferencia: params.dataConferencia,
+              status: 'aberta' as const,
+              totalFechadoCentavos: null,
+              dataFechamentoEfetiva: null,
+              dataVencimentoEfetiva: null,
+              encargosParcialPendentes: false,
+              divergenciaConciliada: false,
+            },
+          ];
+
+      // Mark selected recurrences as 'incluida' for this month
+      let coberturaPorFatura = [...c.coberturaPorFatura];
+      for (const recId of recSet) {
+        coberturaPorFatura = upsertCobertura(
+          coberturaPorFatura,
+          params.mesVencimento,
+          recId,
+          'incluida',
+        );
+      }
+
+      // Mark selected observed installments as 'incluida' for this month
+      const parcelamentosObservados = c.parcelamentosObservados.map((p) => {
+        const match = (params.parcelamentosIncluidos ?? []).find(
+          (pi) => pi.parcelamentoId === p.id,
+        );
+        if (!match) return p;
+
+        const existeConf = p.conferencias.some(
+          (cf) =>
+            cf.numeroParcela === match.numeroParcela &&
+            cf.mesVencimento === params.mesVencimento,
+        );
+        const conferencias = existeConf
+          ? p.conferencias.map((cf) =>
+              cf.numeroParcela === match.numeroParcela &&
+              cf.mesVencimento === params.mesVencimento
+                ? { ...cf, estado: 'incluida' as const, dataLancamento: match.dataLancamento ?? cf.dataLancamento }
+                : cf,
+            )
+          : [
+              ...p.conferencias,
+              {
+                numeroParcela: match.numeroParcela,
+                mesVencimento: params.mesVencimento,
+                estado: 'incluida' as const,
+                dataLancamento: match.dataLancamento ?? params.dataConferencia,
+              },
+            ];
+
+        return { ...p, conferencias, editadoManual: true };
+      });
+
+      // Mark selected purchases as incluidaNaReferencia for this month
+      const compras = c.compras.map((comp) => {
+        if (!compraSet.has(comp.id)) return comp;
+        return {
+          ...comp,
+          parcelas: comp.parcelas.map((parc) =>
+            parc.mesVencimento === params.mesVencimento
+              ? { ...parc, incluidaNaReferencia: true }
+              : parc,
+          ),
+        };
+      });
+
+      return {
+        ...c,
+        faturas,
+        coberturaPorFatura,
+        parcelamentosObservados,
+        compras,
+      };
+    }),
+  });
+}
+
+/**
+ * Confirms a closed invoice total, replacing both reference and average (Tests 8, 9, 21).
+ * NEVER debits bank cash until payment is recorded!
+ */
+export function fecharFaturaCartao(
+  estado: EstadoApp,
+  cartaoId: string,
+  mesVencimento: Competencia,
+  totalFechadoCentavos: Centavos,
+  dataFechamento?: DataCivil | null,
+  dataVencimentoEfetiva?: DataCivil | null,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) => {
+      if (c.id !== cartaoId) return c;
+      const existe = c.faturas.some((f) => f.mesVencimento === mesVencimento);
+      const faturas = existe
+        ? c.faturas.map((f) =>
+            f.mesVencimento === mesVencimento
+              ? {
+                  ...f,
+                  status: 'fechada' as const,
+                  totalFechadoCentavos,
+                  dataFechamentoEfetiva: dataFechamento ?? f.dataFechamentoEfetiva,
+                  dataVencimentoEfetiva: dataVencimentoEfetiva ?? f.dataVencimentoEfetiva,
+                }
+              : f,
+          )
+        : [
+            ...c.faturas,
+            {
+              mesVencimento,
+              totalReferenciaCentavos: null,
+              dataConferenciaReferencia: null,
+              status: 'fechada' as const,
+              totalFechadoCentavos,
+              dataFechamentoEfetiva: dataFechamento ?? null,
+              dataVencimentoEfetiva: dataVencimentoEfetiva ?? null,
+              encargosParcialPendentes: false,
+              divergenciaConciliada: false,
+            },
+          ];
+      return { ...c, faturas };
+    }),
+  });
+}
+
+function upsertCobertura(
+  lista: CartaoCredito['coberturaPorFatura'],
+  mesVencimento: Competencia,
+  idRecorrencia: string,
+  estado: EstadoCobertura,
+): CartaoCredito['coberturaPorFatura'] {
+  const idx = lista.findIndex(
+    (item) => item.mesVencimento === mesVencimento && item.idRecorrencia === idRecorrencia,
+  );
+  if (idx >= 0) {
+    return lista.map((item, i) => (i === idx ? { ...item, estado } : item));
+  }
+  return [...lista, { mesVencimento, idRecorrencia, estado }];
+}
+
+export function definirCoberturaRecorrenciaMes(
+  estado: EstadoApp,
+  cartaoId: string,
+  mesVencimento: Competencia,
+  idRecorrencia: string,
+  cobertura: EstadoCobertura,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? {
+            ...c,
+            coberturaPorFatura: upsertCobertura(
+              c.coberturaPorFatura,
+              mesVencimento,
+              idRecorrencia,
+              cobertura,
+            ),
+          }
+        : c,
+    ),
+  });
+}
+
+/**
+ * Details a grouped subscription into individual services, replacing the group without double-counting (Test 22).
+ */
+export function detalharGrupoAssinaturas(
+  estado: EstadoApp,
+  cartaoId: string,
+  grupoRecorrenciaId: string,
+  servicosDetalhados: Array<{ nome: string; valorPrevistoCentavos: Centavos; observacao?: string }>,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) => {
+      if (c.id !== cartaoId) return c;
+      const grupo = c.recorrenciasMensais.find((r) => r.id === grupoRecorrenciaId);
+      if (!grupo) return c;
+
+      const atualizadas: RecorrenciaCartao[] = c.recorrenciasMensais.map((r) =>
+        r.id === grupoRecorrenciaId ? { ...r, substituidaPorDetalhes: true, editadoManual: true } : r,
+      );
+
+      const novas: RecorrenciaCartao[] = servicosDetalhados.map((s, idx) => ({
+        id: `${grupoRecorrenciaId}-det-${idx + 1}`,
+        nome: s.nome,
+        valorPrevistoCentavos: s.valorPrevistoCentavos,
+        tipo: 'assinatura',
+        situacao: 'confirmada',
+        observacao: s.observacao ?? `Detalhado de "${grupo.nome}".`,
+        diaIndicativoConferencia: null,
+        pausadaAPartirDe: null,
+        substituidaPorDetalhes: false,
+        agrupamentoPaiId: grupoRecorrenciaId,
+        ajustesPorMes: {},
+        editadoManual: true,
+      }));
+
+      return {
+        ...c,
+        recorrenciasMensais: [...atualizadas, ...novas],
+      };
+    }),
+  });
+}
+
+export function vincularValorRealRecorrenciaMes(
+  estado: EstadoApp,
+  cartaoId: string,
+  recorrenciaId: string,
+  mesVencimento: Competencia,
+  valorRealCentavos: Centavos,
+  cobertura?: EstadoCobertura,
+  confirmadaNoMes = true,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) => {
+      if (c.id !== cartaoId) return c;
+      return {
+        ...c,
+        coberturaPorFatura: cobertura
+          ? upsertCobertura(c.coberturaPorFatura, mesVencimento, recorrenciaId, cobertura)
+          : c.coberturaPorFatura,
+        recorrenciasMensais: c.recorrenciasMensais.map((r) =>
+          r.id === recorrenciaId
+            ? {
+                ...r,
+                editadoManual: true,
+                ajustesPorMes: {
+                  ...r.ajustesPorMes,
+                  [mesVencimento]: {
+                    ...r.ajustesPorMes[mesVencimento],
+                    valorRealCentavos,
+                    confirmadaNoMes,
+                  },
+                },
+              }
+            : r,
+        ),
+      };
+    }),
+  });
+}
+
+export function pausarRecorrenciaAPartirDe(
+  estado: EstadoApp,
+  cartaoId: string,
+  recorrenciaId: string,
+  mesInicioPausa: Competencia | null,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? {
+            ...c,
+            recorrenciasMensais: c.recorrenciasMensais.map((r) =>
+              r.id === recorrenciaId
+                ? { ...r, pausadaAPartirDe: mesInicioPausa, editadoManual: true }
+                : r,
+            ),
+          }
+        : c,
+    ),
+  });
+}
+
+export function confirmarAncoraParcelamentoObservado(
+  estado: EstadoApp,
+  cartaoId: string,
+  parcelamentoId: string,
+  dados: {
+    quantidadeOriginal?: number;
+    valorParcelaCentavos?: Centavos;
+    primeiroMesVencimento?: Competencia | null;
+    proximaParcelaNumero?: number | null;
+    proximoMesVencimento?: Competencia | null;
+    diaPrevistoLancamento?: number | null;
+  },
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? {
+            ...c,
+            parcelamentosObservados: c.parcelamentosObservados.map((p) =>
+              p.id === parcelamentoId
+                ? {
+                    ...p,
+                    quantidadeOriginal: dados.quantidadeOriginal ?? p.quantidadeOriginal,
+                    valorParcelaCentavos: dados.valorParcelaCentavos ?? p.valorParcelaCentavos,
+                    primeiroMesVencimento:
+                      dados.primeiroMesVencimento !== undefined
+                        ? dados.primeiroMesVencimento
+                        : p.primeiroMesVencimento,
+                    proximaParcelaNumero:
+                      dados.proximaParcelaNumero !== undefined
+                        ? dados.proximaParcelaNumero
+                        : p.proximaParcelaNumero,
+                    proximoMesVencimento:
+                      dados.proximoMesVencimento !== undefined
+                        ? dados.proximoMesVencimento
+                        : p.proximoMesVencimento,
+                    diaPrevistoLancamento:
+                      dados.diaPrevistoLancamento !== undefined
+                        ? dados.diaPrevistoLancamento
+                        : p.diaPrevistoLancamento,
+                    editadoManual: true,
+                  }
+                : p,
+            ),
+          }
+        : c,
+    ),
+  });
+}
+
+// ============================================================================
+// Extra Income, Provisions, DDC, Proposals & Weekly Review Actions
+// ============================================================================
+
+export function adicionarOuAtualizarRendaExtra(
+  estado: EstadoApp,
+  servico: Omit<ServicoRendaExtra, 'id' | 'movimentoRecebimentoId'> & { id?: string },
+): EstadoApp {
+  const id = servico.id ?? gerarId('extra');
+  const existe = estado.rendasExtras.some((s) => s.id === id);
+  const novo: ServicoRendaExtra = {
+    ...servico,
+    id,
+    movimentoRecebimentoId: existe
+      ? (estado.rendasExtras.find((s) => s.id === id)?.movimentoRecebimentoId ?? null)
+      : null,
+  };
+
+  return avancarRevisao({
+    ...estado,
+    rendasExtras: existe
+      ? estado.rendasExtras.map((s) => (s.id === id ? novo : s))
+      : [novo, ...estado.rendasExtras],
+  });
+}
+
+/**
+ * Confirms receipt of extra income, crediting net or gross appropriately without double-subtracting
+ * already-recorded cash costs (Test 14).
+ */
+export function confirmarRecebimentoRendaExtra(
+  estado: EstadoApp,
+  servicoId: string,
+  contaId: string,
+  dataRecebimento: DataCivil,
+): EstadoApp {
+  const serv = estado.rendasExtras.find((s) => s.id === servicoId);
+  if (!serv || serv.estado === 'recebido') return estado;
+
+  const calc = calcularRendaExtra(serv);
+  const valorCredito = serv.custosJaRegistradosNoCaixa
+    ? serv.valorCombinadoCentavos
+    : calc.liquidoCentavos;
+
+  const movId = gerarId('mov-extra');
+  const mov: MovimentoCaixa = {
+    id: movId,
+    tipo: 'entrada',
+    descricao: `Renda extra: ${serv.descricao}`,
+    contaId,
+    categoriaId: null,
+    meioPagamento: 'pix',
+    estado: 'confirmado',
+    origem: 'informado',
+    valorPrevistoCentavos: valorCredito,
+    valorRealizadoCentavos: valorCredito,
+    desvioCentavos: 0,
+    dataOcorrencia: dataRecebimento,
+    dataVencimento: dataRecebimento,
+    dataPagamento: dataRecebimento,
+    mesFinanciado: extrairCompetencia(dataRecebimento),
+    rendaExtraId: serv.id,
+    criadoEm: new Date().toISOString(),
+  };
+
+  return avancarRevisao({
+    ...estado,
+    movimentos: [mov, ...estado.movimentos],
+    rendasExtras: estado.rendasExtras.map((s) =>
+      s.id === servicoId
+        ? { ...s, estado: 'recebido', dataRecebimento, movimentoRecebimentoId: movId }
+        : s,
+    ),
+  });
+}
+
+export function adicionarProvisaoAnual(
+  estado: EstadoApp,
+  dados: Omit<ProvisaoAnual, 'id' | 'liquidada' | 'movimentoLiquidacaoId'>,
+): EstadoApp {
+  const nova: ProvisaoAnual = {
+    ...dados,
+    id: gerarId('prov'),
+    liquidada: false,
+    movimentoLiquidacaoId: null,
+  };
+  return avancarRevisao({
+    ...estado,
+    provisoes: [nova, ...estado.provisoes],
+  });
+}
+
+export function registrarDDC(
+  estado: EstadoApp,
+  ddc: Omit<HistoricoDDC, 'id' | 'criadoEm'>,
+): EstadoApp {
+  if (!estado.consignado) return estado;
+  const novo: HistoricoDDC = {
+    ...ddc,
+    id: gerarId('ddc'),
+    criadoEm: new Date().toISOString(),
+  };
+  return avancarRevisao({
+    ...estado,
+    consignado: {
+      ...estado.consignado,
+      saldoQuitacaoCentavos: ddc.saldoQuitacaoCentavos,
+      prazoRestanteMeses: ddc.prazoRestanteMeses,
+      dataBaseDDC: ddc.dataBase,
+      sistemaAmortizacao: ddc.sistemaAmortizacao,
+      ddcs: [novo, ...estado.consignado.ddcs],
+    },
+  });
+}
+
+export function adicionarPropostaConsignado(
+  estado: EstadoApp,
+  proposta: Omit<PropostaEmprestimo, 'id'>,
+): EstadoApp {
+  if (!estado.consignado) return estado;
+  const nova: PropostaEmprestimo = {
+    ...proposta,
+    id: gerarId('prop'),
+  };
+  return avancarRevisao({
+    ...estado,
+    consignado: {
+      ...estado.consignado,
+      propostas: [nova, ...estado.consignado.propostas],
+    },
+  });
+}
+
+export function registrarAjusteConciliacaoBancaria(
+  estado: EstadoApp,
+  contaId: string,
+  diferencaCentavos: Centavos,
+  data: DataCivil,
+  motivo: string,
+): EstadoApp {
+  if (diferencaCentavos === 0) return estado;
+  const mov: MovimentoCaixa = {
+    id: gerarId('ajuste'),
+    tipo: 'ajuste_conciliacao',
+    descricao: `Ajuste de conciliação: ${motivo.trim() || 'diferença observada no extrato'}`,
+    contaId,
+    categoriaId: null,
+    meioPagamento: 'pix',
+    estado: 'confirmado',
+    origem: 'informado',
+    valorPrevistoCentavos: diferencaCentavos,
+    valorRealizadoCentavos: diferencaCentavos,
+    desvioCentavos: 0,
+    dataOcorrencia: data,
+    dataVencimento: data,
+    dataPagamento: data,
+    mesFinanciado: extrairCompetencia(data),
+    nota: 'Ajuste identificado após conferência de saldo bancário, preservando histórico anterior.',
+    criadoEm: new Date().toISOString(),
+  };
+
+  return avancarRevisao({
+    ...estado,
+    movimentos: [mov, ...estado.movimentos],
+  });
+}
+
+export function concluirRevisaoSemanal(
+  estado: EstadoApp,
+  registro: Omit<RegistroRevisaoSemanal, 'id'>,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    revisoesSemanais: [{ ...registro, id: gerarId('rev') }, ...estado.revisoesSemanais],
+  });
+}
+
+// ============================================================================
+// Additional Management Actions (Charges, Cards, Subscriptions, Categories, Loans)
+// ============================================================================
+
+/**
+ * Turns pending bank charges (encargosPendentesCentavos > 0) into a single confirmed
+ * cash movement and zeros the pending field atomically so it is NEVER double-counted.
+ */
+export function debitarEncargosPendentesNoExtrato(
+  estado: EstadoApp,
+  contaId: string,
+  data: DataCivil,
+  valorCentavos?: Centavos,
+): EstadoApp {
+  const conta = estado.contas.find((c) => c.id === contaId);
+  if (!conta) return estado;
+  const val = valorCentavos ?? conta.encargosPendentesCentavos ?? 0;
+  if (val <= 0) return estado;
+
+  const mov: MovimentoCaixa = {
+    id: gerarId('mov-enc'),
+    tipo: 'saida',
+    descricao: `Encargos bancários / IOF (${conta.nome})`,
+    contaId,
+    categoriaId: null,
+    meioPagamento: 'debito',
+    estado: 'confirmado',
+    origem: 'informado',
+    valorPrevistoCentavos: val,
+    valorRealizadoCentavos: val,
+    desvioCentavos: 0,
+    dataOcorrencia: data,
+    dataVencimento: data,
+    dataPagamento: data,
+    mesFinanciado: extrairCompetencia(data),
+    essencial: true,
+    nota: 'Débito efetivo de juros/IOF conciliado a partir dos encargos pendentes.',
+    criadoEm: new Date().toISOString(),
+  };
+
+  return avancarRevisao({
+    ...estado,
+    movimentos: [mov, ...estado.movimentos],
+    contas: estado.contas.map((c) =>
+      c.id === contaId ? { ...c, encargosPendentesCentavos: 0, encargosPendentesData: null } : c,
+    ),
+  });
+}
+
+export function adicionarNovoCartao(
+  estado: EstadoApp,
+  dados: {
+    nome: string;
+    diaFechamento: number | null;
+    diaVencimento: number | null;
+    limiteTotalCentavos: Centavos | null;
+    mediaMensalCentavos: Centavos | null;
+    primeiroMesRecorrencias: Competencia;
+  },
+): EstadoApp {
+  const id = gerarId('card');
+  const novo: CartaoCredito = {
+    id,
+    nome: dados.nome.trim() || 'Novo cartão',
+    diaFechamento: dados.diaFechamento,
+    diaVencimento: dados.diaVencimento,
+    limiteTotalCentavos: dados.limiteTotalCentavos,
+    mediaMensalCentavos: dados.mediaMensalCentavos,
+    mediaCobreApenasDemaisGastos: false,
+    origemReferencia: null,
+    primeiroMesVencimentoRecorrencias: dados.primeiroMesRecorrencias,
+    coberturaPadraoRecorrencias: dados.mediaMensalCentavos !== null ? 'media_total' : 'nao_incluida',
+    coberturaPorFatura: [],
+    recorrenciasMensais: [],
+    parcelamentosObservados: [],
+    faturas: [],
+    compras: [],
+    pagamentos: [],
+    editadoManual: true,
+  };
+  return avancarRevisao({
+    ...estado,
+    cartoes: [...estado.cartoes, novo],
+  });
+}
+
+export function atualizarConfiguracaoCartao(
+  estado: EstadoApp,
+  cartaoId: string,
+  dados: {
+    diaFechamento: number | null;
+    diaVencimento: number | null;
+    limiteTotalCentavos: Centavos | null;
+    mediaMensalCentavos: Centavos | null;
+    mediaCobreApenasDemaisGastos: boolean;
+  },
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? {
+            ...c,
+            ...dados,
+            editadoManual: true,
+          }
+        : c,
+    ),
+  });
+}
+
+export function adicionarRecorrenciaCartao(
+  estado: EstadoApp,
+  cartaoId: string,
+  dados: {
+    nome: string;
+    valorPrevistoCentavos: Centavos;
+    tipo: TipoRecorrencia;
+    situacao: SituacaoRecorrencia;
+    observacao?: string | null;
+    diaIndicativoConferencia?: number | null;
+  },
+): EstadoApp {
+  const nova: RecorrenciaCartao = {
+    id: gerarId('rec'),
+    nome: dados.nome.trim(),
+    valorPrevistoCentavos: dados.valorPrevistoCentavos,
+    tipo: dados.tipo,
+    situacao: dados.situacao,
+    observacao: dados.observacao?.trim() || null,
+    diaIndicativoConferencia: dados.diaIndicativoConferencia ?? null,
+    pausadaAPartirDe: null,
+    substituidaPorDetalhes: false,
+    agrupamentoPaiId: null,
+    ajustesPorMes: {},
+    editadoManual: true,
+  };
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? { ...c, recorrenciasMensais: [...c.recorrenciasMensais, nova] }
+        : c,
+    ),
+  });
+}
+
+/**
+ * Edits a recurring subscription/insurance on a card, optionally moving it to another card
+ * or recording an actual variable amount for the current invoice month.
+ */
+export function editarRecorrenciaOuTrocarCartao(
+  estado: EstadoApp,
+  cartaoOrigemId: string,
+  recorrenciaId: string,
+  dados: {
+    nome: string;
+    valorPrevistoCentavos: Centavos;
+    tipo: TipoRecorrencia;
+    situacao: SituacaoRecorrencia;
+    novoCartaoId: string;
+    mesValorReal?: Competencia;
+    valorRealNoMesCentavos?: Centavos | null;
+  },
+): EstadoApp {
+  const origem = estado.cartoes.find((c) => c.id === cartaoOrigemId);
+  const rec = origem?.recorrenciasMensais.find((r) => r.id === recorrenciaId);
+  if (!origem || !rec) return estado;
+
+  const ajustesPorMes = { ...rec.ajustesPorMes };
+  if (dados.mesValorReal && dados.valorRealNoMesCentavos !== undefined && dados.valorRealNoMesCentavos !== null) {
+    ajustesPorMes[dados.mesValorReal] = {
+      ...ajustesPorMes[dados.mesValorReal],
+      valorRealCentavos: dados.valorRealNoMesCentavos,
+      confirmadaNoMes: true,
+    };
+  }
+
+  const atualizada: RecorrenciaCartao = {
+    ...rec,
+    nome: dados.nome.trim() || rec.nome,
+    valorPrevistoCentavos: dados.valorPrevistoCentavos,
+    tipo: dados.tipo,
+    situacao: dados.situacao,
+    ajustesPorMes,
+    editadoManual: true,
+  };
+
+  if (dados.novoCartaoId === cartaoOrigemId) {
+    return avancarRevisao({
+      ...estado,
+      cartoes: estado.cartoes.map((c) =>
+        c.id === cartaoOrigemId
+          ? {
+              ...c,
+              recorrenciasMensais: c.recorrenciasMensais.map((r) =>
+                r.id === recorrenciaId ? atualizada : r,
+              ),
+            }
+          : c,
+      ),
+    });
+  }
+
+  // Move recurrence cleanly to target card
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) => {
+      if (c.id === cartaoOrigemId) {
+        return {
+          ...c,
+          recorrenciasMensais: c.recorrenciasMensais.filter((r) => r.id !== recorrenciaId),
+          coberturaPorFatura: c.coberturaPorFatura.filter((cf) => cf.idRecorrencia !== recorrenciaId),
+        };
+      }
+      if (c.id === dados.novoCartaoId) {
+        return {
+          ...c,
+          recorrenciasMensais: [...c.recorrenciasMensais, atualizada],
+        };
+      }
+      return c;
+    }),
+  });
+}
+
+export function adicionarOuEditarCategoria(
+  estado: EstadoApp,
+  cat: Omit<CategoriaOrcamento, 'id' | 'icone' | 'ativa'> & { id?: string },
+): EstadoApp {
+  if (cat.id && estado.categorias.some((c) => c.id === cat.id)) {
+    return avancarRevisao({
+      ...estado,
+      categorias: estado.categorias.map((c) =>
+        c.id === cat.id ? { ...c, ...cat } : c,
+      ),
+    });
+  }
+  const nova: CategoriaOrcamento = {
+    id: gerarId('cat'),
+    nome: cat.nome.trim() || 'Nova categoria',
+    baseMensalCentavos: Math.max(0, cat.baseMensalCentavos),
+    metaTesteCentavos: Math.max(0, cat.metaTesteCentavos),
+    diaVencimento: cat.diaVencimento,
+    essencial: cat.essencial,
+    flexivelSemanal: cat.flexivelSemanal,
+    icone: 'Tag',
+    ativa: true,
+  };
+  return avancarRevisao({
+    ...estado,
+    categorias: [...estado.categorias, nova],
+  });
+}
+
+export function aportarNaProvisao(
+  estado: EstadoApp,
+  provisaoId: string,
+  valorCentavos: Centavos,
+): EstadoApp {
+  if (valorCentavos <= 0) return estado;
+  return avancarRevisao({
+    ...estado,
+    provisoes: estado.provisoes.map((p) =>
+      p.id === provisaoId ? { ...p, reservadoCentavos: p.reservadoCentavos + valorCentavos } : p,
+    ),
+  });
+}
+
+export function cadastrarEmprestimoConsignado(
+  estado: EstadoApp,
+  dados: {
+    credor: string;
+    parcelaCentavos: Centavos;
+    prazoOriginalMeses: number;
+    jurosMensaisBp: BasisPoints | null;
+    cetAnualBp: BasisPoints | null;
+    contratadoEm: DataCivil | null;
+  },
+): EstadoApp {
+  const novo: EmprestimoConsignado = {
+    id: 'consignado-principal',
+    credor: dados.credor.trim() || 'Instituição financeira',
+    contratadoEm: dados.contratadoEm,
+    valorSemIofCentavos: null,
+    iofCentavos: null,
+    valorFinanciadoCentavos: null,
+    jurosMensaisBp: dados.jurosMensaisBp,
+    cetMensalBp: null,
+    cetAnualBp: dados.cetAnualBp,
+    prazoOriginalMeses: dados.prazoOriginalMeses,
+    parcelaCentavos: dados.parcelaCentavos,
+    parcelaIndicadaEmFolha: null,
+    proximoVencimentoExibido: null,
+    primeiraParcelaCompensada: true,
+    saldoQuitacaoCentavos: null,
+    prazoRestanteMeses: null,
+    dataBaseDDC: null,
+    sistemaAmortizacao: null,
+    pendenciaConciliacaoResolvida: true,
+    debitoBancarioAdicionalCentavos: null,
+    ddcs: [],
+    propostas: [],
+  };
+  return avancarRevisao({
+    ...estado,
+    consignado: novo,
+  });
+}
+
+export function removerPropostaConsignado(estado: EstadoApp, propostaId: string): EstadoApp {
+  if (!estado.consignado) return estado;
+  return avancarRevisao({
+    ...estado,
+    consignado: {
+      ...estado.consignado,
+      propostas: estado.consignado.propostas.filter((p) => p.id !== propostaId),
+    },
+  });
+}
+
+// ============================================================================
+// Exports: CSV Movements (read-only) & Local .ics Weekly Reminder
+// ============================================================================
+
+export function exportarMovimentosCSV(estado: EstadoApp): string {
+  const header = [
+    'Data',
+    'Competência',
+    'Tipo',
+    'Estado',
+    'Descrição',
+    'Conta',
+    'Categoria',
+    'Meio',
+    'Previsto (BRL)',
+    'Realizado (BRL)',
+    'Desvio (BRL)',
+    'Nota',
+  ];
+
+  const contaMap = new Map(estado.contas.map((c) => [c.id, c.nome]));
+  const catMap = new Map(estado.categorias.map((c) => [c.id, c.nome]));
+
+  const escapeCsv = (val: string) => `"${val.replace(/"/g, '""')}"`;
+
+  const rows = estado.movimentos.map((m) => [
+    formatarDataBR(m.dataPagamento ?? m.dataVencimento ?? m.dataOcorrencia),
+    m.mesFinanciado,
+    m.tipo,
+    m.estado,
+    m.descricao,
+    contaMap.get(m.contaId) ?? m.contaId,
+    m.categoriaId ? (catMap.get(m.categoriaId) ?? m.categoriaId) : '',
+    m.meioPagamento,
+    formatBRL(m.valorPrevistoCentavos),
+    m.valorRealizadoCentavos !== null ? formatBRL(m.valorRealizadoCentavos) : '',
+    formatBRL(m.desvioCentavos),
+    m.nota ?? '',
+  ]);
+
+  return [header, ...rows].map((r) => r.map(escapeCsv).join(';')).join('\r\n');
+}
+
+/**
+ * Generates a neutral local .ics calendar file for weekly 10-minute review (zero financial values exposed!).
+ */
+export function gerarICSRevisaoSemanal(diaSemana: number, hora: string): string {
+  const diasRRULE = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+  const byDay = diasRRULE[Math.max(0, Math.min(6, diaSemana))] ?? 'SU';
+  const [hh, mm] = (hora || '09:30').split(':').map((n) => String(Number(n) || 0).padStart(2, '0'));
+
+  const agora = new Date();
+  const y = agora.getFullYear();
+  const m = String(agora.getMonth() + 1).padStart(2, '0');
+  const d = String(agora.getDate()).padStart(2, '0');
+  const dtStart = `${y}${m}${d}T${hh}${mm}00`;
+  const uid = `prumo-revisao-semanal-${y}${m}${d}@local`;
+
+  return [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Prumo//Rotina Semanal//PT-BR',
+    'CALSCALE:GREGORIAN',
+    'BEGIN:VEVENT',
+    `UID:${uid}`,
+    `DTSTART;TZID=America/Sao_Paulo:${dtStart}`,
+    'DURATION:PT10M',
+    `RRULE:FREQ=WEEKLY;BYDAY=${byDay}`,
+    'SUMMARY:Rotina semanal de organização (10 min)',
+    'DESCRIPTION:Conferir saldo em conta, faturas dos cartões, vencimentos dos próximos 7 dias e escolher uma ação prática para a semana.',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ].join('\r\n');
+}

@@ -1,0 +1,1219 @@
+import type {
+  Centavos,
+  Competencia,
+  DataCivil,
+  EstadoApp,
+  ProvisaoAnual,
+  ServicoRendaExtra,
+} from './types';
+import { calcularFaturaMes, type ResumoFaturaMes } from './cards';
+import {
+  adicionarDias,
+  adicionarMeses,
+  compararCompetencias,
+  compararDatas,
+  diferencaDias,
+  extrairCompetencia,
+  listarCompetencias,
+  resolverDiaNoMes,
+  ultimoDiaDoMes,
+} from './date';
+import { distribuirParcelas } from './money';
+
+export interface OpcoesCenario {
+  usarMetasCorte?: boolean;
+  incluirAjudaMensal?: boolean;
+  provisaoTesteAtiva?: boolean;
+  hipoteseFatura?: 'prudente' | 'minima';
+  incluirRendaExtraCombinada?: boolean;
+  parcelaConsignadoSimuladaCentavos?: Centavos | null;
+  extraAmortizacaoCentavos?: Centavos;
+  /** Map of `${cartaoId}:${mesVencimento}` -> extra centavos (for purchase simulations) */
+  acrescimoFaturaSimulado?: Record<string, Centavos>;
+  /** Map of `${cartaoId}:${mesVencimento}` -> map of parcId -> valorProvisorioCentavos */
+  hipotesesParcelasRevisao?: Record<string, Record<string, Centavos>>;
+}
+
+export interface ResumoSaldoContas {
+  saldoOperacionalRealCentavos: Centavos;
+  saldoReservaSeparadaCentavos: Centavos;
+  patrimonioAgregadoCentavos: Centavos;
+  porConta: Record<string, Centavos>;
+}
+
+/**
+ * Computes real balance of each account starting from `saldoInicialSemLimiteCentavos`
+ * plus ONLY confirmed ('confirmado') cash movements. Overdraft and card limits are NEVER included.
+ */
+export function calcularSaldosContas(estado: EstadoApp): ResumoSaldoContas {
+  const porConta: Record<string, Centavos> = {};
+  for (const conta of estado.contas) {
+    porConta[conta.id] = conta.saldoInicialSemLimiteCentavos;
+  }
+
+  for (const mov of estado.movimentos) {
+    if (mov.estado !== 'confirmado') continue;
+    const valor = mov.valorRealizadoCentavos ?? mov.valorPrevistoCentavos;
+    if (!(mov.contaId in porConta)) {
+      porConta[mov.contaId] = 0;
+    }
+    if (mov.tipo === 'entrada' || mov.tipo === 'transferencia_entrada') {
+      porConta[mov.contaId] += valor;
+    } else if (mov.tipo === 'saida' || mov.tipo === 'transferencia_saida') {
+      porConta[mov.contaId] -= valor;
+    } else if (mov.tipo === 'ajuste_conciliacao') {
+      porConta[mov.contaId] += valor;
+    }
+  }
+
+  let saldoOperacionalRealCentavos = 0;
+  let saldoReservaSeparadaCentavos = 0;
+
+  for (const conta of estado.contas) {
+    const saldo = porConta[conta.id] ?? 0;
+    if (conta.incluirNoCaixaOperacional) {
+      saldoOperacionalRealCentavos += saldo;
+    } else {
+      saldoReservaSeparadaCentavos += saldo;
+    }
+  }
+
+  return {
+    saldoOperacionalRealCentavos,
+    saldoReservaSeparadaCentavos,
+    patrimonioAgregadoCentavos: saldoOperacionalRealCentavos + saldoReservaSeparadaCentavos,
+    porConta,
+  };
+}
+
+export interface ResumoVirada {
+  competenciaDezembro: Competencia;
+  primeiroMesFinanciado: Competencia;
+  saldoInicialOperacionalCentavos: Centavos;
+  /** Actual confirmed balance right now in operational accounts */
+  saldoRealAtualCentavos: Centavos;
+  /** Projected bank statement at end of December including next-month salary */
+  saldoExtratoFimDezembroCentavos: Centavos;
+  /** Salary already credited (or projected) in December earmarked for primeiroMesFinanciado */
+  salarioReservadoProximoMesCentavos: Centavos;
+  /** Transition cash carried into January planning EXCLUDING January's salary (Regra de virada) */
+  caixaTransicaoCentavos: Centavos;
+  /** Confirmed portion of transition cash */
+  caixaTransicaoRealizadoCentavos: Centavos;
+  encargosPendentesInformadosCentavos: Centavos;
+  encargosPendentesIndefinidos: boolean;
+  ajudaDezembroIndefinida: boolean;
+}
+
+/**
+ * Rollover Rule ("Regra de virada", Acceptance Test 2):
+ * A salary paid in late December finances January. In the bank statement it appears in December,
+ * but in planning it belongs to January. Transition cash excludes the salary earmarked for January
+ * and only aggregates movements strictly prior to `primeiroMesFinanciado` (preventing double count
+ * when starting from scratch in the current month).
+ */
+export function calcularVirada(estado: EstadoApp): ResumoVirada {
+  const saldos = calcularSaldosContas(estado);
+  const compDez = estado.dezembro
+    ? `${estado.dezembro.ano}-12`
+    : extrairCompetencia(estado.dataReferenciaHoje);
+  const primeiroMes = estado.folha?.primeiroMesFinanciado ?? adicionarMeses(compDez, 1);
+
+  const contasOp = estado.contas.filter((c) => c.incluirNoCaixaOperacional);
+  const contasOpIds = new Set(contasOp.map((c) => c.id));
+  const saldoInicialOp = contasOp.reduce((acc, c) => acc + c.saldoInicialSemLimiteCentavos, 0);
+
+  let deltaAnteriorConfirmado = 0;
+  let deltaAnteriorPrevisto = 0;
+  let salarioReservadoConfirmado = 0;
+  let salarioReservadoPrevisto = 0;
+
+  for (const mov of estado.movimentos) {
+    if (mov.estado === 'cancelado') continue;
+    if (!contasOpIds.has(mov.contaId)) continue;
+
+    const valor =
+      mov.estado === 'confirmado'
+        ? (mov.valorRealizadoCentavos ?? mov.valorPrevistoCentavos)
+        : mov.valorPrevistoCentavos;
+
+    const sinal =
+      mov.tipo === 'entrada' || mov.tipo === 'transferencia_entrada'
+        ? valor
+        : mov.tipo === 'saida' || mov.tipo === 'transferencia_saida'
+          ? -valor
+          : valor;
+
+    const ehSalarioProximoMes =
+      mov.chaveOcorrencia === `salario:${primeiroMes}` ||
+      (mov.meioPagamento === 'folha' &&
+        mov.tipo === 'entrada' &&
+        mov.mesFinanciado === primeiroMes);
+
+    if (ehSalarioProximoMes) {
+      if (mov.estado === 'confirmado') {
+        salarioReservadoConfirmado += valor;
+      } else {
+        salarioReservadoPrevisto += valor;
+      }
+      continue;
+    }
+
+    // Strictly prior to primeiroMesFinanciado avoids double counting when starting from scratch!
+    if (compararCompetencias(mov.mesFinanciado, primeiroMes) < 0) {
+      if (mov.estado === 'confirmado') {
+        deltaAnteriorConfirmado += sinal;
+      } else {
+        deltaAnteriorPrevisto += sinal;
+      }
+    }
+  }
+
+  const salarioReservadoProximoMesCentavos =
+    salarioReservadoConfirmado > 0 ? salarioReservadoConfirmado : salarioReservadoPrevisto;
+
+  const encargosPendentesInformadosCentavos = contasOp.reduce(
+    (acc, c) => acc + (c.encargosPendentesCentavos !== null && c.encargosPendentesCentavos > 0 ? c.encargosPendentesCentavos : 0),
+    0,
+  );
+
+  const caixaTransicaoRealizadoCentavos = saldoInicialOp + deltaAnteriorConfirmado;
+  const caixaTransicaoCentavos =
+    saldoInicialOp +
+    deltaAnteriorConfirmado +
+    deltaAnteriorPrevisto -
+    encargosPendentesInformadosCentavos;
+  const saldoExtratoFimDezembroCentavos =
+    caixaTransicaoCentavos + salarioReservadoProximoMesCentavos;
+
+  const encargosPendentesIndefinidos = contasOp.some(
+    (c) => c.encargosPendentesCentavos === null,
+  );
+  const ajudaDezembroIndefinida =
+    estado.dezembro !== null && estado.dezembro.contribuicaoDezembroRecebida === null;
+
+  return {
+    competenciaDezembro: compDez,
+    primeiroMesFinanciado: primeiroMes,
+    saldoInicialOperacionalCentavos: saldoInicialOp,
+    saldoRealAtualCentavos: saldos.saldoOperacionalRealCentavos,
+    saldoExtratoFimDezembroCentavos,
+    salarioReservadoProximoMesCentavos,
+    caixaTransicaoCentavos,
+    caixaTransicaoRealizadoCentavos,
+    encargosPendentesInformadosCentavos,
+    encargosPendentesIndefinidos,
+    ajudaDezembroIndefinida,
+  };
+}
+
+export interface ResumoCategoriaMes {
+  categoriaId: string;
+  nome: string;
+  planejadoCentavos: Centavos;
+  realizadoCentavos: Centavos;
+  /** Effective budget consumption: max(planejado, realizado) so purchases consume rather than duplicate budget */
+  efetivoProjetadoCentavos: Centavos;
+  restanteCentavos: Centavos;
+  percentualConsumido: number;
+  essencial: boolean;
+  flexivelSemanal: boolean;
+}
+
+export interface ResumoPrevisaoMensal {
+  competencia: Competencia;
+  receitasPrevistasCentavos: Centavos;
+  receitasRealizadasCentavos: Centavos;
+  salarioConsideradoCentavos: Centavos;
+  ajudaConsideradaCentavos: Centavos;
+  rendaExtraConsideradaCentavos: Centavos;
+
+  despesasForaCartoesPrevistasCentavos: Centavos;
+  despesasForaCartoesRealizadasCentavos: Centavos;
+  categoriasDetalhe: ResumoCategoriaMes[];
+
+  faturasCartoesPrevistasCentavos: Centavos;
+  faturasCartoesMinimoCentavos: Centavos;
+  faturasCartoesPrudenteCentavos: Centavos;
+  faturasCartoesPagasCentavos: Centavos;
+  faturasDetalhe: ResumoFaturaMes[];
+
+  provisoesMesCentavos: Centavos;
+  extraAmortizacaoCentavos: Centavos;
+
+  /** Operational monthly result before provisions/extra amortization */
+  resultadoAntesProvisoesCentavos: Centavos;
+  /** Net monthly result after provisions and optional extra amortization */
+  resultadoMesCentavos: Centavos;
+  /** Accumulated planning balance at end of this month */
+  caixaAcumuladoCentavos: Centavos;
+
+  incompleto: boolean;
+  motivosIncompletos: string[];
+  parcelasEmRevisaoTotal: number;
+}
+
+export function calcularPrevisaoMensal(
+  estado: EstadoApp,
+  competencia: Competencia,
+  caixaAcumuladoAnterior: Centavos,
+  opcoes: OpcoesCenario = {},
+): ResumoPrevisaoMensal {
+  const usarMetasCorte = opcoes.usarMetasCorte ?? estado.planejamento.metasDeCorteAtivas;
+  const incluirAjudaMensal = opcoes.incluirAjudaMensal ?? true;
+  const provisaoTesteAtiva =
+    opcoes.provisaoTesteAtiva ?? estado.planejamento.provisaoTesteAtiva;
+  const hipoteseFatura =
+    opcoes.hipoteseFatura ?? estado.planejamento.hipoteseFaturaNoCalendario;
+  const extraAmortizacaoCentavos =
+    opcoes.extraAmortizacaoCentavos ??
+    (estado.planejamento.extraAmortizacaoAtivo
+      ? estado.planejamento.valorExtraAmortizacaoCentavos
+      : 0);
+
+  const motivosIncompletos: string[] = [];
+  const contasOpIds = new Set(
+    estado.contas.filter((c) => c.incluirNoCaixaOperacional).map((c) => c.id),
+  );
+
+  // 1. Income (Salary + Ajuda Mensal + Extra Income + Ad-hoc inflows)
+  let salarioConsideradoCentavos = 0;
+  let receitasRealizadasCentavos = 0;
+
+  const movSalario = estado.movimentos.find(
+    (m) => m.chaveOcorrencia === `salario:${competencia}` && m.estado !== 'cancelado',
+  );
+
+  if (estado.folha && compararCompetencias(competencia, estado.folha.primeiroMesFinanciado) >= 0) {
+    if (opcoes.parcelaConsignadoSimuladaCentavos != null && estado.folha.consignadoJaRetido) {
+      salarioConsideradoCentavos = Math.max(
+        0,
+        estado.folha.liquidoAntesConsignadoCentavos - opcoes.parcelaConsignadoSimuladaCentavos,
+      );
+    } else if (movSalario) {
+      salarioConsideradoCentavos =
+        movSalario.estado === 'confirmado'
+          ? (movSalario.valorRealizadoCentavos ?? movSalario.valorPrevistoCentavos)
+          : movSalario.valorPrevistoCentavos;
+      if (movSalario.estado === 'confirmado') {
+        receitasRealizadasCentavos += salarioConsideradoCentavos;
+      }
+    } else {
+      salarioConsideradoCentavos = estado.folha.liquidoCreditadoCentavos;
+    }
+  }
+
+  let ajudaConsideradaCentavos = 0;
+  const movAjuda = estado.movimentos.find(
+    (m) => m.chaveOcorrencia === `ajuda:${competencia}` && m.estado !== 'cancelado',
+  );
+  if (
+    incluirAjudaMensal &&
+    estado.ajudaMensal &&
+    estado.ajudaMensal.ativa &&
+    compararCompetencias(competencia, estado.ajudaMensal.aPartirDe) >= 0
+  ) {
+    if (movAjuda) {
+      ajudaConsideradaCentavos =
+        movAjuda.estado === 'confirmado'
+          ? (movAjuda.valorRealizadoCentavos ?? movAjuda.valorPrevistoCentavos)
+          : movAjuda.valorPrevistoCentavos;
+      if (movAjuda.estado === 'confirmado') {
+        receitasRealizadasCentavos += ajudaConsideradaCentavos;
+      }
+    } else {
+      ajudaConsideradaCentavos = estado.ajudaMensal.valorCentavos;
+    }
+  } else if (movAjuda && movAjuda.estado === 'confirmado') {
+    const val = movAjuda.valorRealizadoCentavos ?? movAjuda.valorPrevistoCentavos;
+    ajudaConsideradaCentavos = val;
+    receitasRealizadasCentavos += val;
+  }
+
+  let rendaExtraConsideradaCentavos = 0;
+  for (const serv of estado.rendasExtras) {
+    if (serv.estado === 'cancelado') continue;
+    const compServ = serv.dataRecebimento
+      ? extrairCompetencia(serv.dataRecebimento)
+      : serv.dataPrevistaPagamento
+        ? extrairCompetencia(serv.dataPrevistaPagamento)
+        : null;
+    if (compServ !== competencia) continue;
+
+    const calc = calcularRendaExtra(serv);
+    if (serv.estado === 'recebido') {
+      // Only add if not already represented by a confirmed ad-hoc cash movement
+      if (!serv.movimentoRecebimentoId) {
+        rendaExtraConsideradaCentavos += calc.liquidoCentavos;
+        receitasRealizadasCentavos += calc.liquidoCentavos;
+      }
+    } else if (serv.estado === 'combinado' && opcoes.incluirRendaExtraCombinada) {
+      rendaExtraConsideradaCentavos += calc.liquidoCentavos;
+    }
+  }
+
+  // Ad-hoc inflows & reconciliation adjustments in this competence
+  let outrasEntradasPrevistas = 0;
+  for (const m of estado.movimentos) {
+    if (m.estado === 'cancelado') continue;
+    if (!contasOpIds.has(m.contaId)) continue;
+    if (m.mesFinanciado !== competencia) continue;
+    if (m.tipo !== 'entrada' && m.tipo !== 'ajuste_conciliacao') continue;
+    if (m.chaveOcorrencia === `salario:${competencia}`) continue;
+    if (m.chaveOcorrencia === `ajuda:${competencia}`) continue;
+
+    const val =
+      m.estado === 'confirmado'
+        ? (m.valorRealizadoCentavos ?? m.valorPrevistoCentavos)
+        : m.valorPrevistoCentavos;
+    outrasEntradasPrevistas += val;
+    if (m.estado === 'confirmado') {
+      receitasRealizadasCentavos += val;
+    }
+  }
+
+  const receitasPrevistasCentavos =
+    salarioConsideradoCentavos +
+    ajudaConsideradaCentavos +
+    rendaExtraConsideradaCentavos +
+    outrasEntradasPrevistas;
+
+  // 2. Outside-card expenses by category (realized purchases CONSUME budget, never double-sum!)
+  const gastoRealizadoPorCat: Record<string, Centavos> = {};
+  let saidasSemCategoriaPrevistas = 0;
+  let saidasSemCategoriaRealizadas = 0;
+
+  for (const m of estado.movimentos) {
+    if (m.estado === 'cancelado') continue;
+    if (!contasOpIds.has(m.contaId)) continue;
+    if (m.mesFinanciado !== competencia) continue;
+    if (m.tipo !== 'saida') continue;
+    // Exclude card invoice payments (counted via cards block to prevent double counting)
+    if (m.faturaVinculo) continue;
+    // Exclude expenses covered by a previously funded provision (they consume the provision once)
+    if (m.provisaoId) continue;
+
+    const val =
+      m.estado === 'confirmado'
+        ? (m.valorRealizadoCentavos ?? m.valorPrevistoCentavos)
+        : m.valorPrevistoCentavos;
+
+    if (m.categoriaId && estado.categorias.some((c) => c.id === m.categoriaId && c.ativa)) {
+      if (m.estado === 'confirmado') {
+        gastoRealizadoPorCat[m.categoriaId] = (gastoRealizadoPorCat[m.categoriaId] ?? 0) + val;
+      }
+    } else {
+      saidasSemCategoriaPrevistas += val;
+      if (m.estado === 'confirmado') {
+        saidasSemCategoriaRealizadas += val;
+      }
+    }
+  }
+
+  const ehMesDeOrcamentoBase =
+    !estado.folha || compararCompetencias(competencia, estado.folha.primeiroMesFinanciado) >= 0;
+
+  const categoriasDetalhe: ResumoCategoriaMes[] = estado.categorias
+    .filter((c) => c.ativa)
+    .map((cat) => {
+      const planejado = ehMesDeOrcamentoBase
+        ? usarMetasCorte
+          ? cat.metaTesteCentavos
+          : cat.baseMensalCentavos
+        : 0;
+      const realizado = gastoRealizadoPorCat[cat.id] ?? 0;
+      const efetivo = Math.max(planejado, realizado);
+      const restante = Math.max(0, planejado - realizado);
+      const percentualConsumido =
+        planejado > 0 ? Math.round((realizado / planejado) * 100) : realizado > 0 ? 100 : 0;
+
+      return {
+        categoriaId: cat.id,
+        nome: cat.nome,
+        planejadoCentavos: planejado,
+        realizadoCentavos: realizado,
+        efetivoProjetadoCentavos: efetivo,
+        restanteCentavos: restante,
+        percentualConsumido,
+        essencial: cat.essencial,
+        flexivelSemanal: cat.flexivelSemanal,
+      };
+    });
+
+  const despesasForaCartoesPrevistasCentavos =
+    categoriasDetalhe.reduce((acc, c) => acc + c.efetivoProjetadoCentavos, 0) +
+    saidasSemCategoriaPrevistas;
+  const despesasForaCartoesRealizadasCentavos =
+    categoriasDetalhe.reduce((acc, c) => acc + c.realizadoCentavos, 0) +
+    saidasSemCategoriaRealizadas;
+
+  // 3. Credit card invoices
+  let faturasCartoesPrevistasCentavos = 0;
+  let faturasCartoesMinimoCentavos = 0;
+  let faturasCartoesPrudenteCentavos = 0;
+  let faturasCartoesPagasCentavos = 0;
+  let parcelasEmRevisaoTotal = 0;
+
+  const faturasDetalhe: ResumoFaturaMes[] = estado.cartoes.map((cartao) => {
+    const hipotesesParc = opcoes.hipotesesParcelasRevisao?.[cartao.id];
+    const resumo = calcularFaturaMes(cartao, competencia, {
+      hipotese: hipoteseFatura,
+      hipotesesParcelasRevisao: hipotesesParc,
+    });
+    const acrescimoSim = opcoes.acrescimoFaturaSimulado?.[`${cartao.id}:${competencia}`] ?? 0;
+
+    // For average-based cards during purchase simulation: check whether extra commitment exceeds remaining room
+    let totalSim = resumo.totalSelecionadoCentavos;
+    if (acrescimoSim !== 0) {
+      if (resumo.modoCalculo === 'media' && !cartao.mediaCobreApenasDemaisGastos) {
+        const novoPiso = resumo.pisoConhecidoCentavos + acrescimoSim;
+        totalSim = Math.max(resumo.totalSelecionadoCentavos, novoPiso);
+      } else {
+        totalSim = resumo.totalSelecionadoCentavos + acrescimoSim;
+      }
+    }
+
+    const resumoFinal: ResumoFaturaMes =
+      totalSim !== resumo.totalSelecionadoCentavos
+        ? {
+            ...resumo,
+            totalSelecionadoCentavos: totalSim,
+            totalMinimoCentavos: resumo.totalMinimoCentavos + (totalSim - resumo.totalSelecionadoCentavos),
+            totalPrudenteCentavos:
+              resumo.totalPrudenteCentavos + (totalSim - resumo.totalSelecionadoCentavos),
+          }
+        : resumo;
+
+    faturasCartoesPrevistasCentavos += resumoFinal.totalSelecionadoCentavos;
+    faturasCartoesMinimoCentavos += resumoFinal.totalMinimoCentavos;
+    faturasCartoesPrudenteCentavos += resumoFinal.totalPrudenteCentavos;
+    faturasCartoesPagasCentavos += resumoFinal.totalPagoCentavos;
+    parcelasEmRevisaoTotal += resumoFinal.filaRevisaoParcelas.length;
+
+    if (resumoFinal.incompleta && resumoFinal.mensagemIncompleta) {
+      motivosIncompletos.push(resumoFinal.mensagemIncompleta);
+    }
+
+    return resumoFinal;
+  });
+
+  // 4. Monthly provisions & extra amortization
+  const provisoesMesCentavos =
+    ehMesDeOrcamentoBase && provisaoTesteAtiva
+      ? estado.planejamento.provisaoTesteMensalCentavos
+      : 0;
+
+  const resultadoAntesProvisoesCentavos =
+    receitasPrevistasCentavos -
+    despesasForaCartoesPrevistasCentavos -
+    faturasCartoesPrevistasCentavos;
+
+  const resultadoMesCentavos =
+    resultadoAntesProvisoesCentavos - provisoesMesCentavos - extraAmortizacaoCentavos;
+
+  const caixaAcumuladoCentavos = caixaAcumuladoAnterior + resultadoMesCentavos;
+
+  return {
+    competencia,
+    receitasPrevistasCentavos,
+    receitasRealizadasCentavos,
+    salarioConsideradoCentavos,
+    ajudaConsideradaCentavos,
+    rendaExtraConsideradaCentavos,
+    despesasForaCartoesPrevistasCentavos,
+    despesasForaCartoesRealizadasCentavos,
+    categoriasDetalhe,
+    faturasCartoesPrevistasCentavos,
+    faturasCartoesMinimoCentavos,
+    faturasCartoesPrudenteCentavos,
+    faturasCartoesPagasCentavos,
+    faturasDetalhe,
+    provisoesMesCentavos,
+    extraAmortizacaoCentavos,
+    resultadoAntesProvisoesCentavos,
+    resultadoMesCentavos,
+    caixaAcumuladoCentavos,
+    incompleto: motivosIncompletos.length > 0,
+    motivosIncompletos,
+    parcelasEmRevisaoTotal,
+  };
+}
+
+/**
+ * Generates up to 12-month planning forecast starting from `primeiroMesFinanciado`
+ * chained cleanly from December's transition cash (excluding next-month salary).
+ */
+export function calcularProjecaoMultiMeses(
+  estado: EstadoApp,
+  quantidadeMeses = 6,
+  opcoes: OpcoesCenario = {},
+): {
+  virada: ResumoVirada;
+  meses: ResumoPrevisaoMensal[];
+} {
+  const virada = calcularVirada(estado);
+  const inicio = virada.primeiroMesFinanciado;
+  const comps = listarCompetencias(inicio, Math.max(1, Math.min(12, quantidadeMeses)));
+
+  const meses: ResumoPrevisaoMensal[] = [];
+  let acumulado = virada.caixaTransicaoCentavos;
+
+  for (const comp of comps) {
+    const prev = calcularPrevisaoMensal(estado, comp, acumulado, opcoes);
+    meses.push(prev);
+    acumulado = prev.caixaAcumuladoCentavos;
+  }
+
+  return { virada, meses };
+}
+
+// ============================================================================
+// Safe-to-Spend Today ("Quanto cabe gastar hoje") & Prudent Horizon Calendar
+// ============================================================================
+
+export interface EventoCalendarioDiario {
+  id: string;
+  data: DataCivil | null;
+  competencia: Competencia;
+  titulo: string;
+  tipo: 'entrada' | 'saida' | 'fatura';
+  valorCentavos: Centavos;
+  estado: 'previsto' | 'confirmado';
+  firme: boolean;
+  essencial: boolean;
+  provisaoId?: string | null;
+  cartaoId?: string;
+  movimentoId?: string;
+}
+
+export interface PontoLinhaDoTempo {
+  data: DataCivil;
+  entradasCentavos: Centavos;
+  saidasCentavos: Centavos;
+  /** Lowest intraday balance (debits before credits when times are unknown) */
+  saldoMinimoNoDiaCentavos: Centavos;
+  saldoFimDoDiaCentavos: Centavos;
+  eventos: EventoCalendarioDiario[];
+}
+
+export interface ResultadoQuantoCabeHoje {
+  dataHoje: DataCivil;
+  dataFimHorizonte: DataCivil | null;
+  proximaEntradaSalarialData: DataCivil | null;
+  saldoInicialOperacionalCentavos: Centavos;
+  reservasEProvisoesProtegidasCentavos: Centavos;
+  entradasFirmesNoHorizonteCentavos: Centavos;
+  compromissosNoHorizonteCentavos: Centavos;
+  orcamentoEssencialRestanteCentavos: Centavos;
+  menorSaldoProjetadoCentavos: Centavos;
+  primeiraDataCritica: DataCivil | null;
+  saldoFimHorizonteCentavos: Centavos;
+  diferencaFimVsPontoCriticoCentavos: Centavos;
+  /** null when inconclusive with non-negative real balance (never declares false safe room!) */
+  disponivelParaExtrasHojeCentavos: Centavos | null;
+  conclusivo: boolean;
+  pendenciasBloqueantes: string[];
+  eventosSemData: EventoCalendarioDiario[];
+  linhaDoTempo: PontoLinhaDoTempo[];
+}
+
+export function calcularQuantoCabeGastarHoje(
+  estado: EstadoApp,
+  dataHoje: DataCivil = estado.dataReferenciaHoje,
+): ResultadoQuantoCabeHoje {
+  const saldos = calcularSaldosContas(estado);
+  const saldoInicialOp = saldos.saldoOperacionalRealCentavos;
+  const contasOpIds = new Set(
+    estado.contas.filter((c) => c.incluirNoCaixaOperacional).map((c) => c.id),
+  );
+
+  const pendenciasBloqueantes: string[] = [];
+
+  // Check pending bank charges (null = unknown blocking; >0 = real pending debit in horizon!)
+  const eventosEncargos: EventoCalendarioDiario[] = [];
+  for (const conta of estado.contas) {
+    if (!conta.incluirNoCaixaOperacional) continue;
+    if (conta.encargosPendentesCentavos === null) {
+      pendenciasBloqueantes.push(
+        `Confirmar encargos bancários pendentes (${conta.nome}).`,
+      );
+    } else if (conta.encargosPendentesCentavos > 0) {
+      eventosEncargos.push({
+        id: `encargos:${conta.id}`,
+        data: conta.encargosPendentesData ?? dataHoje,
+        competencia: extrairCompetencia(conta.encargosPendentesData ?? dataHoje),
+        titulo: `Encargos bancários pendentes (${conta.nome})`,
+        tipo: 'saida',
+        valorCentavos: conta.encargosPendentesCentavos,
+        estado: 'previsto',
+        firme: true,
+        essencial: true,
+      });
+    }
+  }
+
+  // Find next confirmed-date salary inflow after dataHoje
+  const salariosFuturos = estado.movimentos
+    .filter(
+      (m) =>
+        m.estado === 'previsto' &&
+        m.tipo === 'entrada' &&
+        m.meioPagamento === 'folha' &&
+        m.chaveOcorrencia?.startsWith('salario:') &&
+        m.dataOcorrencia !== null &&
+        compararDatas(m.dataOcorrencia, dataHoje) > 0,
+    )
+    .sort((a, b) => compararDatas(a.dataOcorrencia!, b.dataOcorrencia!));
+
+  let proximaEntradaSalarialData: DataCivil | null = salariosFuturos[0]?.dataOcorrencia ?? null;
+
+  // If no scheduled salary movement found, try habitual credit day in next month
+  if (!proximaEntradaSalarialData && estado.folha?.diaHabitualCredito !== null && estado.folha?.diaHabitualCredito !== undefined) {
+    const compAtual = extrairCompetencia(dataHoje);
+    const candidatoAtual = resolverDiaNoMes(compAtual, estado.folha.diaHabitualCredito);
+    proximaEntradaSalarialData =
+      compararDatas(candidatoAtual, dataHoje) > 0
+        ? candidatoAtual
+        : resolverDiaNoMes(adicionarMeses(compAtual, 1), estado.folha.diaHabitualCredito);
+  }
+
+  if (!proximaEntradaSalarialData) {
+    pendenciasBloqueantes.push('Falta informar a data do próximo crédito salarial.');
+  }
+
+  const dataFimHorizonte: DataCivil = proximaEntradaSalarialData
+    ? adicionarDias(proximaEntradaSalarialData, -1)
+    : ultimoDiaDoMes(extrairCompetencia(dataHoje));
+
+  const eventosComData: EventoCalendarioDiario[] = [...eventosEncargos];
+  const eventosSemData: EventoCalendarioDiario[] = [];
+
+  // 1. Predicted cash movements in operational accounts
+  for (const m of estado.movimentos) {
+    if (m.estado !== 'previsto') continue;
+    if (!contasOpIds.has(m.contaId)) continue;
+
+    const dataEfetiva = m.dataVencimento ?? m.dataOcorrencia;
+    const evento: EventoCalendarioDiario = {
+      id: m.id,
+      data: dataEfetiva,
+      competencia: m.mesFinanciado,
+      titulo: m.descricao,
+      tipo: m.tipo === 'entrada' ? 'entrada' : 'saida',
+      valorCentavos: m.valorPrevistoCentavos,
+      estado: 'previsto',
+      // Only explicitly informed or documented inflows are treated as firm (never unconfirmed estimates!)
+      firme: m.origem === 'informado' || m.origem === 'documentado',
+      essencial: Boolean(m.essencial),
+      provisaoId: m.provisaoId,
+      movimentoId: m.id,
+    };
+
+    if (!dataEfetiva) {
+      eventosSemData.push(evento);
+      if (m.tipo === 'saida' && m.essencial) {
+        pendenciasBloqueantes.push(`Falta informar a data de "${m.descricao}".`);
+      }
+      continue;
+    }
+
+    if (
+      compararDatas(dataEfetiva, dataHoje) >= 0 &&
+      compararDatas(dataEfetiva, dataFimHorizonte) <= 0
+    ) {
+      // Only include FIRM inflows inside horizon
+      if (evento.tipo === 'entrada' && !evento.firme) continue;
+      eventosComData.push(evento);
+    }
+  }
+
+  // 2. Card invoices falling in horizon (or missing due date)
+  const compHoje = extrairCompetencia(dataHoje);
+  const compFim = extrairCompetencia(dataFimHorizonte);
+  const compsNoHorizonte =
+    compHoje === compFim ? [compHoje] : [compHoje, compFim];
+
+  for (const cartao of estado.cartoes) {
+    if (cartao.diaVencimento === null) {
+      pendenciasBloqueantes.push(`Falta informar o vencimento do ${cartao.nome}.`);
+    }
+
+    for (const comp of compsNoHorizonte) {
+      const fatura = calcularFaturaMes(cartao, comp, {
+        hipotese: estado.planejamento.hipoteseFaturaNoCalendario,
+      });
+
+      if (fatura.incompleta) {
+        pendenciasBloqueantes.push(fatura.mensagemIncompleta ?? `Falta a fatura do ${cartao.nome}.`);
+      }
+
+      if (fatura.saldoPendenteCentavos <= 0) continue;
+
+      const ev: EventoCalendarioDiario = {
+        id: `fatura:${cartao.id}:${comp}`,
+        data: fatura.dataVencimento,
+        competencia: comp,
+        titulo: `Fatura ${cartao.nome} (${comp})`,
+        tipo: 'fatura',
+        valorCentavos: fatura.saldoPendenteCentavos,
+        estado: 'previsto',
+        firme: true,
+        essencial: true,
+        cartaoId: cartao.id,
+      };
+
+      if (!fatura.dataVencimento) {
+        eventosSemData.push(ev);
+      } else if (
+        compararDatas(fatura.dataVencimento, dataHoje) >= 0 &&
+        compararDatas(fatura.dataVencimento, dataFimHorizonte) <= 0
+      ) {
+        eventosComData.push(ev);
+      }
+    }
+  }
+
+  // 3. Protected provisions currently held inside operational accounts
+  const provisoesNoCaixa = estado.provisoes.filter(
+    (p) => p.ativa && !p.liquidada && contasOpIds.has(p.contaId) && p.reservadoCentavos > 0,
+  );
+  const mapaProvisoes = new Map<string, Centavos>(
+    provisoesNoCaixa.map((p) => [p.id, p.reservadoCentavos]),
+  );
+  const reservasEProvisoesProtegidasCentavos = provisoesNoCaixa.reduce(
+    (acc, p) => acc + p.reservadoCentavos,
+    0,
+  );
+
+  // 4. Essential category budgets still unspent in current competence (when applicable)
+  let orcamentoEssencialRestanteCentavos = 0;
+  if (!estado.folha || compararCompetencias(compHoje, estado.folha.primeiroMesFinanciado) >= 0) {
+    const prevAtual = calcularPrevisaoMensal(estado, compHoje, 0);
+    for (const cat of prevAtual.categoriasDetalhe) {
+      if (cat.essencial) {
+        orcamentoEssencialRestanteCentavos += cat.restanteCentavos;
+      }
+    }
+  }
+
+  // 5. Walk day by day from dataHoje to dataFimHorizonte
+  // Within the same day, ALWAYS apply debits BEFORE credits (prudent rule, Test 11).
+  // A bill covered by an operational provision consumes that provision ONCE (Test 13).
+  const eventosPorData = new Map<DataCivil, EventoCalendarioDiario[]>();
+  for (const ev of eventosComData) {
+    if (!ev.data) continue;
+    const list = eventosPorData.get(ev.data) ?? [];
+    list.push(ev);
+    eventosPorData.set(ev.data, list);
+  }
+
+  const datasOrdenadas = Array.from(new Set([dataHoje, ...eventosPorData.keys()])).sort(
+    compararDatas,
+  );
+
+  let saldoCorrente = saldoInicialOp;
+  let provisoesRestantes = reservasEProvisoesProtegidasCentavos;
+  let menorSaldoLivre = saldoInicialOp - provisoesRestantes - orcamentoEssencialRestanteCentavos;
+  let primeiraDataCritica: DataCivil | null = dataHoje;
+  let entradasFirmesNoHorizonteCentavos = 0;
+  let compromissosNoHorizonteCentavos = 0;
+
+  const linhaDoTempo: PontoLinhaDoTempo[] = [];
+
+  for (const data of datasOrdenadas) {
+    if (compararDatas(data, dataFimHorizonte) > 0) break;
+    const eventosDia = eventosPorData.get(data) ?? [];
+
+    let saidasDia = 0;
+    let entradasDia = 0;
+
+    // Debits first!
+    for (const ev of eventosDia) {
+      if (ev.tipo === 'saida' || ev.tipo === 'fatura') {
+        saidasDia += ev.valorCentavos;
+        compromissosNoHorizonteCentavos += ev.valorCentavos;
+        // Release earmarked provision once if this bill consumes it
+        if (ev.provisaoId && mapaProvisoes.has(ev.provisaoId)) {
+          const coberto = Math.min(ev.valorCentavos, mapaProvisoes.get(ev.provisaoId) ?? 0);
+          mapaProvisoes.set(ev.provisaoId, (mapaProvisoes.get(ev.provisaoId) ?? 0) - coberto);
+          provisoesRestantes = Math.max(0, provisoesRestantes - coberto);
+        }
+      }
+    }
+
+    const saldoAposDebitos = saldoCorrente - saidasDia;
+    const saldoLivreAposDebitos =
+      saldoAposDebitos - provisoesRestantes - orcamentoEssencialRestanteCentavos;
+
+    if (saldoLivreAposDebitos < menorSaldoLivre) {
+      menorSaldoLivre = saldoLivreAposDebitos;
+      primeiraDataCritica = data;
+    }
+
+    // Credits second!
+    for (const ev of eventosDia) {
+      if (ev.tipo === 'entrada') {
+        entradasDia += ev.valorCentavos;
+        entradasFirmesNoHorizonteCentavos += ev.valorCentavos;
+      }
+    }
+
+    saldoCorrente = saldoAposDebitos + entradasDia;
+
+    linhaDoTempo.push({
+      data,
+      entradasCentavos: entradasDia,
+      saidasCentavos: saidasDia,
+      saldoMinimoNoDiaCentavos: saldoAposDebitos,
+      saldoFimDoDiaCentavos: saldoCorrente,
+      eventos: eventosDia,
+    });
+  }
+
+  const saldoFimHorizonteCentavos = saldoCorrente;
+  const diferencaFimVsPontoCriticoCentavos = saldoFimHorizonteCentavos - menorSaldoLivre;
+  const conclusivo = pendenciasBloqueantes.length === 0;
+
+  // Rule: With negative real balance, we already know R$ 0 for extras today!
+  // Otherwise, if inconclusive, NEVER declare a safe number (return null).
+  let disponivelParaExtrasHojeCentavos: Centavos | null;
+  if (saldoInicialOp < 0 || menorSaldoLivre <= 0) {
+    disponivelParaExtrasHojeCentavos = 0;
+  } else if (!conclusivo) {
+    disponivelParaExtrasHojeCentavos = null;
+  } else {
+    disponivelParaExtrasHojeCentavos = Math.max(0, menorSaldoLivre);
+  }
+
+  return {
+    dataHoje,
+    dataFimHorizonte,
+    proximaEntradaSalarialData,
+    saldoInicialOperacionalCentavos: saldoInicialOp,
+    reservasEProvisoesProtegidasCentavos,
+    entradasFirmesNoHorizonteCentavos,
+    compromissosNoHorizonteCentavos,
+    orcamentoEssencialRestanteCentavos,
+    menorSaldoProjetadoCentavos: menorSaldoLivre,
+    primeiraDataCritica,
+    saldoFimHorizonteCentavos,
+    diferencaFimVsPontoCriticoCentavos,
+    disponivelParaExtrasHojeCentavos,
+    conclusivo,
+    pendenciasBloqueantes,
+    eventosSemData,
+    linhaDoTempo,
+  };
+}
+
+// ============================================================================
+// Weekly Flexible Envelope (Acceptance Test 12)
+// ============================================================================
+
+export interface ResultadoEnvelopeSemanal {
+  saldoRestanteEnvelopeCentavos: Centavos;
+  diasRestantesCiclo: number;
+  tetoSemanalSugeridoCentavos: Centavos;
+  limitadoPorCaixa: boolean;
+  status: 'disponivel' | 'esgotado' | 'fora_do_ciclo';
+  mensagem: string;
+}
+
+/**
+ * Computes weekly suggestion for a flexible category (e.g. Alimentação):
+ * suggestion = round(saldoRestante * min(7, diasRestantes) / diasRestantes)
+ * capped by remaining envelope and usable cash (Acceptance Test 12).
+ */
+export function calcularEnvelopeSemanal(
+  saldoRestanteEnvelopeCentavos: Centavos,
+  diasRestantesIncluindoHoje: number,
+  caixaUtilizavelCentavos: Centavos,
+): ResultadoEnvelopeSemanal {
+  if (diasRestantesIncluindoHoje <= 0) {
+    return {
+      saldoRestanteEnvelopeCentavos,
+      diasRestantesCiclo: 0,
+      tetoSemanalSugeridoCentavos: 0,
+      limitadoPorCaixa: false,
+      status: 'fora_do_ciclo',
+      mensagem: 'Data atual fora do ciclo mensal desta categoria.',
+    };
+  }
+
+  if (saldoRestanteEnvelopeCentavos <= 0) {
+    return {
+      saldoRestanteEnvelopeCentavos: 0,
+      diasRestantesCiclo: diasRestantesIncluindoHoje,
+      tetoSemanalSugeridoCentavos: 0,
+      limitadoPorCaixa: false,
+      status: 'esgotado',
+      mensagem: 'Envelope mensal esgotado. Novos gastos ultrapassam o valor planejado.',
+    };
+  }
+
+  const janela = Math.min(7, diasRestantesIncluindoHoje);
+  const proporcional = Math.round(
+    (saldoRestanteEnvelopeCentavos * janela) / diasRestantesIncluindoHoje,
+  );
+  const limitadoEnvelope = Math.min(saldoRestanteEnvelopeCentavos, proporcional);
+  const caixaSeguro = Math.max(0, caixaUtilizavelCentavos);
+  const tetoFinal = Math.min(limitadoEnvelope, caixaSeguro);
+  const limitadoPorCaixa = caixaSeguro < limitadoEnvelope;
+
+  return {
+    saldoRestanteEnvelopeCentavos,
+    diasRestantesCiclo: diasRestantesIncluindoHoje,
+    tetoSemanalSugeridoCentavos: tetoFinal,
+    limitadoPorCaixa,
+    status: 'disponivel',
+    mensagem: limitadoPorCaixa
+      ? 'Limitado pelo caixa utilizável no momento.'
+      : janela < 7
+        ? `Reta final do ciclo (${janela} dia(s) restante(s)): teto igual ao saldo do envelope.`
+        : `Distribuído para os próximos 7 de ${diasRestantesIncluindoHoje} dias do ciclo.`,
+  };
+}
+
+export function diasRestantesNoMes(dataHoje: DataCivil, competencia: Competencia): number {
+  const fim = ultimoDiaDoMes(competencia);
+  const inicio = `${competencia}-01`;
+  if (compararDatas(dataHoje, inicio) < 0 || compararDatas(dataHoje, fim) > 0) {
+    return 0;
+  }
+  return diferencaDias(dataHoje, fim) + 1;
+}
+
+// ============================================================================
+// Annual Provisions by Remaining Salaries (Acceptance Test 19)
+// ============================================================================
+
+export interface ResumoProvisaoAnual {
+  provisaoId: string;
+  nome: string;
+  custoEsperadoCentavos: Centavos;
+  reservadoCentavos: Centavos;
+  faltaReservarCentavos: Centavos;
+  salariosDisponiveisAteVencimento: number;
+  contribuicaoPorSalarioCentavos: Centavos;
+  necessarioAgoraCentavos: Centavos;
+  percentualConcluido: number;
+}
+
+export function calcularProvisaoAnual(
+  provisao: Pick<ProvisaoAnual, 'id' | 'nome' | 'custoEsperadoCentavos' | 'reservadoCentavos'>,
+  salariosDisponiveisAteVencimento: number,
+): ResumoProvisaoAnual {
+  const falta = Math.max(0, provisao.custoEsperadoCentavos - provisao.reservadoCentavos);
+  const percentualConcluido =
+    provisao.custoEsperadoCentavos > 0
+      ? Math.min(100, Math.round((provisao.reservadoCentavos / provisao.custoEsperadoCentavos) * 100))
+      : 100;
+
+  if (falta === 0) {
+    return {
+      provisaoId: provisao.id,
+      nome: provisao.nome,
+      custoEsperadoCentavos: provisao.custoEsperadoCentavos,
+      reservadoCentavos: provisao.reservadoCentavos,
+      faltaReservarCentavos: 0,
+      salariosDisponiveisAteVencimento,
+      contribuicaoPorSalarioCentavos: 0,
+      necessarioAgoraCentavos: 0,
+      percentualConcluido,
+    };
+  }
+
+  if (salariosDisponiveisAteVencimento <= 0) {
+    return {
+      provisaoId: provisao.id,
+      nome: provisao.nome,
+      custoEsperadoCentavos: provisao.custoEsperadoCentavos,
+      reservadoCentavos: provisao.reservadoCentavos,
+      faltaReservarCentavos: falta,
+      salariosDisponiveisAteVencimento: 0,
+      contribuicaoPorSalarioCentavos: falta,
+      necessarioAgoraCentavos: falta,
+      percentualConcluido,
+    };
+  }
+
+  const porSalario = Math.ceil(falta / salariosDisponiveisAteVencimento);
+  return {
+    provisaoId: provisao.id,
+    nome: provisao.nome,
+    custoEsperadoCentavos: provisao.custoEsperadoCentavos,
+    reservadoCentavos: provisao.reservadoCentavos,
+    faltaReservarCentavos: falta,
+    salariosDisponiveisAteVencimento,
+    contribuicaoPorSalarioCentavos: porSalario,
+    necessarioAgoraCentavos: 0,
+    percentualConcluido,
+  };
+}
+
+// ============================================================================
+// Extra Income Calculation (Acceptance Test 14)
+// ============================================================================
+
+export interface ResumoRendaExtra {
+  brutoCentavos: Centavos;
+  custosTotaisCentavos: Centavos;
+  liquidoCentavos: Centavos;
+  ganhoPorHoraCentavos: Centavos | null;
+  entraNoExtratoReal: boolean;
+}
+
+export function calcularRendaExtra(servico: ServicoRendaExtra): ResumoRendaExtra {
+  const custosTotaisCentavos =
+    servico.custoDirectoCentavos + servico.provisaoTributosCentavos + servico.taxaPlataformaCentavos;
+  const liquidoCentavos = servico.valorCombinadoCentavos - custosTotaisCentavos;
+  const ganhoPorHoraCentavos =
+    servico.horasTotais > 0 ? Math.round(liquidoCentavos / servico.horasTotais) : null;
+
+  return {
+    brutoCentavos: servico.valorCombinadoCentavos,
+    custosTotaisCentavos,
+    liquidoCentavos,
+    ganhoPorHoraCentavos,
+    entraNoExtratoReal: servico.estado === 'recebido',
+  };
+}
+
+// ============================================================================
+// "Cabe comprar?" Pure Purchase Simulator (Acceptance Test 16)
+// ============================================================================
+
+export interface ParametrosSimulacaoCompra {
+  valorTotalCentavos: Centavos;
+  meioPagamento: 'pix' | 'debito' | 'dinheiro' | 'credito';
+  cartaoId?: string | null;
+  quantidadeParcelas: number;
+  primeiroMesVencimento: Competencia;
+  categoriaId?: string | null;
+}
+
+export interface ImpactoMesCompra {
+  competencia: Competencia;
+  parcelaCentavos: Centavos;
+  resultadoAntesCentavos: Centavos;
+  resultadoDepoisCentavos: Centavos;
+  acumuladoAntesCentavos: Centavos;
+  acumuladoDepoisCentavos: Centavos;
+  incompleto: boolean;
+  usaMediaNoCartao: boolean;
+}
+
+export interface ResultadoSimulacaoCompra {
+  parcelasValores: Centavos[];
+  mesesAfetados: ImpactoMesCompra[];
+  primeiroMesNegativo: Competencia | null;
+  impactoNaReservaCentavos: Centavos;
+  avisoMediaCartao: string | null;
+  mesesComConferenciaNecessaria: Competencia[];
+  cabeSemNegativar: boolean;
+}
+
+export function simularCompraCabeComprar(
+  estado: EstadoApp,
+  params: ParametrosSimulacaoCompra,
+  opcoesCenario: OpcoesCenario = {},
+): ResultadoSimulacaoCompra {
+  const parcelasValores =
+    params.meioPagamento === 'credito'
+      ? distribuirParcelas(params.valorTotalCentavos, Math.max(1, params.quantidadeParcelas))
+      : [params.valorTotalCentavos];
+
+  const virada = calcularVirada(estado);
+  const inicioProjecao = virada.primeiroMesFinanciado;
+
+  const mesesCompra = parcelasValores.map((_, idx) =>
+    adicionarMeses(params.primeiroMesVencimento, idx),
+  );
+  const ultimoMesCompra = mesesCompra[mesesCompra.length - 1];
+
+  const distanciaFim =
+    (Number(ultimoMesCompra.slice(0, 4)) - Number(inicioProjecao.slice(0, 4))) * 12 +
+    (Number(ultimoMesCompra.slice(5, 7)) - Number(inicioProjecao.slice(5, 7))) +
+    1;
+  const totalMesesProj = Math.max(6, Math.min(12, distanciaFim));
+
+  const antes = calcularProjecaoMultiMeses(estado, totalMesesProj, opcoesCenario);
+
+  let avisoMediaCartao: string | null = null;
+  const acrescimoFaturaSimulado: Record<string, Centavos> = {
+    ...(opcoesCenario.acrescimoFaturaSimulado ?? {}),
+  };
+
+  if (params.meioPagamento === 'credito' && params.cartaoId) {
+    const cartao = estado.cartoes.find((c) => c.id === params.cartaoId);
+    mesesCompra.forEach((comp, idx) => {
+      const key = `${params.cartaoId}:${comp}`;
+      acrescimoFaturaSimulado[key] = (acrescimoFaturaSimulado[key] ?? 0) + parcelasValores[idx];
+    });
+    if (cartao && cartao.mediaMensalCentavos !== null && !cartao.mediaCobreApenasDemaisGastos) {
+      avisoMediaCartao = `O ${cartao.nome} usa média mensal como previsão. Esta parcela pode ocupar parte da previsão existente sem elevar o total estimado, mas passa a ser um compromisso certo na fatura.`;
+    }
+  }
+
+  const depois =
+    params.meioPagamento === 'credito'
+      ? calcularProjecaoMultiMeses(estado, totalMesesProj, {
+          ...opcoesCenario,
+          acrescimoFaturaSimulado,
+        })
+      : {
+          virada: antes.virada,
+          meses: antes.meses.map((m) => {
+            if (compararCompetencias(m.competencia, params.primeiroMesVencimento) < 0) return m;
+            const deltaMes = m.competencia === params.primeiroMesVencimento ? -params.valorTotalCentavos : 0;
+            return {
+              ...m,
+              resultadoMesCentavos: m.resultadoMesCentavos + deltaMes,
+              caixaAcumuladoCentavos: m.caixaAcumuladoCentavos - params.valorTotalCentavos,
+            };
+          }),
+        };
+
+  const mesesAfetados: ImpactoMesCompra[] = mesesCompra.map((comp, idx) => {
+    const mAntes = antes.meses.find((m) => m.competencia === comp);
+    const mDepois = depois.meses.find((m) => m.competencia === comp);
+    const fatAntes = params.cartaoId
+      ? mAntes?.faturasDetalhe.find((f) => f.cartaoId === params.cartaoId)
+      : undefined;
+
+    return {
+      competencia: comp,
+      parcelaCentavos: parcelasValores[idx],
+      resultadoAntesCentavos: mAntes?.resultadoMesCentavos ?? 0,
+      resultadoDepoisCentavos: mDepois?.resultadoMesCentavos ?? -parcelasValores[idx],
+      acumuladoAntesCentavos: mAntes?.caixaAcumuladoCentavos ?? 0,
+      acumuladoDepoisCentavos: mDepois?.caixaAcumuladoCentavos ?? -parcelasValores[idx],
+      incompleto: Boolean(mAntes?.incompleto),
+      usaMediaNoCartao: fatAntes?.modoCalculo === 'media',
+    };
+  });
+
+  const primeiroMesNegativo =
+    depois.meses.find((m) => m.resultadoMesCentavos < 0 || m.caixaAcumuladoCentavos < 0)?.competencia ??
+    null;
+
+  const mesesComConferenciaNecessaria = mesesAfetados
+    .filter((m) => m.incompleto)
+    .map((m) => m.competencia);
+
+  const ultimoAntes = antes.meses[antes.meses.length - 1]?.caixaAcumuladoCentavos ?? 0;
+  const ultimoDepois = depois.meses[depois.meses.length - 1]?.caixaAcumuladoCentavos ?? 0;
+  const impactoNaReservaCentavos = ultimoDepois - ultimoAntes;
+
+  return {
+    parcelasValores,
+    mesesAfetados,
+    primeiroMesNegativo,
+    impactoNaReservaCentavos,
+    avisoMediaCartao,
+    mesesComConferenciaNecessaria,
+    cabeSemNegativar: mesesAfetados.every(
+      (m) => m.resultadoDepoisCentavos >= 0 && m.acumuladoDepoisCentavos >= 0,
+    ),
+  };
+}

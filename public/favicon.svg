@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#14283F"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" stroke="#1E3A5A" stroke-width="4"/>
+  <!-- Balanced plumb / equilibrium mark -->
+  <line x1="256" y1="96" x2="256" y2="256" stroke="#5EEAD4" stroke-width="18" stroke-linecap="round"/>
+  <circle cx="256" cy="112" r="22" fill="#14B8A6"/>
+  <path d="M164 256 L256 412 L348 256 Z" fill="#0F766E"/>
+  <path d="M196 256 L256 368 L316 256 Z" fill="#F8FAFC"/>
+  <line x1="136" y1="256" x2="376" y2="256" stroke="#F8FAFC" stroke-width="20" stroke-linecap="round"/>
+  <circle cx="256" cy="256" r="16" fill="#14283F"/>
+</svg>

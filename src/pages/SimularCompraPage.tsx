@@ -1,0 +1,336 @@
+import React, { useMemo, useState } from 'react';
+import { CheckCircle2, ShoppingBag } from 'lucide-react';
+import { useApp } from '../state/AppContext';
+import { simularCompraCabeComprar } from '../domain/cashflow';
+import { registrarCompraCartao, registrarMovimentoCaixa } from '../domain/actions';
+import { adicionarMeses, formatarCompetenciaBR } from '../domain/date';
+import { formatBRL } from '../domain/money';
+import type { Centavos } from '../domain/types';
+import {
+  AlertBanner,
+  Badge,
+  Card,
+  MoneyInput,
+  MoneyText,
+} from '../components/ui/Primitives';
+
+export const SimularCompraPage: React.FC = () => {
+  const { estado, competenciaSelecionada, atualizarEstado, setRota } = useApp();
+
+  const [descricao, setDescricao] = useState('');
+  const [valorStr, setValorStr] = useState('300,00');
+  const [valorC, setValorC] = useState<Centavos | null>(30000);
+  const [meio, setMeio] = useState<'credito' | 'pix' | 'debito' | 'dinheiro'>(
+    estado.cartoes.length > 0 ? 'credito' : 'pix',
+  );
+  const [cartaoId, setCartaoId] = useState(estado.cartoes[0]?.id ?? '');
+  const [parcelas, setParcelas] = useState(3);
+  const [primeiroMes, setPrimeiroMes] = useState(competenciaSelecionada);
+  const [categoriaId, setCategoriaId] = useState(
+    estado.categorias.find((c) => c.id === 'outros')?.id ?? estado.categorias[0]?.id ?? '',
+  );
+
+  const simulacao = useMemo(() => {
+    if (!valorC || valorC <= 0) return null;
+    return simularCompraCabeComprar(estado, {
+      valorTotalCentavos: valorC,
+      meioPagamento: meio,
+      cartaoId: meio === 'credito' ? cartaoId : null,
+      quantidadeParcelas: meio === 'credito' ? parcelas : 1,
+      primeiroMesVencimento: primeiroMes,
+      categoriaId: categoriaId || null,
+    });
+  }, [estado, valorC, meio, cartaoId, parcelas, primeiroMes, categoriaId]);
+
+  const mesesOpcoes = useMemo(
+    () => [0, 1, 2, 3, 4].map((d) => adicionarMeses(competenciaSelecionada, d)),
+    [competenciaSelecionada],
+  );
+
+  const handleEfetivarCompra = async () => {
+    if (!valorC || valorC <= 0) return;
+    const descFinal = descricao.trim() || 'Compra simulada';
+
+    if (meio === 'credito' && cartaoId) {
+      const ok = await atualizarEstado(
+        (atual) =>
+          registrarCompraCartao(atual, {
+            cartaoId,
+            descricao: descFinal,
+            categoriaId: categoriaId || null,
+            dataCompra: atual.dataReferenciaHoje,
+            valorTotalCentavos: valorC,
+            quantidadeParcelas: parcelas,
+            primeiroMesVencimento: primeiroMes,
+          }).estado,
+        {
+          permitirDesfazer: true,
+          toast: {
+            tipo: 'sucesso',
+            titulo: 'Compra registrada no cartão',
+            descricao: `${descFinal}: ${formatBRL(valorC)} em ${parcelas}x a partir de ${formatarCompetenciaBR(primeiroMes, true)}.`,
+          },
+        },
+      );
+      if (ok) setRota('cartoes');
+    } else {
+      const ok = await atualizarEstado(
+        (atual) =>
+          registrarMovimentoCaixa(atual, {
+            tipo: 'saida',
+            descricao: descFinal,
+            valorCentavos: valorC,
+            contaId: atual.contas[0]?.id ?? 'principal',
+            categoriaId: categoriaId || null,
+            meioPagamento: meio === 'credito' ? 'pix' : meio,
+            data: atual.dataReferenciaHoje,
+            mesFinanciado: primeiroMes,
+          }).estado,
+        {
+          permitirDesfazer: true,
+          toast: {
+            tipo: 'sucesso',
+            titulo: 'Compra registrada no extrato',
+            descricao: `${descFinal}: ${formatBRL(valorC)}.`,
+          },
+        },
+      );
+      if (ok) setRota('calendario');
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Form Card */}
+        <Card padding="lg" className="lg:col-span-5 space-y-4">
+          <div className="flex items-center gap-2">
+            <ShoppingBag className="w-5 h-5" style={{ color: 'var(--color-primary)' }} />
+            <div>
+              <h2 className="font-display font-bold text-lg">Cabe comprar?</h2>
+              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                Veja quais meses ficam apertados antes de decidir. Só "Registrar compra" efetiva a operação.
+              </p>
+            </div>
+          </div>
+
+          <MoneyInput
+            label="Valor total da compra"
+            value={valorStr}
+            onChange={(raw, c) => {
+              setValorStr(raw);
+              setValorC(c);
+            }}
+            size="hero"
+          />
+
+          <div>
+            <label htmlFor="cc-desc" className="block text-sm font-medium mb-1">
+              O que você pretende comprar? (opcional)
+            </label>
+            <input
+              id="cc-desc"
+              type="text"
+              value={descricao}
+              onChange={(e) => setDescricao(e.target.value)}
+              placeholder="Ex.: Pneu novo, eletrodoméstico, curso"
+              className="input-field"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="cc-meio" className="block text-xs font-semibold mb-1">
+                Meio de pagamento
+              </label>
+              <select
+                id="cc-meio"
+                value={meio}
+                onChange={(e) => setMeio(e.target.value as 'credito' | 'pix' | 'debito' | 'dinheiro')}
+                className="input-field"
+              >
+                {estado.cartoes.length > 0 && <option value="credito">Cartão de crédito</option>}
+                <option value="pix">Pix</option>
+                <option value="debito">Débito</option>
+                <option value="dinheiro">Dinheiro</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="cc-cat" className="block text-xs font-semibold mb-1">
+                Categoria
+              </label>
+              <select
+                id="cc-cat"
+                value={categoriaId}
+                onChange={(e) => setCategoriaId(e.target.value)}
+                className="input-field"
+              >
+                {estado.categorias.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.nome}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {meio === 'credito' && estado.cartoes.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label htmlFor="cc-card" className="block text-xs font-semibold mb-1">
+                  Cartão
+                </label>
+                <select
+                  id="cc-card"
+                  value={cartaoId}
+                  onChange={(e) => setCartaoId(e.target.value)}
+                  className="input-field text-sm"
+                >
+                  {estado.cartoes.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="cc-parc" className="block text-xs font-semibold mb-1">
+                  Parcelas
+                </label>
+                <select
+                  id="cc-parc"
+                  value={parcelas}
+                  onChange={(e) => setParcelas(Number(e.target.value))}
+                  className="input-field text-sm"
+                >
+                  {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
+                    <option key={n} value={n}>
+                      {n}x
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="cc-mes" className="block text-xs font-semibold mb-1">
+                  1ª fatura
+                </label>
+                <select
+                  id="cc-mes"
+                  value={primeiroMes}
+                  onChange={(e) => setPrimeiroMes(e.target.value)}
+                  className="input-field text-sm"
+                >
+                  {mesesOpcoes.map((comp) => (
+                    <option key={comp} value={comp}>
+                      {formatarCompetenciaBR(comp, true)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setRota('hoje')}
+              className="btn-base btn-secondary flex-1"
+            >
+              Cancelar (não comprar)
+            </button>
+            <button
+              type="button"
+              disabled={!valorC || valorC <= 0}
+              onClick={() => void handleEfetivarCompra()}
+              className="btn-base btn-primary flex-1"
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              Registrar compra
+            </button>
+          </div>
+        </Card>
+
+        {/* Impact Analysis Card */}
+        <div className="lg:col-span-7 space-y-4">
+          {simulacao && (
+            <>
+              <AlertBanner
+                severity={simulacao.cabeSemNegativar ? 'positivo' : 'atencao'}
+                title={
+                  simulacao.cabeSemNegativar
+                    ? 'A compra cabe nos meses simulados sem negativar o resultado'
+                    : `Atenção: esta compra aperta ${simulacao.primeiroMesNegativo ? formatarCompetenciaBR(simulacao.primeiroMesNegativo) : 'o planejamento'}`
+                }
+                description={`Impacto acumulado na sobra/reserva ao final do horizonte: ${formatBRL(simulacao.impactoNaReservaCentavos, { mostrarSinal: true })}.`}
+              />
+
+              {simulacao.avisoMediaCartao && (
+                <AlertBanner
+                  severity="info"
+                  title="Cartão com previsão por média mensal"
+                  description={simulacao.avisoMediaCartao}
+                />
+              )}
+
+              {simulacao.mesesComConferenciaNecessaria.length > 0 && (
+                <AlertBanner
+                  severity="atencao"
+                  title="Meses que exigem conferência antes de comprar"
+                  description={`Faturas ainda sem total informado em: ${simulacao.mesesComConferenciaNecessaria.map((m) => formatarCompetenciaBR(m, true)).join(', ')}.`}
+                />
+              )}
+
+              <Card padding="lg" className="space-y-3">
+                <h3 className="font-display font-bold text-base">
+                  Impacto mês a mês (Antes vs Depois)
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm border-collapse">
+                    <thead>
+                      <tr
+                        className="border-b text-left text-xs uppercase"
+                        style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}
+                      >
+                        <th className="py-2 pr-3">Mês</th>
+                        <th className="py-2 px-2 text-right">Parcela</th>
+                        <th className="py-2 px-2 text-right">Resultado antes</th>
+                        <th className="py-2 px-2 text-right">Resultado depois</th>
+                        <th className="py-2 pl-2 text-right">Acumulado depois</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {simulacao.mesesAfetados.map((m) => (
+                        <tr key={m.competencia} className="border-b" style={{ borderColor: 'var(--color-border)' }}>
+                          <td className="py-2.5 pr-3 font-medium">
+                            {formatarCompetenciaBR(m.competencia, true)}
+                            {m.incompleto && (
+                              <Badge variant="atencao" className="ml-1.5">
+                                Conferir
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums">
+                            <MoneyText value={m.parcelaCentavos} />
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums">
+                            <MoneyText value={m.resultadoAntesCentavos} showSign colorize />
+                          </td>
+                          <td className="py-2.5 px-2 text-right tabular-nums font-semibold">
+                            <MoneyText value={m.resultadoDepoisCentavos} showSign colorize />
+                          </td>
+                          <td className="py-2.5 pl-2 text-right tabular-nums font-semibold">
+                            <MoneyText value={m.acumuladoDepoisCentavos} colorize />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </Card>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

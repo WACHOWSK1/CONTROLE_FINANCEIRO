@@ -1,0 +1,587 @@
+import React, { useEffect, useId, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  HelpCircle,
+  Info,
+  RotateCcw,
+  X,
+} from 'lucide-react';
+import type { Centavos } from '../../domain/types';
+import { formatBRL, parseBRLParaCentavos } from '../../domain/money';
+import { GLOSSARIO_FINANCEIRO } from '../../domain/assistant';
+import { useApp } from '../../state/AppContext';
+
+// ============================================================================
+// MoneyText — Tabular numerals, privacy-aware, optional sign/semantic icon
+// ============================================================================
+
+export const MoneyText: React.FC<{
+  value: Centavos | null | undefined;
+  showSign?: boolean;
+  className?: string;
+  colorize?: boolean;
+}> = ({ value, showSign = false, className = '', colorize = false }) => {
+  const { privacidade } = useApp();
+  const formatted = formatBRL(value, { privacidade, mostrarSinal: showSign });
+
+  let colorStyle: React.CSSProperties | undefined;
+  if (colorize && value !== null && value !== undefined) {
+    if (value < 0) colorStyle = { color: 'var(--color-danger)' };
+    else if (value > 0) colorStyle = { color: 'var(--color-success)' };
+  }
+
+  return (
+    <span className={`money tabular-nums ${className}`} style={colorStyle}>
+      {formatted}
+    </span>
+  );
+};
+
+// ============================================================================
+// Badge — Never relies on color alone (uses icon or clear text label)
+// ============================================================================
+
+export type BadgeVariant =
+  | 'neutro'
+  | 'positivo'
+  | 'atencao'
+  | 'critico'
+  | 'info'
+  | 'estimativa'
+  | 'realizado'
+  | 'projetado';
+
+const BADGE_STYLES: Record<
+  BadgeVariant,
+  { bg: string; color: string; border: string }
+> = {
+  neutro: {
+    bg: 'var(--color-surface-muted)',
+    color: 'var(--color-text-secondary)',
+    border: 'var(--color-border)',
+  },
+  positivo: {
+    bg: 'var(--color-success-bg)',
+    color: 'var(--color-success)',
+    border: 'var(--color-success-border)',
+  },
+  realizado: {
+    bg: 'var(--color-success-bg)',
+    color: 'var(--color-success)',
+    border: 'var(--color-success-border)',
+  },
+  atencao: {
+    bg: 'var(--color-warning-bg)',
+    color: 'var(--color-warning)',
+    border: 'var(--color-warning-border)',
+  },
+  estimativa: {
+    bg: 'var(--color-warning-bg)',
+    color: 'var(--color-warning)',
+    border: 'var(--color-warning-border)',
+  },
+  critico: {
+    bg: 'var(--color-danger-bg)',
+    color: 'var(--color-danger)',
+    border: 'var(--color-danger-border)',
+  },
+  info: {
+    bg: 'var(--color-info-bg)',
+    color: 'var(--color-info)',
+    border: 'var(--color-info-border)',
+  },
+  projetado: {
+    bg: 'var(--color-info-bg)',
+    color: 'var(--color-info)',
+    border: 'var(--color-info-border)',
+  },
+};
+
+export const Badge: React.FC<{
+  variant?: BadgeVariant;
+  children: React.ReactNode;
+  className?: string;
+}> = ({ variant = 'neutro', children, className = '' }) => {
+  const s = BADGE_STYLES[variant];
+  return (
+    <span
+      className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold leading-5 whitespace-nowrap ${className}`}
+      style={{
+        backgroundColor: s.bg,
+        color: s.color,
+        border: `1px solid ${s.border}`,
+      }}
+    >
+      {children}
+    </span>
+  );
+};
+
+// ============================================================================
+// Card & ProgressBar
+// ============================================================================
+
+export const Card: React.FC<{
+  children: React.ReactNode;
+  className?: string;
+  interactive?: boolean;
+  padding?: 'sm' | 'md' | 'lg';
+}> = ({ children, className = '', interactive = false, padding = 'md' }) => {
+  const padClass = padding === 'sm' ? 'p-3.5 sm:p-4' : padding === 'lg' ? 'p-5 sm:p-6' : 'p-4 sm:p-5';
+  return (
+    <div
+      className={`surface-card ${interactive ? 'surface-card-interactive' : ''} ${padClass} ${className}`}
+    >
+      {children}
+    </div>
+  );
+};
+
+export const ProgressBar: React.FC<{
+  percent: number;
+  label: string;
+  tone?: 'primary' | 'positivo' | 'atencao' | 'critico';
+}> = ({ percent, label, tone = 'primary' }) => {
+  const clamped = Math.max(0, Math.min(100, percent));
+  const fillMap = {
+    primary: 'var(--color-primary)',
+    positivo: 'var(--color-success)',
+    atencao: 'var(--color-warning)',
+    critico: 'var(--color-danger)',
+  };
+
+  return (
+    <div
+      role="progressbar"
+      aria-label={label}
+      aria-valuenow={Math.round(clamped)}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      className="w-full h-2.5 rounded-full overflow-hidden"
+      style={{ backgroundColor: 'var(--color-surface-muted)' }}
+    >
+      <div
+        className="h-full rounded-full transition-all duration-200"
+        style={{
+          width: `${clamped}%`,
+          backgroundColor: fillMap[tone],
+        }}
+      />
+    </div>
+  );
+};
+
+// ============================================================================
+// AlertBanner — Respectful, objective, non-judgmental status callout
+// ============================================================================
+
+export const AlertBanner: React.FC<{
+  severity: 'critico' | 'atencao' | 'info' | 'positivo';
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+  className?: string;
+}> = ({ severity, title, description, action, className = '' }) => {
+  const styles = BADGE_STYLES[severity];
+  const Icon =
+    severity === 'critico'
+      ? AlertCircle
+      : severity === 'atencao'
+        ? AlertTriangle
+        : severity === 'positivo'
+          ? CheckCircle2
+          : Info;
+
+  return (
+    <div
+      role={severity === 'critico' || severity === 'atencao' ? 'alert' : 'status'}
+      className={`rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${className}`}
+      style={{
+        backgroundColor: styles.bg,
+        border: `1px solid ${styles.border}`,
+      }}
+    >
+      <div className="flex items-start gap-3 min-w-0">
+        <Icon
+          className="w-5 h-5 shrink-0 mt-0.5"
+          style={{ color: styles.color }}
+          aria-hidden="true"
+        />
+        <div className="min-w-0">
+          <p className="font-semibold text-sm sm:text-base" style={{ color: 'var(--color-text)' }}>
+            {title}
+          </p>
+          {description && (
+            <p className="text-sm mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+              {description}
+            </p>
+          )}
+        </div>
+      </div>
+      {action && <div className="shrink-0">{action}</div>}
+    </div>
+  );
+};
+
+// ============================================================================
+// MoneyInput — Brazilian BRL decimal comma input with instant validation
+// ============================================================================
+
+export const MoneyInput: React.FC<{
+  id?: string;
+  label: string;
+  value: string;
+  onChange: (raw: string, centavos: Centavos | null) => void;
+  placeholder?: string;
+  allowNegative?: boolean;
+  helperText?: string;
+  error?: string | null;
+  autoFocus?: boolean;
+  size?: 'normal' | 'hero';
+}> = ({
+  id,
+  label,
+  value,
+  onChange,
+  placeholder = '0,00',
+  allowNegative = false,
+  helperText,
+  error,
+  autoFocus = false,
+  size = 'normal',
+}) => {
+  const autoId = useId();
+  const fieldId = id ?? autoId;
+  const parsed = parseBRLParaCentavos(value);
+  const invalidNeg = !allowNegative && parsed !== null && parsed < 0;
+
+  return (
+    <div className="space-y-1.5">
+      <label
+        htmlFor={fieldId}
+        className="block text-sm font-medium"
+        style={{ color: 'var(--color-text)' }}
+      >
+        {label}
+      </label>
+      <div className="relative">
+        <span
+          className={`absolute left-3.5 top-1/2 -translate-y-1/2 font-semibold select-none ${
+            size === 'hero' ? 'text-lg' : 'text-sm'
+          }`}
+          style={{ color: 'var(--color-text-muted)' }}
+          aria-hidden="true"
+        >
+          R$
+        </span>
+        <input
+          id={fieldId}
+          type="text"
+          inputMode="decimal"
+          autoFocus={autoFocus}
+          value={value}
+          placeholder={placeholder}
+          onChange={(e) => {
+            const raw = e.target.value;
+            const c = parseBRLParaCentavos(raw);
+            onChange(raw, !allowNegative && c !== null && c < 0 ? null : c);
+          }}
+          className={`input-field tabular-nums pl-11 ${
+            size === 'hero' ? 'text-2xl font-display font-bold min-h-[56px]' : ''
+          }`}
+          aria-invalid={Boolean(error || invalidNeg)}
+        />
+      </div>
+      {(error || invalidNeg) && (
+        <p className="text-xs font-medium" style={{ color: 'var(--color-danger)' }}>
+          {error ?? 'Informe um valor positivo em reais (ex.: 45,90).'}
+        </p>
+      )}
+      {!error && !invalidNeg && helperText && (
+        <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+          {helperText}
+        </p>
+      )}
+    </div>
+  );
+};
+
+// ============================================================================
+// GlossaryTooltip — Contextual inline financial education popover
+// ============================================================================
+
+export const GlossaryTooltip: React.FC<{
+  termoId: string;
+  label?: string;
+}> = ({ termoId, label }) => {
+  const [aberto, setAberto] = useState(false);
+  const termo = GLOSSARIO_FINANCEIRO.find((g) => g.id === termoId);
+  const containerRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!aberto) return;
+    const onDown = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setAberto(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setAberto(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [aberto]);
+
+  if (!termo) return null;
+
+  return (
+    <span ref={containerRef} className="relative inline-flex items-center">
+      <button
+        type="button"
+        onClick={() => setAberto((v) => !v)}
+        aria-expanded={aberto}
+        aria-label={`Explicação sobre ${label ?? termo.termo}`}
+        className="inline-flex items-center justify-center w-6 h-6 rounded-full hover:opacity-85 transition-opacity"
+        style={{ color: 'var(--color-info)' }}
+      >
+        <HelpCircle className="w-4 h-4" aria-hidden="true" />
+      </button>
+      {aberto && (
+        <span
+          role="dialog"
+          aria-label={termo.termo}
+          className="absolute z-50 left-0 sm:left-auto sm:right-0 top-8 w-72 sm:w-80 rounded-2xl p-4 text-left block"
+          style={{
+            backgroundColor: 'var(--color-surface)',
+            border: '1px solid var(--color-border-strong)',
+            boxShadow: 'var(--shadow-md)',
+          }}
+        >
+          <span className="flex items-start justify-between gap-2 mb-1.5">
+            <span className="font-display font-bold text-sm" style={{ color: 'var(--color-text)' }}>
+              {termo.termo}
+            </span>
+            <button
+              type="button"
+              onClick={() => setAberto(false)}
+              aria-label="Fechar explicação"
+              className="p-0.5 rounded"
+              style={{ color: 'var(--color-text-muted)' }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </span>
+          <span className="block text-xs font-medium mb-1.5" style={{ color: 'var(--color-primary)' }}>
+            {termo.resumoCurto}
+          </span>
+          <span className="block text-xs leading-relaxed mb-2" style={{ color: 'var(--color-text-secondary)' }}>
+            {termo.explicacaoPratica}
+          </span>
+          <span
+            className="block text-xs rounded-lg p-2"
+            style={{
+              backgroundColor: 'var(--color-surface-subtle)',
+              color: 'var(--color-text)',
+            }}
+          >
+            <strong>No Prumo:</strong> {termo.comoAplicarAqui}
+          </span>
+        </span>
+      )}
+    </span>
+  );
+};
+
+// ============================================================================
+// Accessible Modal / Responsive Bottom-Sheet
+// ============================================================================
+
+export const Modal: React.FC<{
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  subtitle?: string;
+  maxWidth?: 'sm' | 'md' | 'lg' | 'xl';
+  children: React.ReactNode;
+}> = ({ open, onClose, title, subtitle, maxWidth = 'md', children }) => {
+  const titleId = useId();
+
+  useEffect(() => {
+    if (!open) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const maxMap = {
+    sm: 'max-w-md',
+    md: 'max-w-lg',
+    lg: 'max-w-2xl',
+    xl: 'max-w-4xl',
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      style={{ backgroundColor: 'rgba(11, 18, 32, 0.58)', backdropFilter: 'blur(3px)' }}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className={`w-full ${maxMap[maxWidth]} max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl overflow-hidden`}
+        style={{
+          backgroundColor: 'var(--color-surface)',
+          border: '1px solid var(--color-border)',
+          boxShadow: 'var(--shadow-modal)',
+        }}
+      >
+        <div
+          className="flex items-start justify-between gap-3 px-5 py-4 border-b shrink-0"
+          style={{ borderColor: 'var(--color-border)' }}
+        >
+          <div className="min-w-0">
+            <h2
+              id={titleId}
+              className="font-display font-bold text-lg leading-snug"
+              style={{ color: 'var(--color-text)' }}
+            >
+              {title}
+            </h2>
+            {subtitle && (
+              <p className="text-xs sm:text-sm mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                {subtitle}
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar janela"
+            className="min-w-[44px] min-h-[44px] -mr-2 -mt-1 inline-flex items-center justify-center rounded-xl hover:opacity-80"
+            style={{ color: 'var(--color-text-secondary)' }}
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="p-5 overflow-y-auto flex-1">{children}</div>
+      </div>
+    </div>
+  );
+};
+
+// ============================================================================
+// EmptyState & ToastStack
+// ============================================================================
+
+export const EmptyState: React.FC<{
+  icon: React.ReactNode;
+  title: string;
+  description: string;
+  action?: React.ReactNode;
+}> = ({ icon, title, description, action }) => (
+  <div className="surface-subtle p-8 text-center flex flex-col items-center justify-center gap-3">
+    <div
+      className="w-12 h-12 rounded-2xl flex items-center justify-center"
+      style={{ backgroundColor: 'var(--color-surface-muted)', color: 'var(--color-primary)' }}
+    >
+      {icon}
+    </div>
+    <h3 className="font-display font-bold text-base" style={{ color: 'var(--color-text)' }}>
+      {title}
+    </h3>
+    <p className="text-sm max-w-md" style={{ color: 'var(--color-text-secondary)' }}>
+      {description}
+    </p>
+    {action && <div className="mt-1">{action}</div>}
+  </div>
+);
+
+export const ToastStack: React.FC = () => {
+  const { toasts, dispensarToast, desfazerUltimaAcao } = useApp();
+  if (toasts.length === 0) return null;
+
+  return (
+    <div
+      aria-live="polite"
+      className="fixed z-[60] bottom-20 sm:bottom-5 right-3 sm:right-5 left-3 sm:left-auto flex flex-col gap-2 max-w-md pointer-events-none"
+    >
+      {toasts.map((t) => {
+        const s =
+          t.tipo === 'sucesso'
+            ? BADGE_STYLES.positivo
+            : t.tipo === 'erro'
+              ? BADGE_STYLES.critico
+              : t.tipo === 'atencao'
+                ? BADGE_STYLES.atencao
+                : BADGE_STYLES.info;
+        return (
+          <div
+            key={t.id}
+            className="pointer-events-auto rounded-2xl p-3.5 flex items-start justify-between gap-3"
+            style={{
+              backgroundColor: 'var(--color-surface)',
+              border: `1px solid ${s.border}`,
+              boxShadow: 'var(--shadow-md)',
+            }}
+          >
+            <div className="min-w-0">
+              <p className="font-semibold text-sm" style={{ color: 'var(--color-text)' }}>
+                {t.titulo}
+              </p>
+              {t.descricao && (
+                <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                  {t.descricao}
+                </p>
+              )}
+              {t.podeDesfazer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void desfazerUltimaAcao();
+                    dispensarToast(t.id);
+                  }}
+                  className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1.5 rounded-lg"
+                  style={{
+                    backgroundColor: 'var(--color-primary-subtle)',
+                    color: 'var(--color-primary)',
+                  }}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Desfazer
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => dispensarToast(t.id)}
+              aria-label="Dispensar aviso"
+              className="p-1 rounded-lg shrink-0"
+              style={{ color: 'var(--color-text-muted)' }}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
