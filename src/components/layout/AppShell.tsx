@@ -21,6 +21,7 @@ import {
   PanelLeftOpen,
   Plus,
   RefreshCw,
+  Save,
   Search,
   Settings,
   ShieldAlert,
@@ -163,6 +164,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     abrirRegistroRapido,
     erroEspacoDisco,
     exportarBackupJSON,
+    salvarNoArquivoLocal,
+    arquivoVinculadoNome,
     atualizacaoDisponivel,
     aplicarAtualizacaoPWA,
     dispensarAtualizacaoPWA,
@@ -340,6 +343,26 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </Badge>
             </button>
           )}
+          {!sidebarRecolhida && (
+            <button
+              type="button"
+              onClick={() => void salvarNoArquivoLocal(false)}
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl text-left text-xs font-semibold flex items-center justify-between gap-2 transition-colors"
+              style={{
+                backgroundColor: 'var(--color-sidebar-surface)',
+                color: '#5EEAD4',
+                border: '1px solid rgba(94, 234, 212, 0.28)',
+              }}
+              title="Salva seus dados em um arquivo JSON (ex.: pasta OneDrive/Google Drive)"
+            >
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <Save className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  {arquivoVinculadoNome ? `Salvar em ${arquivoVinculadoNome}` : 'Salvar arquivo (Backup)'}
+                </span>
+              </span>
+            </button>
+          )}
           {podeInstalarPWA && !sidebarRecolhida && (
             <button
               type="button"
@@ -357,7 +380,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           )}
           {!sidebarRecolhida && (
             <p className="text-[11px] px-2 leading-snug" style={{ color: 'var(--color-sidebar-muted)' }}>
-              Dados 100% locais neste aparelho. Sem nuvem ou envio externo.
+              Salvo automaticamente neste aparelho. Use &ldquo;Salvar arquivo&rdquo; para guardar cópia no OneDrive ou trocar de aparelho.
             </p>
           )}
         </div>
@@ -871,6 +894,27 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               })}
 
               <div className="pt-4 mt-4 border-t border-white/10 space-y-2 px-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuMobileAberto(false);
+                    void salvarNoArquivoLocal(false);
+                  }}
+                  className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center justify-between text-xs font-semibold"
+                  style={{
+                    backgroundColor: 'var(--color-sidebar-surface)',
+                    color: '#5EEAD4',
+                    border: '1px solid rgba(94, 234, 212, 0.28)',
+                  }}
+                >
+                  <span className="inline-flex items-center gap-2 truncate">
+                    <Save className="w-4 h-4 shrink-0" />
+                    <span className="truncate">
+                      {arquivoVinculadoNome ? `Salvar (${arquivoVinculadoNome})` : 'Salvar arquivo (Backup)'}
+                    </span>
+                  </span>
+                  <ArrowRight className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                </button>
                 <button
                   type="button"
                   onClick={() => {

@@ -6,6 +6,42 @@ const DB_DEMO = 'prumo_financas_demo_v1';
 const STORE_ESTADO = 'estado_app';
 const KEY_PRINCIPAL = 'principal';
 const SYNC_CHANNEL_NAME = 'prumo_financas_sync_v1';
+const LS_MIRROR_PESSOAL = 'prumo_financas_espelho_pessoal_v1';
+let persistenciaSolicitada = false;
+
+function salvarEspelhoLocalStorage(estado: EstadoApp): boolean {
+  if (estado.modoDemo || typeof localStorage === 'undefined') return false;
+  try {
+    localStorage.setItem(LS_MIRROR_PESSOAL, JSON.stringify(estado));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function carregarEspelhoLocalStorage(): EstadoApp | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(LS_MIRROR_PESSOAL);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as EstadoApp;
+    if (parsed && typeof parsed === 'object' && parsed.moeda === 'BRL') {
+      return migrarEstadoSeNecessario(parsed, false);
+    }
+  } catch {
+    // ignore corrupt mirror
+  }
+  return null;
+}
+
+function limparEspelhoLocalStorage(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(LS_MIRROR_PESSOAL);
+  } catch {
+    // ignore
+  }
+}
 
 export type ResultadoGravacao =
   | { ok: true; revisaoLocal: number }
@@ -46,7 +82,7 @@ function abrirBanco(modoDemo: boolean): Promise<IDBDatabase> {
   });
 }
 
-function migrarEstadoSeNecessario(estado: EstadoApp, modoDemo: boolean): EstadoApp {
+export function migrarEstadoSeNecessario(estado: EstadoApp, modoDemo: boolean): EstadoApp {
   const base = criarEstadoVazio(modoDemo);
   return {
     ...base,
@@ -58,29 +94,50 @@ function migrarEstadoSeNecessario(estado: EstadoApp, modoDemo: boolean): EstadoA
     planejamento: {
       ...base.planejamento,
       ...(estado.planejamento ?? {}),
+      parametrosAlertas: {
+        ...base.planejamento.parametrosAlertas!,
+        ...(estado.planejamento?.parametrosAlertas ?? {}),
+      },
     },
     preferencias: {
       ...base.preferencias,
       ...(estado.preferencias ?? {}),
     },
+    posicoesReserva: estado.posicoesReserva ?? [],
+    metasFinanceiras: estado.metasFinanceiras ?? [],
+    alertasEstado: estado.alertasEstado ?? {},
   };
 }
 
 export async function carregarEstado(modoDemo = false): Promise<EstadoApp | null> {
-  const db = await abrirBanco(modoDemo);
   try {
-    return await new Promise<EstadoApp | null>((resolve, reject) => {
-      const tx = db.transaction(STORE_ESTADO, 'readonly');
-      const store = tx.objectStore(STORE_ESTADO);
-      const req = store.get(KEY_PRINCIPAL);
-      req.onsuccess = () => {
-        const val = req.result as EstadoApp | undefined;
-        resolve(val ? migrarEstadoSeNecessario(val, modoDemo) : null);
-      };
-      req.onerror = () => reject(req.error);
-    });
-  } finally {
-    db.close();
+    const db = await abrirBanco(modoDemo);
+    try {
+      const idbVal = await new Promise<EstadoApp | null>((resolve, reject) => {
+        const tx = db.transaction(STORE_ESTADO, 'readonly');
+        const store = tx.objectStore(STORE_ESTADO);
+        const req = store.get(KEY_PRINCIPAL);
+        req.onsuccess = () => {
+          const val = req.result as EstadoApp | undefined;
+          resolve(val ? migrarEstadoSeNecessario(val, modoDemo) : null);
+        };
+        req.onerror = () => reject(req.error);
+      });
+      const espelho = !modoDemo ? carregarEspelhoLocalStorage() : null;
+      if (idbVal && espelho) {
+        return espelho.revisaoLocal > idbVal.revisaoLocal ? espelho : idbVal;
+      }
+      if (idbVal) return idbVal;
+      if (espelho) return espelho;
+      return null;
+    } finally {
+      db.close();
+    }
+  } catch {
+    if (!modoDemo) {
+      return carregarEspelhoLocalStorage();
+    }
+    return null;
   }
 }
 
@@ -155,6 +212,13 @@ export async function salvarEstado(
         };
 
         tx.oncomplete = () => {
+          if (!modoDemo) {
+            salvarEspelhoLocalStorage(estado);
+            if (!persistenciaSolicitada) {
+              persistenciaSolicitada = true;
+              void solicitarPersistenciaArmazenamento();
+            }
+          }
           notificarOutrasAbas(modoDemo, estado.revisaoLocal);
           resolve({ ok: true, revisaoLocal: estado.revisaoLocal });
         };
@@ -186,6 +250,10 @@ export async function salvarEstado(
     const isQuota =
       err instanceof Error &&
       (err.name === 'QuotaExceededError' || err.message.includes('QuotaExceeded'));
+    if (!isQuota && !modoDemo && salvarEspelhoLocalStorage(estado)) {
+      notificarOutrasAbas(modoDemo, estado.revisaoLocal);
+      return { ok: true, revisaoLocal: estado.revisaoLocal };
+    }
     return {
       ok: false,
       motivo: isQuota ? 'sem_espaco' : 'erro_armazenamento',
@@ -199,19 +267,26 @@ export async function salvarEstado(
 }
 
 export async function apagarBase(modoDemo = false): Promise<void> {
-  const db = await abrirBanco(modoDemo);
+  if (!modoDemo) {
+    limparEspelhoLocalStorage();
+  }
   try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_ESTADO, 'readwrite');
-      tx.objectStore(STORE_ESTADO).clear();
-      tx.oncomplete = () => {
-        notificarOutrasAbas(modoDemo, -1);
-        resolve();
-      };
-      tx.onerror = () => reject(tx.error);
-    });
-  } finally {
-    db.close();
+    const db = await abrirBanco(modoDemo);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ESTADO, 'readwrite');
+        tx.objectStore(STORE_ESTADO).clear();
+        tx.oncomplete = () => {
+          notificarOutrasAbas(modoDemo, -1);
+          resolve();
+        };
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  } catch {
+    notificarOutrasAbas(modoDemo, -1);
   }
 }
 

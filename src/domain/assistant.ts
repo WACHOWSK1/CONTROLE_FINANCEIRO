@@ -210,7 +210,7 @@ export function gerarDiagnosticoFinanceiro(
       impactoTexto: `${hojeCalc.pendenciasBloqueantes.length} item(ns) bloqueando a folga diária`,
       severidade: 'atencao',
       acaoRotulo: 'Informar agora',
-      destino: hojeCalc.pendenciasBloqueantes[0]?.toLowerCase().includes('cartão')
+      destino: /(cart[ãa]o|fatura|vencimento do)/i.test(hojeCalc.pendenciasBloqueantes[0] ?? '')
         ? 'cartoes'
         : 'calendario',
     });
@@ -343,7 +343,7 @@ export function gerarDiagnosticoFinanceiro(
     avisoPrincipal = {
       prioridade: 1,
       severidade: 'critico',
-      titulo: `Atenção: falta de caixa prevista em ${hojeCalc.primeiraDataCritica ?? 'breve'}`,
+      titulo: `Atenção: falta de caixa prevista em ${hojeCalc.primeiraDataCritica ? formatarDataBR(hojeCalc.primeiraDataCritica) : 'breve'}`,
       motivo: `O menor saldo projetado chega a ${formatBRL(hojeCalc.menorSaldoProjetadoCentavos)} antes do próximo salário.`,
       acaoRotulo: 'Ver calendário de vencimentos',
       acaoDestino: 'calendario',
@@ -374,7 +374,7 @@ export function gerarDiagnosticoFinanceiro(
       titulo: hojeCalc.pendenciasBloqueantes[0],
       motivo: `Há ${hojeCalc.pendenciasBloqueantes.length} informação(ões) pendente(s) para liberar a leitura completa do mês.`,
       acaoRotulo: 'Conferir agora',
-      acaoDestino: hojeCalc.pendenciasBloqueantes[0].toLowerCase().includes('cartão')
+      acaoDestino: /(cart[ãa]o|fatura|vencimento do)/i.test(hojeCalc.pendenciasBloqueantes[0] ?? '')
         ? 'cartoes'
         : 'calendario',
     };
@@ -685,8 +685,9 @@ export function gerarGuiaAssistenteLeigo(
   }
 
   if (saldos.saldoOperacionalRealCentavos < 0) {
-    const contaOp = estado.contas.find((c) => c.incluirNoCaixaOperacional);
-    const temJurosIndefinidos = contaOp?.encargosPendentesCentavos === null;
+    const temJurosIndefinidos = estado.contas.some(
+      (c) => c.incluirNoCaixaOperacional && c.encargosPendentesCentavos === null,
+    );
     fazerAgora.push({
       id: 'guia-virada',
       titulo: temJurosIndefinidos

@@ -7,6 +7,7 @@ import {
   Edit3,
   Plus,
   Trash2,
+  Wallet,
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import {
@@ -15,15 +16,18 @@ import {
   calcularVirada,
 } from '../domain/cashflow';
 import {
+  adicionarContaBancaria,
   cancelarOuExcluirMovimento,
   confirmarMovimentoPrevisto,
   debitarEncargosPendentesNoExtrato,
-  editarDataMovimento,
+  editarContaBancaria,
+  editarMovimentoCaixa,
+  excluirContaBancaria,
   transferirEntreContas,
 } from '../domain/actions';
 import { formatarCompetenciaBR, formatarDataBR } from '../domain/date';
 import { centavosParaInput, formatBRL } from '../domain/money';
-import type { Centavos, MovimentoCaixa } from '../domain/types';
+import type { Centavos, Conta, MovimentoCaixa } from '../domain/types';
 import {
   AlertBanner,
   Badge,
@@ -45,8 +49,13 @@ export const CalendarioPage: React.FC = () => {
     abrirRegistroRapido,
     abrirEntrevistaGuiada,
     setRota,
+    privacidade,
   } = useApp();
   const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
+  const qtdContasOperacionais = useMemo(
+    () => estado.contas.filter((c) => c.incluirNoCaixaOperacional).length,
+    [estado.contas],
+  );
 
   const [aba, setAba] = useState<'calendario' | 'extrato'>('calendario');
   const [filtroEstado, setFiltroEstado] = useState<'todos' | 'previsto' | 'confirmado'>('todos');
@@ -63,10 +72,6 @@ export const CalendarioPage: React.FC = () => {
   const [valorConfCentavos, setValorConfCentavos] = useState<Centavos | null>(null);
   const [dataConf, setDataConf] = useState(estado.dataReferenciaHoje);
 
-  // Edit date modal
-  const [movEditarData, setMovEditarData] = useState<MovimentoCaixa | null>(null);
-  const [novaData, setNovaData] = useState(estado.dataReferenciaHoje);
-
   // Transfer between accounts modal
   const [modalTransf, setModalTransf] = useState(false);
   const [origemId, setOrigemId] = useState(estado.contas[0]?.id ?? 'principal');
@@ -82,6 +87,36 @@ export const CalendarioPage: React.FC = () => {
 
   // Confirm delete state
   const [movExcluir, setMovExcluir] = useState<MovimentoCaixa | null>(null);
+
+  // Full Edit Movement Modal (description, value, date, essential)
+  const [movEditar, setMovEditar] = useState<MovimentoCaixa | null>(null);
+  const [edDesc, setEdDesc] = useState('');
+  const [edValStr, setEdValStr] = useState('');
+  const [edValC, setEdValC] = useState<Centavos | null>(null);
+  const [edData, setEdData] = useState('');
+  const [edEssencial, setEdEssencial] = useState(false);
+
+  // Manage Bank Accounts Modal (Add / Edit / Delete accounts!)
+  const [modalContas, setModalContas] = useState(false);
+  const [contaEditando, setContaEditando] = useState<Conta | null>(null);
+  const [contaNome, setContaNome] = useState('');
+  const [contaSaldoStr, setContaSaldoStr] = useState('0,00');
+  const [contaSaldoC, setContaSaldoC] = useState<Centavos | null>(0);
+  const [contaOperacional, setContaOperacional] = useState(true);
+  const [contaExcluir, setContaExcluir] = useState<Conta | null>(null);
+
+  const abrirEditarMovimento = (m: MovimentoCaixa) => {
+    setMovEditar(m);
+    setEdDesc(m.descricao);
+    const val =
+      m.estado === 'confirmado'
+        ? (m.valorRealizadoCentavos ?? m.valorPrevistoCentavos)
+        : m.valorPrevistoCentavos;
+    setEdValStr(centavosParaInput(val));
+    setEdValC(val);
+    setEdData(m.dataPagamento ?? m.dataVencimento ?? m.dataOcorrencia ?? '');
+    setEdEssencial(Boolean(m.essencial));
+  };
 
   const saldos = useMemo(() => calcularSaldosContas(estado), [estado]);
   const virada = useMemo(() => calcularVirada(estado), [estado]);
@@ -138,23 +173,6 @@ export const CalendarioPage: React.FC = () => {
     setMovConfirmar(null);
   };
 
-  const handleSalvarData = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!movEditarData || !novaData) return;
-    await atualizarEstado(
-      (atual) => editarDataMovimento(atual, movEditarData.id, novaData),
-      {
-        permitirDesfazer: true,
-        toast: {
-          tipo: 'sucesso',
-          titulo: 'Data atualizada',
-          descricao: `${movEditarData.descricao} agora em ${formatarDataBR(novaData)}.`,
-        },
-      },
-    );
-    setMovEditarData(null);
-  };
-
   const handleTransferir = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!valorTransfCentavos || valorTransfCentavos <= 0 || origemId === destinoId) return;
@@ -179,19 +197,25 @@ export const CalendarioPage: React.FC = () => {
     e.preventDefault();
     if (encargosCentavos === null || encargosCentavos < 0) return;
     await atualizarEstado(
-      (atual) => ({
-        ...atual,
-        contas: atual.contas.map((c) =>
-          c.incluirNoCaixaOperacional
-            ? { ...c, encargosPendentesCentavos: encargosCentavos }
-            : c,
-        ),
-      }),
+      (atual) => {
+        const contasOp = atual.contas.filter((c) => c.incluirNoCaixaOperacional);
+        const alvo =
+          contasOp.find((c) => c.encargosPendentesCentavos === null) ??
+          contasOp.find((c) => (c.encargosPendentesCentavos ?? 0) > 0) ??
+          contasOp[0];
+        if (!alvo) return atual;
+        return {
+          ...atual,
+          contas: atual.contas.map((c) =>
+            c.id === alvo.id ? { ...c, encargosPendentesCentavos: encargosCentavos } : c,
+          ),
+        };
+      },
       {
         toast: {
           tipo: 'sucesso',
           titulo: 'Encargos pendentes atualizados',
-          descricao: `Registrado ${formatBRL(encargosCentavos)} para conferência.`,
+          descricao: `Registrado ${formatBRL(encargosCentavos, { privacidade })} para conferência.`,
         },
       },
     );
@@ -212,7 +236,10 @@ export const CalendarioPage: React.FC = () => {
             chaveOcorrencia: `ajuda:${atual.dezembro.ano}-12`,
             tipo: 'entrada',
             descricao: `Ajuda mensal (${atual.dezembro.ano}-12)`,
-            contaId: atual.contas[0]?.id ?? 'principal',
+            contaId:
+              atual.contas.find((c) => c.incluirNoCaixaOperacional)?.id ??
+              atual.contas[0]?.id ??
+              'principal',
             categoriaId: null,
             meioPagamento: 'pix',
             estado: 'previsto',
@@ -333,6 +360,21 @@ export const CalendarioPage: React.FC = () => {
           <button
             type="button"
             onClick={() => {
+              setContaEditando(null);
+              setContaNome('');
+              setContaSaldoStr('0,00');
+              setContaSaldoC(0);
+              setContaOperacional(true);
+              setModalContas(true);
+            }}
+            className="btn-base btn-sm btn-secondary"
+          >
+            <Wallet className="w-4 h-4" />
+            Contas bancárias ({estado.contas.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
               setDiaSalInput(estado.folha?.diaHabitualCredito?.toString() ?? '');
               setDiaAjudaInput(estado.ajudaMensal?.diaCredito?.toString() ?? '');
               setModalDatasRenda(true);
@@ -346,16 +388,18 @@ export const CalendarioPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
-                setOrigemId(
+                const orig =
                   estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ??
-                    estado.contas[0]?.id ??
-                    'principal',
-                );
-                setDestinoId(
-                  estado.contas.find((c) => !c.incluirNoCaixaOperacional)?.id ??
-                    estado.contas[1]?.id ??
-                    'reserva',
-                );
+                  estado.contas[0]?.id ??
+                  'principal';
+                const dest =
+                  estado.contas.find((c) => !c.incluirNoCaixaOperacional && c.id !== orig)?.id ??
+                  estado.contas.find((c) => c.id !== orig)?.id ??
+                  orig;
+                setOrigemId(orig);
+                setDestinoId(dest);
+                setValorTransfStr('');
+                setValorTransfCentavos(null);
                 setDataTransf(estado.dataReferenciaHoje);
                 setModalTransf(true);
               }}
@@ -461,12 +505,19 @@ export const CalendarioPage: React.FC = () => {
                     type="button"
                     onClick={() =>
                       void atualizarEstado(
-                        (atual) =>
-                          debitarEncargosPendentesNoExtrato(
+                        (atual) => {
+                          const contaAlvo =
+                            atual.contas.find(
+                              (c) =>
+                                c.incluirNoCaixaOperacional &&
+                                (c.encargosPendentesCentavos ?? 0) > 0,
+                            ) ?? atual.contas.find((c) => c.incluirNoCaixaOperacional);
+                          return debitarEncargosPendentesNoExtrato(
                             atual,
-                            atual.contas.find((c) => c.incluirNoCaixaOperacional)?.id ?? 'principal',
+                            contaAlvo?.id ?? 'principal',
                             atual.dataReferenciaHoje,
-                          ),
+                          );
+                        },
                         {
                           permitirDesfazer: true,
                           toast: {
@@ -569,15 +620,12 @@ export const CalendarioPage: React.FC = () => {
                         </span>
                         <button
                           type="button"
-                          onClick={() => {
-                            setMovEditarData(m);
-                            setNovaData(m.dataVencimento ?? m.dataOcorrencia ?? estado.dataReferenciaHoje);
-                          }}
+                          onClick={() => abrirEditarMovimento(m)}
                           className="btn-base btn-sm btn-secondary"
-                          title="Informar ou alterar data"
+                          title="Editar valor, nome ou data"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
-                          Data
+                          Editar
                         </button>
                         <button
                           type="button"
@@ -586,6 +634,16 @@ export const CalendarioPage: React.FC = () => {
                         >
                           <Check className="w-3.5 h-3.5" />
                           Confirmar
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Excluir ${m.descricao}`}
+                          onClick={() => setMovExcluir(m)}
+                          className="btn-base btn-sm btn-ghost"
+                          style={{ color: 'var(--color-danger)' }}
+                          title="Excluir este valor previsto"
+                        >
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -617,12 +675,12 @@ export const CalendarioPage: React.FC = () => {
                       <div className="flex items-center gap-3 tabular-nums">
                         {pt.saidasCentavos > 0 && (
                           <span style={{ color: 'var(--color-danger)' }}>
-                            −{formatBRL(pt.saidasCentavos)}
+                            −{formatBRL(pt.saidasCentavos, { privacidade })}
                           </span>
                         )}
                         {pt.entradasCentavos > 0 && (
                           <span style={{ color: 'var(--color-success)' }}>
-                            +{formatBRL(pt.entradasCentavos)}
+                            +{formatBRL(pt.entradasCentavos, { privacidade })}
                           </span>
                         )}
                         <strong
@@ -675,23 +733,37 @@ export const CalendarioPage: React.FC = () => {
                         <MoneyText value={ev.valorCentavos} /> • Data a informar
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (ev.cartaoId) {
-                          setRota('cartoes');
-                        } else if (ev.movimentoId) {
-                          const mov = estado.movimentos.find((m) => m.id === ev.movimentoId);
-                          if (mov) {
-                            setMovEditarData(mov);
-                            setNovaData(estado.dataReferenciaHoje);
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (ev.cartaoId) {
+                            setRota('cartoes');
+                          } else if (ev.movimentoId) {
+                            const mov = estado.movimentos.find((m) => m.id === ev.movimentoId);
+                            if (mov) abrirEditarMovimento(mov);
                           }
-                        }
-                      }}
-                      className="btn-base btn-sm btn-secondary shrink-0"
-                    >
-                      Informar data
-                    </button>
+                        }}
+                        className="btn-base btn-sm btn-secondary shrink-0"
+                      >
+                        {ev.cartaoId ? 'Informar data' : 'Editar'}
+                      </button>
+                      {ev.movimentoId && (
+                        <button
+                          type="button"
+                          aria-label={`Excluir ${ev.titulo}`}
+                          onClick={() => {
+                            const mov = estado.movimentos.find((m) => m.id === ev.movimentoId);
+                            if (mov) setMovExcluir(mov);
+                          }}
+                          className="btn-base btn-sm btn-ghost shrink-0"
+                          style={{ color: 'var(--color-danger)' }}
+                          title="Excluir esta conta"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -797,16 +869,8 @@ export const CalendarioPage: React.FC = () => {
                           )}
                           <button
                             type="button"
-                            onClick={() => {
-                              setMovEditarData(m);
-                              setNovaData(
-                                m.dataPagamento ??
-                                  m.dataVencimento ??
-                                  m.dataOcorrencia ??
-                                  estado.dataReferenciaHoje,
-                              );
-                            }}
-                            aria-label={`Editar data de ${m.descricao}`}
+                            onClick={() => abrirEditarMovimento(m)}
+                            aria-label={`Editar ${m.descricao}`}
                             className="btn-base btn-sm btn-secondary"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
@@ -864,7 +928,7 @@ export const CalendarioPage: React.FC = () => {
                           <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
                             Comp. {formatarCompetenciaBR(m.mesFinanciado, true)} • {m.meioPagamento.toUpperCase()}
                             {m.desvioCentavos !== 0 &&
-                              ` • Desvio ${formatBRL(m.desvioCentavos, { mostrarSinal: true })}`}
+                              ` • Desvio ${formatBRL(m.desvioCentavos, { privacidade, mostrarSinal: true })}`}
                           </p>
                         </td>
                         <td className="py-3 px-2">
@@ -889,16 +953,8 @@ export const CalendarioPage: React.FC = () => {
                             )}
                             <button
                               type="button"
-                              onClick={() => {
-                                setMovEditarData(m);
-                                setNovaData(
-                                  m.dataPagamento ??
-                                    m.dataVencimento ??
-                                    m.dataOcorrencia ??
-                                    estado.dataReferenciaHoje,
-                                );
-                              }}
-                              aria-label={`Editar data de ${m.descricao}`}
+                              onClick={() => abrirEditarMovimento(m)}
+                              aria-label={`Editar ${m.descricao}`}
                               className="btn-base btn-sm btn-ghost"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
@@ -932,7 +988,7 @@ export const CalendarioPage: React.FC = () => {
         title="Confirmar realização"
         subtitle={
           movConfirmar
-            ? `Previsto: ${formatBRL(movConfirmar.valorPrevistoCentavos)}. Se o valor real diferir, o desvio será registrado automaticamente.`
+            ? `Previsto: ${formatBRL(movConfirmar.valorPrevistoCentavos, { privacidade })}. Se o valor real diferir, o desvio será registrado automaticamente.`
             : undefined
         }
       >
@@ -965,39 +1021,6 @@ export const CalendarioPage: React.FC = () => {
             </button>
             <button type="submit" className="btn-base btn-primary">
               Confirmar no extrato
-            </button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Modal: Edit Date */}
-      <Modal
-        open={movEditarData !== null}
-        onClose={() => setMovEditarData(null)}
-        title="Atualizar data"
-        subtitle={movEditarData?.descricao}
-        maxWidth="sm"
-      >
-        <form onSubmit={handleSalvarData} className="space-y-4">
-          <div>
-            <label htmlFor="edit-data" className="block text-sm font-medium mb-1">
-              Nova data
-            </label>
-            <input
-              id="edit-data"
-              type="date"
-              value={novaData}
-              onChange={(e) => setNovaData(e.target.value)}
-              className="input-field"
-              required
-            />
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setMovEditarData(null)} className="btn-base btn-secondary">
-              Cancelar
-            </button>
-            <button type="submit" className="btn-base btn-primary">
-              Salvar data
             </button>
           </div>
         </form>
@@ -1180,6 +1203,325 @@ export const CalendarioPage: React.FC = () => {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal: Edit Movement (Description, Value, Date, Essential) */}
+      <Modal
+        open={movEditar !== null}
+        onClose={() => setMovEditar(null)}
+        title="Editar lançamento ou previsão"
+        subtitle={movEditar ? movEditar.descricao : ''}
+        maxWidth="sm"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!movEditar || edValC === null || edValC < 0) return;
+            await atualizarEstado(
+              (atual) =>
+                editarMovimentoCaixa(atual, movEditar.id, {
+                  descricao: edDesc,
+                  valorCentavos: edValC,
+                  data: edData || null,
+                  essencial: edEssencial,
+                }),
+              {
+                permitirDesfazer: true,
+                toast: {
+                  tipo: 'sucesso',
+                  titulo: 'Lançamento atualizado',
+                  descricao: `${edDesc.trim() || movEditar.descricao}: ${formatBRL(edValC)}.`,
+                },
+              },
+            );
+            setMovEditar(null);
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label htmlFor="ed-mov-desc" className="block text-sm font-medium mb-1">
+              Descrição
+            </label>
+            <input
+              id="ed-mov-desc"
+              type="text"
+              value={edDesc}
+              onChange={(e) => setEdDesc(e.target.value)}
+              className="input-field"
+              required
+            />
+          </div>
+          <MoneyInput
+            label="Valor (R$)"
+            value={edValStr}
+            onChange={(raw, c) => {
+              setEdValStr(raw);
+              setEdValC(c);
+            }}
+          />
+          <div>
+            <label htmlFor="ed-mov-data" className="block text-sm font-medium mb-1">
+              Data (opcional)
+            </label>
+            <input
+              id="ed-mov-data"
+              type="date"
+              value={edData}
+              onChange={(e) => setEdData(e.target.value)}
+              className="input-field"
+            />
+          </div>
+          {movEditar?.tipo === 'saida' && (
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={edEssencial}
+                onChange={(e) => setEdEssencial(e.target.checked)}
+                className="w-4 h-4 accent-[var(--color-primary)]"
+              />
+              Marcar como conta essencial (moradia, luz, água, remédio etc.)
+            </label>
+          )}
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
+            <button
+              type="button"
+              onClick={() => {
+                const alvo = movEditar;
+                setMovEditar(null);
+                if (alvo) setMovExcluir(alvo);
+              }}
+              className="btn-base btn-sm btn-danger"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Excluir
+            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setMovEditar(null)}
+                className="btn-base btn-secondary"
+              >
+                Cancelar
+              </button>
+              <button type="submit" className="btn-base btn-primary">
+                Salvar alterações
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Manage Bank Accounts (Add, Edit initial balance, Delete account!) */}
+      <Modal
+        open={modalContas}
+        onClose={() => {
+          setModalContas(false);
+          setContaEditando(null);
+        }}
+        title="Gerenciar contas bancárias"
+        subtitle="Edite o saldo inicial, adicione outra conta ou remova contas que você não usa mais."
+        maxWidth="md"
+      >
+        <div className="space-y-4">
+          <div className="space-y-2">
+            {estado.contas.map((c) => {
+              const saldoAtual = saldos.porConta[c.id] ?? c.saldoInicialSemLimiteCentavos;
+              return (
+                <div
+                  key={c.id}
+                  className="surface-subtle p-3 rounded-xl flex flex-wrap items-center justify-between gap-2 text-sm"
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <strong className="truncate">{c.nome}</strong>
+                      <Badge variant={c.incluirNoCaixaOperacional ? 'info' : 'positivo'}>
+                        {c.incluirNoCaixaOperacional ? 'Dia a dia' : 'Reserva separada'}
+                      </Badge>
+                    </div>
+                    <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                      Saldo atual: <strong><MoneyText value={saldoAtual} colorize /></strong> •
+                      Saldo inicial: <MoneyText value={c.saldoInicialSemLimiteCentavos} />
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setContaEditando(c);
+                        setContaNome(c.nome);
+                        setContaSaldoStr(centavosParaInput(c.saldoInicialSemLimiteCentavos));
+                        setContaSaldoC(c.saldoInicialSemLimiteCentavos);
+                        setContaOperacional(c.incluirNoCaixaOperacional);
+                      }}
+                      className="btn-base btn-sm btn-secondary"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      Editar
+                    </button>
+                    {estado.contas.length > 1 &&
+                      !(c.incluirNoCaixaOperacional && qtdContasOperacionais <= 1) && (
+                        <button
+                          type="button"
+                          aria-label={`Excluir conta ${c.nome}`}
+                          onClick={() => setContaExcluir(c)}
+                          className="btn-base btn-sm btn-ghost"
+                          style={{ color: 'var(--color-danger)' }}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!contaNome.trim() || contaSaldoC === null) return;
+              if (contaEditando) {
+                await atualizarEstado(
+                  (atual) =>
+                    editarContaBancaria(atual, contaEditando.id, {
+                      nome: contaNome,
+                      saldoInicialSemLimiteCentavos: contaSaldoC,
+                      incluirNoCaixaOperacional: contaOperacional,
+                      encargosPendentesCentavos: contaEditando.encargosPendentesCentavos,
+                    }),
+                  {
+                    permitirDesfazer: true,
+                    toast: { tipo: 'sucesso', titulo: `Conta "${contaNome.trim()}" atualizada` },
+                  },
+                );
+                setContaEditando(null);
+              } else {
+                await atualizarEstado(
+                  (atual) =>
+                    adicionarContaBancaria(atual, {
+                      nome: contaNome,
+                      tipo: contaOperacional ? 'corrente' : 'reserva',
+                      saldoInicialSemLimiteCentavos: contaSaldoC,
+                      incluirNoCaixaOperacional: contaOperacional,
+                      encargosPendentesCentavos: contaSaldoC < 0 ? null : 0,
+                    }),
+                  {
+                    permitirDesfazer: true,
+                    toast: { tipo: 'sucesso', titulo: `Conta "${contaNome.trim()}" adicionada` },
+                  },
+                );
+              }
+              setContaNome('');
+              setContaSaldoStr('0,00');
+              setContaSaldoC(0);
+              setContaOperacional(true);
+            }}
+            className="surface-subtle p-4 rounded-2xl space-y-3"
+          >
+            <p className="text-sm font-bold">
+              {contaEditando ? `Editando: ${contaEditando.nome}` : 'Adicionar nova conta bancária'}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="acc-nome" className="block text-xs font-semibold mb-1">
+                  Nome da conta
+                </label>
+                <input
+                  id="acc-nome"
+                  type="text"
+                  value={contaNome}
+                  onChange={(e) => setContaNome(e.target.value)}
+                  placeholder="Ex.: Conta Secundária"
+                  className="input-field"
+                  required
+                />
+              </div>
+              <MoneyInput
+                label="Saldo inicial sem limite"
+                value={contaSaldoStr}
+                onChange={(raw, c) => {
+                  setContaSaldoStr(raw);
+                  setContaSaldoC(c);
+                }}
+                allowNegative
+              />
+            </div>
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={contaOperacional}
+                disabled={
+                  Boolean(contaEditando?.incluirNoCaixaOperacional) && qtdContasOperacionais <= 1
+                }
+                onChange={(e) => setContaOperacional(e.target.checked)}
+                className="w-4 h-4 accent-[var(--color-primary)]"
+              />
+              {Boolean(contaEditando?.incluirNoCaixaOperacional) && qtdContasOperacionais <= 1
+                ? 'Conta principal do dia a dia (adicione outra conta corrente antes de alterar este tipo)'
+                : 'Incluir no dinheiro disponível do dia a dia (desmarque se for reserva separada)'}
+            </label>
+            <div className="flex justify-end gap-2">
+              {contaEditando && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContaEditando(null);
+                    setContaNome('');
+                    setContaSaldoStr('0,00');
+                    setContaSaldoC(0);
+                  }}
+                  className="btn-base btn-sm btn-secondary"
+                >
+                  Cancelar edição
+                </button>
+              )}
+              <button type="submit" className="btn-base btn-sm btn-primary">
+                {contaEditando ? 'Salvar conta' : 'Adicionar conta'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </Modal>
+
+      {/* Modal: Confirm Delete Bank Account */}
+      <Modal
+        open={contaExcluir !== null}
+        onClose={() => setContaExcluir(null)}
+        title="Excluir conta bancária"
+        subtitle="Você pode desfazer logo após excluir."
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm">
+            Deseja excluir a conta <strong>{contaExcluir?.nome}</strong> e os lançamentos vinculados
+            apenas a ela?
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setContaExcluir(null)}
+              className="btn-base btn-secondary"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!contaExcluir) return;
+                const removidaId = contaExcluir.id;
+                await atualizarEstado((atual) => excluirContaBancaria(atual, removidaId), {
+                  permitirDesfazer: true,
+                  toast: { tipo: 'info', titulo: `Conta "${contaExcluir.nome}" excluída` },
+                });
+                if (filtroContaId === removidaId) setFiltroContaId('todas');
+                setContaExcluir(null);
+              }}
+              className="btn-base btn-danger"
+            >
+              Excluir conta
+            </button>
+          </div>
+        </div>
       </Modal>
 
       {/* Modal: Delete Confirmation (error prevention) */}

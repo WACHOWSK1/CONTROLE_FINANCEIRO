@@ -11,6 +11,8 @@ import type { ArquivoInicialPlano, BackupCompleto } from '../../domain/types';
 import { AlertBanner, Badge, Modal } from '../ui/Primitives';
 import { formatBRL } from '../../domain/money';
 import { formatarDataBR } from '../../domain/date';
+import { criarEstadoVazio } from '../../domain/demoData';
+import { carregarEstado } from '../../storage/db';
 
 type PreviaArquivo =
   | {
@@ -31,6 +33,7 @@ export const ImportPlanModal: React.FC = () => {
     importarPlanoInicial,
     restaurarBackup,
     exportarBackupJSON,
+    privacidade,
   } = useApp();
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -82,7 +85,11 @@ export const ImportPlanModal: React.FC = () => {
         return;
       }
 
-      const analise = analisarImportacaoInicial(estado, val.dados);
+      // When currently in Demo Mode, compare against real personal DB (never against demo!)
+      const baseComparacao = estado.modoDemo
+        ? ((await carregarEstado(false)) ?? criarEstadoVazio(false))
+        : estado;
+      const analise = analisarImportacaoInicial(baseComparacao, val.dados);
       setPrevia({ kind: 'inicial', dados: val.dados, analise });
     } catch {
       setErros(['Não foi possível ler o arquivo como JSON UTF-8 válido. A base atual não foi alterada.']);
@@ -212,7 +219,7 @@ export const ImportPlanModal: React.FC = () => {
                   Saldo inicial ({formatarDataBR(previa.dados.dataBase)})
                 </p>
                 <p className="font-display font-bold text-base tabular-nums mt-0.5">
-                  {formatBRL(previa.analise.resumoPrevia.saldoInicialCentavos)}
+                  {formatBRL(previa.analise.resumoPrevia.saldoInicialCentavos, { privacidade })}
                 </p>
               </div>
               <div className="surface-subtle p-3">
@@ -220,7 +227,7 @@ export const ImportPlanModal: React.FC = () => {
                   Salário líquido
                 </p>
                 <p className="font-display font-bold text-base tabular-nums mt-0.5">
-                  {formatBRL(previa.analise.resumoPrevia.salarioLiquidoCentavos)}
+                  {formatBRL(previa.analise.resumoPrevia.salarioLiquidoCentavos, { privacidade })}
                 </p>
               </div>
               <div className="surface-subtle p-3">
@@ -228,7 +235,7 @@ export const ImportPlanModal: React.FC = () => {
                   Fora dos cartões
                 </p>
                 <p className="font-display font-bold text-base tabular-nums mt-0.5">
-                  {formatBRL(previa.analise.resumoPrevia.despesasForaCartoesCentavos)}
+                  {formatBRL(previa.analise.resumoPrevia.despesasForaCartoesCentavos, { privacidade })}
                 </p>
               </div>
               <div className="surface-subtle p-3">

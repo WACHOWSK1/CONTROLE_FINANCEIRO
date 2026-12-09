@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Centavos } from '../../domain/types';
-import { formatBRL, parseBRLParaCentavos } from '../../domain/money';
+import { formatBRL, mascararTextoSePrivado, parseBRLParaCentavos } from '../../domain/money';
 import { GLOSSARIO_FINANCEIRO } from '../../domain/assistant';
 import { useApp } from '../../state/AppContext';
 
@@ -184,6 +184,7 @@ export const AlertBanner: React.FC<{
   action?: React.ReactNode;
   className?: string;
 }> = ({ severity, title, description, action, className = '' }) => {
+  const { privacidade } = useApp();
   const styles = BADGE_STYLES[severity];
   const Icon =
     severity === 'critico'
@@ -211,11 +212,11 @@ export const AlertBanner: React.FC<{
         />
         <div className="min-w-0">
           <p className="font-semibold text-sm sm:text-base leading-snug" style={{ color: 'var(--color-text)' }}>
-            {title}
+            {mascararTextoSePrivado(title, privacidade)}
           </p>
           {description && (
             <p className="text-xs sm:text-sm mt-0.5 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-              {description}
+              {mascararTextoSePrivado(description, privacidade)}
             </p>
           )}
         </div>
@@ -571,7 +572,7 @@ export const EmptyState: React.FC<{
 );
 
 export const ToastStack: React.FC = () => {
-  const { toasts, dispensarToast, desfazerUltimaAcao } = useApp();
+  const { toasts, dispensarToast, desfazerUltimaAcao, privacidade } = useApp();
   if (toasts.length === 0) return null;
 
   return (
@@ -600,11 +601,11 @@ export const ToastStack: React.FC = () => {
           >
             <div className="min-w-0">
               <p className="font-semibold text-sm" style={{ color: 'var(--color-text)' }}>
-                {t.titulo}
+                {mascararTextoSePrivado(t.titulo, privacidade)}
               </p>
               {t.descricao && (
                 <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
-                  {t.descricao}
+                  {mascararTextoSePrivado(t.descricao, privacidade)}
                 </p>
               )}
               {t.podeDesfazer && (

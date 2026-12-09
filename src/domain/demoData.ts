@@ -228,8 +228,19 @@ export function criarEstadoVazio(modoDemo = false): EstadoApp {
       valorExtraAmortizacaoCentavos: 0,
       modoRecuperacaoAtivo: false,
       hipoteseFaturaNoCalendario: 'prudente',
+      parametrosAlertas: {
+        diasFaturaProxima: 3,
+        diasJanelaParcial: 7,
+        diasParcelaFim: 30,
+        diasProvisaoProxima: 90,
+        percentualEnvelopeAtencao: 80,
+        pisoHoraRendaExtraCentavos: 3000,
+      },
     },
     revisoesSemanais: [],
+    posicoesReserva: [],
+    metasFinanceiras: [],
+    alertasEstado: {},
     preferencias: {
       ultimoMeioPagamento: 'pix',
       ultimoCartaoId: null,
@@ -238,6 +249,7 @@ export function criarEstadoVazio(modoDemo = false): EstadoApp {
       modoPrivacidade: false,
       lembreteSemanalDia: 0,
       lembreteSemanalHora: '09:30',
+      notificacoesNavegadorAtivas: false,
     },
   };
 }

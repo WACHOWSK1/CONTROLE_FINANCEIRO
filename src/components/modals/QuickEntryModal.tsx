@@ -38,6 +38,7 @@ export const QuickEntryModal: React.FC = () => {
     tipoRegistroInicial,
     atualizarEstado,
     competenciaSelecionada,
+    privacidade,
   } = useApp();
 
   const [tipo, setTipo] = useState<'saida' | 'entrada'>(tipoRegistroInicial);
@@ -64,6 +65,7 @@ export const QuickEntryModal: React.FC = () => {
   const [parcelas, setParcelas] = useState(1);
   const [primeiroMesFatura, setPrimeiroMesFatura] = useState<Competencia>(competenciaSelecionada);
   const [jaIncluidaNaRef, setJaIncluidaNaRef] = useState(false);
+  const [extraordinaria, setExtraordinaria] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
   const abertoAntesRef = useRef(false);
@@ -81,22 +83,40 @@ export const QuickEntryModal: React.FC = () => {
     setDescricao('');
     setParcelas(1);
     setJaIncluidaNaRef(false);
+    setExtraordinaria(false);
     setData(estado.dataReferenciaHoje);
     setErro(null);
     setContaId(
       estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ?? estado.contas[0]?.id ?? 'principal',
     );
-    setCategoriaId(estado.preferencias.ultimaCategoriaId ?? estado.categorias[0]?.id ?? '');
+    const catPrefValida = estado.categorias.some(
+      (c) => c.ativa && c.id === estado.preferencias.ultimaCategoriaId,
+    );
+    setCategoriaId(
+      catPrefValida
+        ? (estado.preferencias.ultimaCategoriaId ?? '')
+        : (estado.categorias.find((c) => c.ativa)?.id ?? estado.categorias[0]?.id ?? ''),
+    );
     const prefMeio = estado.preferencias.ultimoMeioPagamento;
     if (
       tipoRegistroInicial === 'saida' &&
-      (prefMeio === 'pix' || prefMeio === 'debito' || prefMeio === 'dinheiro' || prefMeio === 'credito')
+      (prefMeio === 'pix' ||
+        prefMeio === 'debito' ||
+        prefMeio === 'dinheiro' ||
+        (prefMeio === 'credito' && estado.cartoes.length > 0))
     ) {
       setMeio(prefMeio);
-    } else if (tipoRegistroInicial === 'entrada') {
+    } else {
       setMeio('pix');
     }
-    setCartaoId(estado.preferencias.ultimoCartaoId ?? estado.cartoes[0]?.id ?? '');
+    const cartaoPrefValido = estado.cartoes.some(
+      (c) => c.id === estado.preferencias.ultimoCartaoId,
+    );
+    setCartaoId(
+      cartaoPrefValido
+        ? (estado.preferencias.ultimoCartaoId ?? '')
+        : (estado.cartoes[0]?.id ?? ''),
+    );
   }, [modalRegistroAberto, tipoRegistroInicial, estado]);
 
   const cartaoSelecionado = estado.cartoes.find((c) => c.id === cartaoId) ?? null;
@@ -122,9 +142,10 @@ export const QuickEntryModal: React.FC = () => {
   }, [meio, valorCentavos, parcelas]);
 
   const mesesOpcoes = useMemo(() => {
-    const base = extrairCompetencia(data);
+    const dataSegura = /^\d{4}-\d{2}-\d{2}$/.test(data) ? data : estado.dataReferenciaHoje;
+    const base = extrairCompetencia(dataSegura);
     return [-1, 0, 1, 2, 3].map((d) => adicionarMeses(base, d));
-  }, [data]);
+  }, [data, estado.dataReferenciaHoje]);
 
   const sugestoesRecentes = useMemo(() => {
     const descricoes = new Set<string>();
@@ -191,6 +212,7 @@ export const QuickEntryModal: React.FC = () => {
           meioPagamento: meioCaixa,
           data,
           mesFinanciado: extrairCompetencia(data),
+          extraordinaria: tipo === 'entrada' ? extraordinaria : false,
         }).estado,
       {
         permitirDesfazer: true,
@@ -406,9 +428,9 @@ export const QuickEntryModal: React.FC = () => {
             {previewParcelas && (
               <p className="text-xs tabular-nums" style={{ color: 'var(--color-text-secondary)' }}>
                 Distribuição exata: 1ª parcela de{' '}
-                <strong>{formatBRL(previewParcelas[0])}</strong>
+                <strong>{formatBRL(previewParcelas[0], { privacidade })}</strong>
                 {previewParcelas[0] !== previewParcelas[previewParcelas.length - 1]
-                  ? ` + demais de ${formatBRL(previewParcelas[previewParcelas.length - 1])}`
+                  ? ` + demais de ${formatBRL(previewParcelas[previewParcelas.length - 1], { privacidade })}`
                   : ` (${parcelas}x iguais)`}
                 .
               </p>
@@ -428,6 +450,23 @@ export const QuickEntryModal: React.FC = () => {
           </div>
         )}
 
+        {tipo === 'entrada' && (
+          <label className="surface-subtle p-3 flex items-start gap-2.5 text-xs cursor-pointer">
+            <input
+              type="checkbox"
+              checked={extraordinaria}
+              onChange={(e) => setExtraordinaria(e.target.checked)}
+              className="mt-0.5 w-4 h-4 accent-[var(--color-primary)]"
+            />
+            <span style={{ color: 'var(--color-text-secondary)' }}>
+              <strong className="block" style={{ color: 'var(--color-text)' }}>
+                Entrada extraordinária (13º salário, bônus, venda ou reembolso)
+              </strong>
+              Ajuda o assistente a mostrar quanto ficou livre após cobrir pendências e quais contas já têm destino.
+            </span>
+          </label>
+        )}
+
         {/* Date, Account & Optional Description */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -440,6 +479,7 @@ export const QuickEntryModal: React.FC = () => {
               value={data}
               onChange={(e) => setData(e.target.value)}
               className="input-field min-h-[42px] text-sm"
+              required
             />
           </div>
 

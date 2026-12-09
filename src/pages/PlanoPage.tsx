@@ -3,9 +3,12 @@ import {
   Briefcase,
   CheckCircle2,
   Edit3,
+  ExternalLink,
   PiggyBank,
   Plus,
   SlidersHorizontal,
+  Target,
+  Trash2,
   TrendingUp,
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
@@ -16,15 +19,27 @@ import {
   calcularSaldosContas,
 } from '../domain/cashflow';
 import {
+  FONTES_OFICIAIS,
+  avaliarAlertasSimulacaoAporte,
+  calcularValorQueCabeReservarAgora,
+} from '../domain/alerts';
+import {
+  adicionarMetaFinanceira,
   adicionarOuAtualizarRendaExtra,
   adicionarOuEditarCategoria,
+  adicionarPosicaoReserva,
   adicionarProvisaoAnual,
   aportarNaProvisao,
   confirmarRecebimentoRendaExtra,
+  excluirCategoriaOrcamento,
+  excluirMetaFinanceira,
+  excluirPosicaoReserva,
+  excluirProvisaoAnual,
+  excluirServicoRendaExtra,
   pagarDespesaComProvisao,
 } from '../domain/actions';
 import { formatarCompetenciaBR, formatarDataBR } from '../domain/date';
-import { centavosParaInput, formatBRL, parseBRLParaCentavos } from '../domain/money';
+import { centavosParaInput, formatBRL, mascararTextoSePrivado, parseBRLParaCentavos } from '../domain/money';
 import type { CategoriaOrcamento, Centavos, EstadoRendaExtra } from '../domain/types';
 import {
   Badge,
@@ -42,8 +57,9 @@ import {
 import { AdvancedDisclosure, AssistantPageGuide } from '../components/ui/AssistantPageGuide';
 
 export const PlanoPage: React.FC = () => {
-  const { estado, competenciaSelecionada, atualizarEstado } = useApp();
+  const { estado, competenciaSelecionada, atualizarEstado, privacidade } = useApp();
   const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
+  const mask = (t: string) => mascararTextoSePrivado(t, privacidade);
 
   const [subAba, setSubAba] = useState<'cenarios' | 'envelopes' | 'provisoes' | 'renda_extra'>(
     'cenarios',
@@ -96,6 +112,26 @@ export const PlanoPage: React.FC = () => {
   const [modalMetaReserva, setModalMetaReserva] = useState(false);
   const [metaResStr, setMetaResStr] = useState('');
 
+  // Reserve simulator, liquidity positions & timed financial goals (Alertas v1.0)
+  const [simAporteStr, setSimAporteStr] = useState('');
+  const [simAporteC, setSimAporteC] = useState<Centavos | null>(null);
+
+  const [modalPosicao, setModalPosicao] = useState(false);
+  const [posNome, setPosNome] = useState('');
+  const [posValorStr, setPosValorStr] = useState('');
+  const [posValorC, setPosValorC] = useState<Centavos | null>(null);
+  const [posResgateDias, setPosResgateDias] = useState('0');
+  const [posCarencia, setPosCarencia] = useState('');
+
+  const [modalMetaFin, setModalMetaFin] = useState(false);
+  const [mfNome, setMfNome] = useState('');
+  const [mfAlvoStr, setMfAlvoStr] = useState('');
+  const [mfAlvoC, setMfAlvoC] = useState<Centavos | null>(null);
+  const [mfAtualStr, setMfAtualStr] = useState('0,00');
+  const [mfAtualC, setMfAtualC] = useState<Centavos | null>(0);
+  const [mfDataAlvo, setMfDataAlvo] = useState('');
+  const [mfPosicaoId, setMfPosicaoId] = useState('');
+
   // Modal: New Extra Income Service
   const [modalExtra, setModalExtra] = useState(false);
   const [exDesc, setExDesc] = useState('');
@@ -112,6 +148,11 @@ export const PlanoPage: React.FC = () => {
   const [exDataPrev, setExDataPrev] = useState(estado.dataReferenciaHoje);
 
   const saldos = useMemo(() => calcularSaldosContas(estado), [estado]);
+  const capReserva = useMemo(() => calcularValorQueCabeReservarAgora(estado), [estado]);
+  const alertasAporte = useMemo(
+    () => (simAporteC && simAporteC > 0 ? avaliarAlertasSimulacaoAporte(estado, simAporteC) : []),
+    [estado, simAporteC],
+  );
 
   const projBase = useMemo(
     () => calcularProjecaoMultiMeses(estado, horizonteMeses),
@@ -312,7 +353,7 @@ export const PlanoPage: React.FC = () => {
                 />
                 <span>
                   <strong className="block text-sm">Provisão de teste</strong>
-                  Separa {formatBRL(estado.planejamento.provisaoTesteMensalCentavos)}/mês p/ anuais.
+                  Separa {formatBRL(estado.planejamento.provisaoTesteMensalCentavos, { privacidade })}/mês p/ anuais.
                 </span>
               </label>
 
@@ -474,23 +515,42 @@ export const PlanoPage: React.FC = () => {
                         Restam <MoneyText value={cat.restanteCentavos} />
                       </Badge>
                       {original && (
-                        <button
-                          type="button"
-                          aria-label={`Editar categoria ${cat.nome}`}
-                          onClick={() => {
-                            setCatEditId(original.id);
-                            setCatNome(original.nome);
-                            setCatBaseStr(centavosParaInput(original.baseMensalCentavos));
-                            setCatMetaStr(centavosParaInput(original.metaTesteCentavos));
-                            setCatDiaVenc(original.diaVencimento?.toString() ?? '');
-                            setCatEssencial(original.essencial);
-                            setCatFlex(original.flexivelSemanal);
-                            setModalCat(true);
-                          }}
-                          className="btn-base btn-sm btn-ghost"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            aria-label={`Editar categoria ${cat.nome}`}
+                            onClick={() => {
+                              setCatEditId(original.id);
+                              setCatNome(original.nome);
+                              setCatBaseStr(centavosParaInput(original.baseMensalCentavos));
+                              setCatMetaStr(centavosParaInput(original.metaTesteCentavos));
+                              setCatDiaVenc(original.diaVencimento?.toString() ?? '');
+                              setCatEssencial(original.essencial);
+                              setCatFlex(original.flexivelSemanal);
+                              setModalCat(true);
+                            }}
+                            className="btn-base btn-sm btn-ghost"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Excluir categoria ${cat.nome}`}
+                            onClick={() =>
+                              void atualizarEstado(
+                                (atual) => excluirCategoriaOrcamento(atual, original.id),
+                                {
+                                  permitirDesfazer: true,
+                                  toast: { tipo: 'info', titulo: `Categoria "${cat.nome}" removida` },
+                                },
+                              )
+                            }
+                            className="btn-base btn-sm btn-ghost"
+                            style={{ color: 'var(--color-danger)' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -641,6 +701,23 @@ export const PlanoPage: React.FC = () => {
                               <CheckCircle2 className="w-3.5 h-3.5" />
                               Pagar usando provisão
                             </button>
+                            <button
+                              type="button"
+                              aria-label={`Excluir provisão ${prov.nome}`}
+                              onClick={() =>
+                                void atualizarEstado(
+                                  (atual) => excluirProvisaoAnual(atual, prov.id),
+                                  {
+                                    permitirDesfazer: true,
+                                    toast: { tipo: 'info', titulo: `Provisão "${prov.nome}" excluída` },
+                                  },
+                                )
+                              }
+                              className="btn-base btn-sm btn-ghost"
+                              style={{ color: 'var(--color-danger)' }}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
                       )}
@@ -690,6 +767,205 @@ export const PlanoPage: React.FC = () => {
             <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
               Para movimentar dinheiro entre sua conta operacional e a reserva sem contar como gasto, use "Transferir entre contas" na aba Calendário.
             </p>
+
+            {/* Safe 30-day reserve capacity & live deposit simulator (Alertas v1.0) */}
+            <div className="surface-subtle p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold">Quanto cabe guardar agora (próximos 30 dias)</p>
+                <strong
+                  className="font-display text-sm tabular-nums"
+                  style={{
+                    color:
+                      capReserva.valorCentavos && capReserva.valorCentavos > 0
+                        ? 'var(--color-success)'
+                        : 'var(--color-warning)',
+                  }}
+                >
+                  {capReserva.valorCentavos !== null ? (
+                    <MoneyText value={capReserva.valorCentavos} />
+                  ) : (
+                    'Conferir pendências'
+                  )}
+                </strong>
+              </div>
+              <MoneyInput
+                label="Simular aporte na reserva (sem alterar saldo)"
+                value={simAporteStr}
+                onChange={(raw, c) => {
+                  setSimAporteStr(raw);
+                  setSimAporteC(c);
+                }}
+              />
+              {alertasAporte.length > 0 ? (
+                <div className="space-y-1.5">
+                  {alertasAporte.map((al) => (
+                    <p
+                      key={al.chave}
+                      className="text-xs leading-snug font-medium"
+                      style={{
+                        color: al.severidade === 'critico' ? 'var(--color-danger)' : 'var(--color-warning)',
+                      }}
+                    >
+                      {mask(al.mensagem)}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                simAporteC !== null &&
+                simAporteC > 0 && (
+                  <p className="text-xs font-medium" style={{ color: 'var(--color-success)' }}>
+                    Este aporte cabe dentro da sua folga projetada para os próximos 30 dias.
+                  </p>
+                )
+              )}
+            </div>
+
+            {/* Reserve Liquidity Positions */}
+            <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
+                  Onde está sua reserva (liquidez)
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPosNome('');
+                    setPosValorStr('');
+                    setPosValorC(null);
+                    setPosResgateDias('0');
+                    setPosCarencia('');
+                    setModalPosicao(true);
+                  }}
+                  className="btn-base btn-sm btn-secondary"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Registrar posição
+                </button>
+              </div>
+              {(estado.posicoesReserva ?? []).length === 0 ? (
+                <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  Opcional: cadastre onde sua reserva está aplicada (ex.: CDB liquidez diária, Tesouro Selic) para o assistente avisar se houver carência ou resgate demorado.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {(estado.posicoesReserva ?? []).map((pos) => (
+                    <div
+                      key={pos.id}
+                      className="surface-subtle px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <strong className="block truncate">{pos.nome}</strong>
+                        <span style={{ color: 'var(--color-text-muted)' }}>
+                          Resgate: {pos.prazoResgateDias === 0 ? 'Imediato (D+0)' : `D+${pos.prazoResgateDias}`}
+                          {pos.carenciaAte ? ` • Carência até ${formatarDataBR(pos.carenciaAte)}` : ''}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <strong className="tabular-nums">
+                          <MoneyText value={pos.valorCentavos} />
+                        </strong>
+                        <button
+                          type="button"
+                          aria-label={`Excluir posição ${pos.nome}`}
+                          onClick={() =>
+                            void atualizarEstado((atual) => excluirPosicaoReserva(atual, pos.id), {
+                              permitirDesfazer: true,
+                              toast: { tipo: 'info', titulo: 'Posição removida' },
+                            })
+                          }
+                          className="btn-base btn-sm btn-ghost"
+                          style={{ color: 'var(--color-danger)', minHeight: '30px', padding: '0 6px' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-3 pt-1">
+                <a
+                  href={FONTES_OFICIAIS.tesouro_resgate.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] underline"
+                  style={{ color: 'var(--color-info)' }}
+                >
+                  Tesouro Direto (resgate) <ExternalLink className="w-3 h-3" />
+                </a>
+                <a
+                  href={FONTES_OFICIAIS.fgc_cobertura.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] underline"
+                  style={{ color: 'var(--color-info)' }}
+                >
+                  Garantia do FGC <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            </div>
+
+            {/* Timed Financial Goals */}
+            <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold uppercase flex items-center gap-1" style={{ color: 'var(--color-text-muted)' }}>
+                  <Target className="w-3.5 h-3.5" /> Metas com prazo
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMfNome('');
+                    setMfAlvoStr('');
+                    setMfAlvoC(null);
+                    setMfAtualStr('0,00');
+                    setMfAtualC(0);
+                    setMfDataAlvo('');
+                    setMfPosicaoId('');
+                    setModalMetaFin(true);
+                  }}
+                  className="btn-base btn-sm btn-secondary"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Nova meta
+                </button>
+              </div>
+              {(estado.metasFinanceiras ?? []).length > 0 && (
+                <div className="space-y-2">
+                  {(estado.metasFinanceiras ?? []).map((meta) => {
+                    const pct =
+                      meta.valorAlvoCentavos > 0
+                        ? Math.min(100, Math.round((meta.valorAtualCentavos / meta.valorAlvoCentavos) * 100))
+                        : 100;
+                    return (
+                      <div key={meta.id} className="surface-subtle p-3 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <strong className="block truncate">{meta.nome}</strong>
+                            <span style={{ color: 'var(--color-text-muted)' }}>
+                              <MoneyText value={meta.valorAtualCentavos} /> de <MoneyText value={meta.valorAlvoCentavos} />
+                              {meta.dataAlvo ? ` • Até ${formatarDataBR(meta.dataAlvo)}` : ''}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`Excluir meta ${meta.nome}`}
+                            onClick={() =>
+                              void atualizarEstado((atual) => excluirMetaFinanceira(atual, meta.id), {
+                                permitirDesfazer: true,
+                                toast: { tipo: 'info', titulo: `Meta "${meta.nome}" excluída` },
+                              })
+                            }
+                            className="btn-base btn-sm btn-ghost"
+                            style={{ color: 'var(--color-danger)', minHeight: '30px', padding: '0 6px' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <ProgressBar percent={pct} label={meta.nome} tone={pct >= 100 ? 'positivo' : 'primary'} />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
             {estado.aportesReserva.length > 0 && (
               <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
                 <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
@@ -750,7 +1026,7 @@ export const PlanoPage: React.FC = () => {
                       <div>
                         <p className="font-semibold text-sm">{serv.descricao}</p>
                         <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                          Bruto {formatBRL(calc.brutoCentavos)} • Custos/tributos {formatBRL(calc.custosTotaisCentavos)} • {serv.horasTotais}h totais
+                          Bruto {formatBRL(calc.brutoCentavos, { privacidade })} • Custos/tributos {formatBRL(calc.custosTotaisCentavos, { privacidade })} • {serv.horasTotais}h totais
                         </p>
                       </div>
                       <Badge
@@ -785,40 +1061,62 @@ export const PlanoPage: React.FC = () => {
                         </span>
                         <strong className="font-display text-base" style={{ color: 'var(--color-primary)' }}>
                           {calc.ganhoPorHoraCentavos !== null
-                            ? `${formatBRL(calc.ganhoPorHoraCentavos)}/h`
+                            ? `${formatBRL(calc.ganhoPorHoraCentavos, { privacidade })}/h`
                             : '—'}
                         </strong>
                       </div>
                     </div>
 
-                    {serv.estado !== 'recebido' && (
+                    <div className="flex items-center gap-2 pt-1">
+                      {serv.estado !== 'recebido' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void atualizarEstado(
+                              (atual) =>
+                                confirmarRecebimentoRendaExtra(
+                                  atual,
+                                  serv.id,
+                                  atual.contas.find((c) => c.incluirNoCaixaOperacional)?.id ??
+                                    atual.contas[0]?.id ??
+                                    'principal',
+                                  atual.dataReferenciaHoje,
+                                ),
+                              {
+                                permitirDesfazer: true,
+                                toast: {
+                                  tipo: 'sucesso',
+                                  titulo: 'Recebimento confirmado no extrato',
+                                  descricao: `${formatBRL(calc.liquidoCentavos)} líquidos creditados na conta principal.`,
+                                },
+                              },
+                            )
+                          }
+                          className="btn-base btn-sm btn-primary flex-1"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          Confirmar recebimento no extrato
+                        </button>
+                      )}
                       <button
                         type="button"
+                        aria-label={`Excluir serviço ${serv.descricao}`}
                         onClick={() =>
                           void atualizarEstado(
-                            (atual) =>
-                              confirmarRecebimentoRendaExtra(
-                                atual,
-                                serv.id,
-                                atual.contas[0]?.id ?? 'principal',
-                                atual.dataReferenciaHoje,
-                              ),
+                            (atual) => excluirServicoRendaExtra(atual, serv.id),
                             {
                               permitirDesfazer: true,
-                              toast: {
-                                tipo: 'sucesso',
-                                titulo: 'Recebimento confirmado no extrato',
-                                descricao: `${formatBRL(calc.liquidoCentavos)} líquidos creditados na conta principal.`,
-                              },
+                              toast: { tipo: 'info', titulo: `Serviço "${serv.descricao}" excluído` },
                             },
                           )
                         }
-                        className="btn-base btn-sm btn-primary w-full"
+                        className="btn-base btn-sm btn-ghost shrink-0"
+                        style={{ color: 'var(--color-danger)' }}
                       >
-                        <CheckCircle2 className="w-4 h-4" />
-                        Confirmar recebimento no extrato
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Excluir
                       </button>
-                    )}
+                    </div>
                   </div>
                 );
               })}
@@ -912,7 +1210,7 @@ export const PlanoPage: React.FC = () => {
                 onChange={(e) => setCatFlex(e.target.checked)}
                 className="w-4 h-4 accent-[var(--color-primary)]"
               />
-              Categoria flexível com sugestão semanal (7 dias)
+              Dividir em meta semanal (desmarque se você paga tudo de uma vez no mês)
             </label>
           </div>
           <div className="flex justify-end gap-2 pt-1">
@@ -1030,7 +1328,10 @@ export const PlanoPage: React.FC = () => {
                   reservadoCentavos: Math.max(0, provGuardC ?? 0),
                   dataVencimento: provVenc || null,
                   mesVencimento: provVenc ? provVenc.slice(0, 7) : null,
-                  contaId: atual.contas[0]?.id ?? 'principal',
+                  contaId:
+                    atual.contas.find((c) => c.incluirNoCaixaOperacional)?.id ??
+                    atual.contas[0]?.id ??
+                    'principal',
                   categoriaId: null,
                   ativa: true,
                 }),
@@ -1235,6 +1536,204 @@ export const PlanoPage: React.FC = () => {
             </button>
             <button type="submit" className="btn-base btn-primary">
               Salvar serviço
+            </button>
+          </div>
+        </form>
+      </Modal>
+      {/* Modal: Register Reserve Liquidity Position */}
+      <Modal
+        open={modalPosicao}
+        onClose={() => setModalPosicao(false)}
+        title="Registrar onde está sua reserva"
+        subtitle="Informe o prazo de resgate e eventual carência para o assistente avisar se a liquidez está adequada."
+        maxWidth="sm"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!posNome.trim() || !posValorC || posValorC <= 0) return;
+            await atualizarEstado(
+              (atual) =>
+                adicionarPosicaoReserva(atual, {
+                  nome: posNome.trim(),
+                  tipo: posNome.toLowerCase().includes('tesouro')
+                    ? 'tesouro_selic'
+                    : posNome.toLowerCase().includes('poup')
+                      ? 'poupanca'
+                      : 'cdb_liquidez_diaria',
+                  valorCentavos: posValorC,
+                  prazoResgateDias: Math.max(0, Number(posResgateDias) || 0),
+                  carenciaAte: posCarencia || null,
+                  dataVencimento: null,
+                  elegivelFGC: !posNome.toLowerCase().includes('tesouro'),
+                  observacao: null,
+                }),
+              { toast: { tipo: 'sucesso', titulo: 'Posição da reserva registrada' } },
+            );
+            setModalPosicao(false);
+          }}
+          className="space-y-3.5"
+        >
+          <div>
+            <label htmlFor="pos-nome" className="block text-sm font-medium mb-1">
+              Nome da aplicação
+            </label>
+            <input
+              id="pos-nome"
+              type="text"
+              value={posNome}
+              onChange={(e) => setPosNome(e.target.value)}
+              placeholder="Ex.: CDB liquidez diária ou Tesouro Selic"
+              className="input-field"
+              required
+            />
+          </div>
+          <MoneyInput
+            label="Valor aplicado"
+            value={posValorStr}
+            onChange={(raw, c) => {
+              setPosValorStr(raw);
+              setPosValorC(c);
+            }}
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="pos-dias" className="block text-xs font-semibold mb-1">
+                Prazo de resgate (dias úteis)
+              </label>
+              <input
+                id="pos-dias"
+                type="number"
+                min={0}
+                value={posResgateDias}
+                onChange={(e) => setPosResgateDias(e.target.value)}
+                className="input-field"
+              />
+            </div>
+            <div>
+              <label htmlFor="pos-car" className="block text-xs font-semibold mb-1">
+                Carência até (opcional)
+              </label>
+              <input
+                id="pos-car"
+                type="date"
+                value={posCarencia}
+                onChange={(e) => setPosCarencia(e.target.value)}
+                className="input-field"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={() => setModalPosicao(false)} className="btn-base btn-secondary">
+              Cancelar
+            </button>
+            <button type="submit" className="btn-base btn-primary">
+              Salvar posição
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Register Timed Financial Goal */}
+      <Modal
+        open={modalMetaFin}
+        onClose={() => setModalMetaFin(false)}
+        title="Nova meta financeira com prazo"
+        subtitle="O assistente avisa se o prazo pedir mais do que cabe por mês ou se a aplicação escolhida vencer depois da meta."
+        maxWidth="sm"
+      >
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!mfNome.trim() || !mfAlvoC || mfAlvoC <= 0) return;
+            await atualizarEstado(
+              (atual) =>
+                adicionarMetaFinanceira(atual, {
+                  nome: mfNome.trim(),
+                  valorAlvoCentavos: mfAlvoC,
+                  valorAtualCentavos: Math.max(0, mfAtualC ?? 0),
+                  dataAlvo: mfDataAlvo || null,
+                  posicaoVinculadaId: mfPosicaoId || null,
+                  finalidade: 'curto_prazo',
+                }),
+              { toast: { tipo: 'sucesso', titulo: 'Meta financeira adicionada' } },
+            );
+            setModalMetaFin(false);
+          }}
+          className="space-y-3.5"
+        >
+          <div>
+            <label htmlFor="mf-nome" className="block text-sm font-medium mb-1">
+              Objetivo
+            </label>
+            <input
+              id="mf-nome"
+              type="text"
+              value={mfNome}
+              onChange={(e) => setMfNome(e.target.value)}
+              placeholder="Ex.: Viagem, revisão do carro, curso"
+              className="input-field"
+              required
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <MoneyInput
+              label="Valor da meta"
+              value={mfAlvoStr}
+              onChange={(raw, c) => {
+                setMfAlvoStr(raw);
+                setMfAlvoC(c);
+              }}
+            />
+            <MoneyInput
+              label="Já acumulado"
+              value={mfAtualStr}
+              onChange={(raw, c) => {
+                setMfAtualStr(raw);
+                setMfAtualC(c);
+              }}
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="mf-data" className="block text-xs font-semibold mb-1">
+                Data-alvo (opcional)
+              </label>
+              <input
+                id="mf-data"
+                type="date"
+                value={mfDataAlvo}
+                onChange={(e) => setMfDataAlvo(e.target.value)}
+                className="input-field"
+              />
+            </div>
+            {(estado.posicoesReserva ?? []).length > 0 && (
+              <div>
+                <label htmlFor="mf-pos" className="block text-xs font-semibold mb-1">
+                  Aplicação vinculada
+                </label>
+                <select
+                  id="mf-pos"
+                  value={mfPosicaoId}
+                  onChange={(e) => setMfPosicaoId(e.target.value)}
+                  className="input-field text-sm"
+                >
+                  <option value="">Nenhuma</option>
+                  {(estado.posicoesReserva ?? []).map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" onClick={() => setModalMetaFin(false)} className="btn-base btn-secondary">
+              Cancelar
+            </button>
+            <button type="submit" className="btn-base btn-primary">
+              Salvar meta
             </button>
           </div>
         </form>

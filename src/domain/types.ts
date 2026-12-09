@@ -244,6 +244,8 @@ export interface MovimentoCaixa {
   /** Month whose budget this item finances or belongs to (e.g., Dec 29 salary -> 2031-01) */
   mesFinanciado: Competencia;
   essencial?: boolean;
+  /** True for 13th salary, bonuses, or extraordinary inflows that trigger distribution guidance */
+  extraordinaria?: boolean;
   transferenciaVinculoId?: string | null;
   faturaVinculo?: { cartaoId: string; mesVencimento: Competencia; pagamentoId: string } | null;
   provisaoId?: string | null;
@@ -266,6 +268,8 @@ export interface RecorrenciaCartao {
   /** When a grouped subscription is broken down into individual services */
   substituidaPorDetalhes: boolean;
   agrupamentoPaiId: string | null;
+  poucoUsada?: boolean;
+  sobreposicaoConfirmada?: boolean;
   /** Month-specific confirmed values or confirmation for 'a_confirmar' candidates */
   ajustesPorMes: Record<
     Competencia,
@@ -335,6 +339,10 @@ export interface FaturaCartao {
   dataVencimentoEfetiva: DataCivil | null;
   encargosParcialPendentes: boolean;
   divergenciaConciliada: boolean;
+  /** Confirmed active revolving credit by card issuer */
+  rotativoAtivo?: boolean;
+  /** Updated balance informed by card issuer for overdue/revolving payoff */
+  totalAtualizadoCredorCentavos?: Centavos | null;
 }
 
 export interface PagamentoFatura {
@@ -449,6 +457,51 @@ export interface EmprestimoConsignado extends ArquivoInicialConsignado {
   propostas: PropostaEmprestimo[];
 }
 
+export interface ParametrosAlertas {
+  diasFaturaProxima: number; // default 3
+  diasJanelaParcial: number; // default 7
+  diasParcelaFim: number; // default 30
+  diasProvisaoProxima: number; // default 90
+  percentualEnvelopeAtencao: number; // default 80
+  pisoHoraRendaExtraCentavos: Centavos; // default 3000 (R$ 30/h)
+}
+
+export interface PosicaoReserva {
+  id: string;
+  nome: string;
+  tipo: 'tesouro_selic' | 'cdb_liquidez_diaria' | 'poupanca' | 'outro';
+  valorCentavos: Centavos;
+  /** Immediate liquidity (0 days) vs redemption settlement delay in days */
+  prazoResgateDias: number;
+  /** Optional lockup / maturity date before which redemption is blocked or penalized */
+  carenciaAte: DataCivil | null;
+  dataVencimento: DataCivil | null;
+  elegivelFGC: boolean | null;
+  observacao: string | null;
+}
+
+export interface MetaFinanceira {
+  id: string;
+  nome: string;
+  valorAlvoCentavos: Centavos;
+  valorAtualCentavos: Centavos;
+  dataAlvo: DataCivil | null;
+  posicaoVinculadaId: string | null;
+  finalidade: 'emergencia' | 'curto_prazo' | 'medio_prazo' | 'longo_prazo';
+}
+
+export interface EstadoAlertaPersistido {
+  chave: string;
+  status: 'ativo' | 'adiado' | 'dispensado' | 'encerrado';
+  adiadoAte: DataCivil | null;
+  vistoEm: string | null;
+  notificadoEm: string | null;
+  /** Snapshot used to detect material worsening for early reactivation */
+  ultimaGravidade: number;
+  ultimaDataCritica: DataCivil | null;
+  ultimoValorImpactoCentavos: Centavos;
+}
+
 export interface ConfiguracaoPlanejamento {
   metasDeCorteAtivas: boolean;
   provisaoTesteMensalCentavos: Centavos;
@@ -459,6 +512,7 @@ export interface ConfiguracaoPlanejamento {
   valorExtraAmortizacaoCentavos: Centavos;
   modoRecuperacaoAtivo: boolean;
   hipoteseFaturaNoCalendario: 'prudente' | 'minima';
+  parametrosAlertas?: ParametrosAlertas;
 }
 
 export interface RegistroRevisaoSemanal {
@@ -479,6 +533,7 @@ export interface PreferenciasUsuario {
   modoPrivacidade: boolean;
   lembreteSemanalDia: number; // 0=Dom ... 6=Sab
   lembreteSemanalHora: string; // "09:00"
+  notificacoesNavegadorAtivas?: boolean;
 }
 
 export interface MetadadosImportacao {
@@ -516,6 +571,9 @@ export interface EstadoApp {
   planejamento: ConfiguracaoPlanejamento;
   revisoesSemanais: RegistroRevisaoSemanal[];
   preferencias: PreferenciasUsuario;
+  posicoesReserva?: PosicaoReserva[];
+  metasFinanceiras?: MetaFinanceira[];
+  alertasEstado?: Record<string, EstadoAlertaPersistido>;
 }
 
 export interface BackupCompleto {

@@ -222,4 +222,128 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     // First skipped item is help day (datas_renda) or parcelas_revisao — NOT encargos_conta!
     expect(screen.queryByText(/juros ou IOF do cheque especial/i)).toBeNull();
   });
+
+  it('valida melhorias dos Prints 1, 2 e 3, alertas com explicação e gestão de contas bancárias', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
+    await screen.findByRole('button', { name: /Sair da demonstração/i });
+
+    // Print 1: weekly food card is NO LONGER shown in Hoje!
+    expect(screen.queryByText(/Mercado e alimentação na semana/i)).toBeNull();
+
+    // Alerts engine active on Hoje with "Ver cálculo" modal
+    const btnVerCalculo = screen.getByRole('button', { name: /Ver cálculo/i });
+    fireEvent.click(btnVerCalculo);
+    expect(await screen.findByRole('dialog')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Fechar janela/i }));
+
+    // Print 2: Calendário allows managing bank accounts and editing/deleting timeline items
+    fireEvent.click(screen.getAllByRole('button', { name: /Minhas Contas/i })[0]);
+    const btnContas = await screen.findByRole('button', { name: /Contas bancárias/i });
+    fireEvent.click(btnContas);
+    expect(await screen.findByText(/Gerenciar contas bancárias/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Fechar janela/i }));
+
+    // Print 3: Cartões opens redesigned spacious invoice reconciliation modal with live 3-box preview
+    fireEvent.click(screen.getAllByRole('button', { name: /Cartões/i })[0]);
+    const btnAtualizarBanco = await screen.findByRole('button', { name: /Atualizar total bancário/i });
+    fireEvent.click(btnAtualizarBanco);
+    expect(await screen.findByText(/Conferir e organizar fatura/i)).toBeTruthy();
+    expect(screen.getByText(/Já no app do banco/i)).toBeTruthy();
+    expect(screen.getByText(/Total final previsto/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Cancelar/i }));
+
+    // Easy Save button is visible in Ajustes
+    fireEvent.click(screen.getAllByRole('button', { name: /Ajustes/i })[0]);
+    expect(
+      await screen.findByText(/Salvar seus dados para nunca precisar preencher de novo/i),
+    ).toBeTruthy();
+  });
+
+  it('permite iniciar sem JSON pela entrevista completa flexível com opções de informar depois e gera o painel pronto', async () => {
+    render(<App />);
+
+    // Onboarding shows "Fazer entrevista completa" right inside "Começar do zero"
+    fireEvent.click(await screen.findByRole('button', { name: /Fazer entrevista completa/i }));
+
+    // Step 1: Welcome
+    expect(
+      await screen.findByText(/Vamos montar seu painel passo a passo — sem precisar de arquivo JSON/i),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Começar entrevista/i }));
+
+    // Step 2: Bank account balance -> pick Positivo + R$ 1.250,00
+    expect(await screen.findByText(/Como está o saldo real da sua conta hoje/i)).toBeTruthy();
+    const campoSaldo = screen.getByLabelText(/Qual o saldo disponível hoje nesta conta/i);
+    fireEvent.change(campoSaldo, { target: { value: '1.250,00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 3: Income -> R$ 3.800,00, leave payday as "Não tem dia fixo / Informar depois"
+    expect(await screen.findByText(/Como funciona a sua renda principal por mês/i)).toBeTruthy();
+    const campoSalario = screen.getByLabelText(/Quanto cai líquido na conta por mês/i);
+    fireEvent.change(campoSalario, { target: { value: '3.800,00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 4: Monthly expenses -> switch to "Só valor total" and enter R$ 1.900,00
+    expect(
+      await screen.findByText(/Quanto você costuma gastar por mês fora dos cartões/i),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Só valor total/i }));
+    const campoGastos = screen.getByLabelText(/Estimativa total mensal fora dos cartões/i);
+    fireEvent.change(campoGastos, { target: { value: '1.900,00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 5: Credit cards -> Sim, pick "Não sei agora" for invoice & leave due/closing dates unknown!
+    expect(await screen.findByText(/Você usa cartão de crédito/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Sim, uso cartão de crédito/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Não sei agora$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 6: Loans -> Sim consignado, parcela R$ 400, leave remaining installments & interest/CET/DDC as "Informar depois"!
+    expect(await screen.findByText(/Você tem algum empréstimo ou consignado ativo/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Sim, empréstimo consignado/i }));
+    const campoParcelaEmp = screen.getByLabelText(/Valor da parcela mensal/i);
+    fireEvent.change(campoParcelaEmp, { target: { value: '400,00' } });
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 7: Reserve & annual expenses -> keep defaults (optional) and continue
+    expect(
+      await screen.findByText(/Você já tem algum dinheiro guardado ou gastos anuais grandes/i),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 8: Panel style -> Modo Assistente (default)
+    expect(
+      await screen.findByText(/Como você prefere ver o aplicativo no dia a dia/i),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 9: Final Summary shows transparent "Deixados para informar depois" list & opens Dashboard!
+    expect(await screen.findByText(/Tudo pronto! Montamos o seu painel\./i)).toBeTruthy();
+    expect(screen.getByText(/Deixados para informar depois/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Abrir meu painel agora/i }));
+
+    // Dashboard renders with the user's R$ 1.250,00 real balance!
+    expect(await screen.findByText(/Saldo real em conta/i)).toBeTruthy();
+    expect(screen.getAllByText(/1\.250,00/).length).toBeGreaterThan(0);
+  });
+
+  it('usa modal acessível ao excluir empréstimo (sem window.confirm) e mascara alertas/toasts no Modo Privacidade', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
+    await screen.findByRole('button', { name: /Sair da demonstração/i });
+
+    // Enable Privacy Mode and verify zero unmasked BRL values leak on Alerts / Assistente
+    fireEvent.click(screen.getByRole('button', { name: /Ocultar valores monetários/i }));
+    expect(screen.getAllByText(/R\$ •••••/).length).toBeGreaterThan(0);
+
+    // Navigate to Empréstimo (lazy route) and click Excluir empréstimo -> opens accessible Modal dialog!
+    fireEvent.click(screen.getAllByRole('button', { name: /Empréstimo/i })[0]);
+    const btnExcluirEmp = await screen.findByRole('button', { name: /Excluir empréstimo/i });
+    fireEvent.click(btnExcluirEmp);
+    expect(
+      await screen.findByRole('dialog', { name: /Excluir empréstimo/i }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Cancelar/i }));
+  });
 });

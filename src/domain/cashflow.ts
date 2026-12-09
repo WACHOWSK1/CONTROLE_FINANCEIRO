@@ -553,7 +553,7 @@ export function calcularProjecaoMultiMeses(
 } {
   const virada = calcularVirada(estado);
   const inicio = virada.primeiroMesFinanciado;
-  const comps = listarCompetencias(inicio, Math.max(1, Math.min(12, quantidadeMeses)));
+  const comps = listarCompetencias(inicio, Math.max(1, Math.min(24, quantidadeMeses)));
 
   const meses: ResumoPrevisaoMensal[] = [];
   let acumulado = virada.caixaTransicaoCentavos;
@@ -727,11 +727,16 @@ export function calcularQuantoCabeGastarHoje(
     }
   }
 
-  // 2. Card invoices falling in horizon (or missing due date)
+  // 2. Card invoices falling in horizon (or missing due date) — walk every month between compHoje and compFim
   const compHoje = extrairCompetencia(dataHoje);
   const compFim = extrairCompetencia(dataFimHorizonte);
-  const compsNoHorizonte =
-    compHoje === compFim ? [compHoje] : [compHoje, compFim];
+  const compsNoHorizonte: Competencia[] = [];
+  let cursorComp = compHoje;
+  for (let i = 0; i < 12; i++) {
+    compsNoHorizonte.push(cursorComp);
+    if (compararCompetencias(cursorComp, compFim) >= 0) break;
+    cursorComp = adicionarMeses(cursorComp, 1);
+  }
 
   for (const cartao of estado.cartoes) {
     if (cartao.diaVencimento === null) {
@@ -1135,7 +1140,7 @@ export function simularCompraCabeComprar(
     (Number(ultimoMesCompra.slice(0, 4)) - Number(inicioProjecao.slice(0, 4))) * 12 +
     (Number(ultimoMesCompra.slice(5, 7)) - Number(inicioProjecao.slice(5, 7))) +
     1;
-  const totalMesesProj = Math.max(6, Math.min(12, distanciaFim));
+  const totalMesesProj = Math.max(6, Math.min(24, distanciaFim));
 
   const antes = calcularProjecaoMultiMeses(estado, totalMesesProj, opcoesCenario);
 

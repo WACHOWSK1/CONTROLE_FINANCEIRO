@@ -5,14 +5,18 @@ import type {
   Centavos,
   Competencia,
   CompraCartao,
+  Conta,
   DataCivil,
   EmprestimoConsignado,
+  EstadoAlertaPersistido,
   EstadoApp,
   EstadoCobertura,
   HistoricoDDC,
+  MetaFinanceira,
   MovimentoCaixa,
   PagamentoFatura,
   ParcelaCompra,
+  PosicaoReserva,
   PropostaEmprestimo,
   ProvisaoAnual,
   RecorrenciaCartao,
@@ -53,6 +57,7 @@ export interface ParamsMovimentoRapido {
   data: DataCivil;
   mesFinanciado?: Competencia;
   essencial?: boolean;
+  extraordinaria?: boolean;
   nota?: string | null;
   idempotencyKey?: string;
 }
@@ -88,6 +93,7 @@ export function registrarMovimentoCaixa(
     dataPagamento: params.data,
     mesFinanciado: mesFin,
     essencial: params.essencial ?? false,
+    extraordinaria: params.extraordinaria ?? false,
     idempotencyKey: params.idempotencyKey ?? null,
     nota: params.nota ?? null,
     criadoEm: new Date().toISOString(),
@@ -449,9 +455,11 @@ export function pagarFaturaCartao(
     return { estado, pagamentoId: '', duplicado: false };
   }
 
-  const existente = cartao.pagamentos.find(
-    (p) => p.idempotencyKey === params.idempotencyKey && !p.cancelado,
-  );
+  const existente = params.idempotencyKey
+    ? cartao.pagamentos.find(
+        (p) => p.idempotencyKey === params.idempotencyKey && !p.cancelado,
+      )
+    : undefined;
   if (existente) {
     return { estado, pagamentoId: existente.id, duplicado: true };
   }
@@ -1366,6 +1374,459 @@ export function removerPropostaConsignado(estado: EstadoApp, propostaId: string)
     consignado: {
       ...estado.consignado,
       propostas: estado.consignado.propostas.filter((p) => p.id !== propostaId),
+    },
+  });
+}
+
+// ============================================================================
+// Complete CRUD Actions: Edit/Delete Movements, Accounts, Cards, Items, Goals & Alerts
+// ============================================================================
+
+export function editarMovimentoCaixa(
+  estado: EstadoApp,
+  movimentoId: string,
+  dados: {
+    descricao: string;
+    valorCentavos: Centavos;
+    data: DataCivil | null;
+    essencial?: boolean;
+    extraordinaria?: boolean;
+  },
+): EstadoApp {
+  const mov = estado.movimentos.find((m) => m.id === movimentoId);
+  if (!mov || dados.valorCentavos < 0) return estado;
+
+  let cartoes = estado.cartoes;
+  if (mov.faturaVinculo && dados.data) {
+    const { cartaoId, pagamentoId } = mov.faturaVinculo;
+    cartoes = estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? {
+            ...c,
+            pagamentos: c.pagamentos.map((p) =>
+              p.id === pagamentoId
+                ? { ...p, dataPagamento: dados.data!, valorCentavos: dados.valorCentavos }
+                : p,
+            ),
+          }
+        : c,
+    );
+  }
+
+  return avancarRevisao({
+    ...estado,
+    cartoes,
+    movimentos: estado.movimentos.map((m) => {
+      if (m.id !== movimentoId) return m;
+      const confirmado = m.estado === 'confirmado';
+      return {
+        ...m,
+        descricao: dados.descricao.trim() || m.descricao,
+        valorPrevistoCentavos: confirmado ? m.valorPrevistoCentavos : dados.valorCentavos,
+        valorRealizadoCentavos: confirmado ? dados.valorCentavos : m.valorRealizadoCentavos,
+        desvioCentavos: confirmado ? dados.valorCentavos - m.valorPrevistoCentavos : 0,
+        dataOcorrencia: dados.data,
+        dataVencimento: dados.data,
+        dataPagamento: confirmado ? (dados.data ?? m.dataPagamento) : null,
+        essencial: dados.essencial !== undefined ? dados.essencial : m.essencial,
+        extraordinaria:
+          dados.extraordinaria !== undefined ? dados.extraordinaria : m.extraordinaria,
+        editadoManual: true,
+      };
+    }),
+  });
+}
+
+export function adicionarContaBancaria(
+  estado: EstadoApp,
+  dados: {
+    nome: string;
+    tipo: Conta['tipo'];
+    saldoInicialSemLimiteCentavos: Centavos;
+    incluirNoCaixaOperacional: boolean;
+    encargosPendentesCentavos: Centavos | null;
+  },
+): EstadoApp {
+  const nova: Conta = {
+    id: gerarId('conta'),
+    nome: dados.nome.trim() || 'Nova conta',
+    tipo: dados.tipo,
+    saldoInicialSemLimiteCentavos: dados.saldoInicialSemLimiteCentavos,
+    dataBaseSaldo: estado.dataReferenciaHoje,
+    incluirNoCaixaOperacional: dados.incluirNoCaixaOperacional,
+    encargosPendentesCentavos: dados.encargosPendentesCentavos,
+    encargosPendentesData: null,
+  };
+  return avancarRevisao({
+    ...estado,
+    contas: [...estado.contas, nova],
+  });
+}
+
+export function editarContaBancaria(
+  estado: EstadoApp,
+  contaId: string,
+  dados: {
+    nome: string;
+    saldoInicialSemLimiteCentavos: Centavos;
+    incluirNoCaixaOperacional: boolean;
+    encargosPendentesCentavos: Centavos | null;
+  },
+): EstadoApp {
+  const alvo = estado.contas.find((c) => c.id === contaId);
+  if (!alvo) return estado;
+  const qtdOperacionais = estado.contas.filter((c) => c.incluirNoCaixaOperacional).length;
+  // Never allow demoting the sole operational account so daily cashflow stays valid
+  const incluirFinal =
+    alvo.incluirNoCaixaOperacional && qtdOperacionais <= 1 ? true : dados.incluirNoCaixaOperacional;
+
+  return avancarRevisao({
+    ...estado,
+    contas: estado.contas.map((c) =>
+      c.id === contaId
+        ? {
+            ...c,
+            nome: dados.nome.trim() || c.nome,
+            tipo: incluirFinal ? (c.tipo === 'reserva' ? 'corrente' : c.tipo) : 'reserva',
+            saldoInicialSemLimiteCentavos: dados.saldoInicialSemLimiteCentavos,
+            incluirNoCaixaOperacional: incluirFinal,
+            encargosPendentesCentavos: dados.encargosPendentesCentavos,
+          }
+        : c,
+    ),
+  });
+}
+
+export function excluirContaBancaria(estado: EstadoApp, contaId: string): EstadoApp {
+  if (estado.contas.length <= 1) return estado;
+  const alvo = estado.contas.find((c) => c.id === contaId);
+  if (!alvo) return estado;
+  const qtdOperacionais = estado.contas.filter((c) => c.incluirNoCaixaOperacional).length;
+  // Protect the last operational checking account from deletion
+  if (alvo.incluirNoCaixaOperacional && qtdOperacionais <= 1) return estado;
+
+  const restantes = estado.contas.filter((c) => c.id !== contaId);
+  const contaFallbackId =
+    restantes.find((c) => c.incluirNoCaixaOperacional)?.id ?? restantes[0].id;
+
+  // Cancel card invoice payments whose movements belonged to the removed account
+  const movsRemovidos = estado.movimentos.filter((m) => m.contaId === contaId);
+  const pagamentosCancelados = new Set(
+    movsRemovidos.filter((m) => m.faturaVinculo).map((m) => m.faturaVinculo!.pagamentoId),
+  );
+  const vinculosTransfRemovidos = new Set(
+    movsRemovidos
+      .map((m) => m.transferenciaVinculoId)
+      .filter((v): v is string => Boolean(v)),
+  );
+
+  const cartoes =
+    pagamentosCancelados.size > 0
+      ? estado.cartoes.map((c) => ({
+          ...c,
+          pagamentos: c.pagamentos.map((p) =>
+            pagamentosCancelados.has(p.id) ? { ...p, cancelado: true } : p,
+          ),
+        }))
+      : estado.cartoes;
+
+  return avancarRevisao({
+    ...estado,
+    contas: restantes,
+    cartoes,
+    provisoes: estado.provisoes.map((p) =>
+      p.contaId === contaId ? { ...p, contaId: contaFallbackId } : p,
+    ),
+    movimentos: estado.movimentos.filter(
+      (m) =>
+        m.contaId !== contaId &&
+        !(m.transferenciaVinculoId && vinculosTransfRemovidos.has(m.transferenciaVinculoId)),
+    ),
+  });
+}
+
+export function excluirCartaoCredito(estado: EstadoApp, cartaoId: string): EstadoApp {
+  const restantes = estado.cartoes.filter((c) => c.id !== cartaoId);
+  if (restantes.length === estado.cartoes.length) return estado;
+  return avancarRevisao({
+    ...estado,
+    cartoes: restantes,
+    // Keep historical bank statement entries intact, just detach deleted card reference
+    movimentos: estado.movimentos.map((m) =>
+      m.faturaVinculo?.cartaoId === cartaoId ? { ...m, faturaVinculo: null } : m,
+    ),
+    preferencias: {
+      ...estado.preferencias,
+      ultimoCartaoId:
+        estado.preferencias.ultimoCartaoId === cartaoId
+          ? (restantes[0]?.id ?? null)
+          : estado.preferencias.ultimoCartaoId,
+    },
+  });
+}
+
+export function excluirRecorrenciaCartao(
+  estado: EstadoApp,
+  cartaoId: string,
+  recorrenciaId: string,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? {
+            ...c,
+            recorrenciasMensais: c.recorrenciasMensais.filter((r) => r.id !== recorrenciaId),
+            coberturaPorFatura: c.coberturaPorFatura.filter(
+              (cf) => cf.idRecorrencia !== recorrenciaId,
+            ),
+          }
+        : c,
+    ),
+  });
+}
+
+export function alternarSinalizacaoRecorrencia(
+  estado: EstadoApp,
+  cartaoId: string,
+  recorrenciaId: string,
+  campo: 'poucoUsada' | 'sobreposicaoConfirmada',
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? {
+            ...c,
+            recorrenciasMensais: c.recorrenciasMensais.map((r) =>
+              r.id === recorrenciaId ? { ...r, [campo]: !r[campo], editadoManual: true } : r,
+            ),
+          }
+        : c,
+    ),
+  });
+}
+
+export function editarParcelamentoObservado(
+  estado: EstadoApp,
+  cartaoId: string,
+  parcelamentoId: string,
+  dados: {
+    estabelecimento: string;
+    valorParcelaCentavos: Centavos;
+    quantidadeOriginal?: number | null;
+  },
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? {
+            ...c,
+            parcelamentosObservados: c.parcelamentosObservados.map((p) =>
+              p.id === parcelamentoId
+                ? {
+                    ...p,
+                    estabelecimento: dados.estabelecimento.trim() || p.estabelecimento,
+                    valorParcelaCentavos: dados.valorParcelaCentavos,
+                    quantidadeOriginal:
+                      dados.quantidadeOriginal !== undefined
+                        ? dados.quantidadeOriginal
+                        : p.quantidadeOriginal,
+                    editadoManual: true,
+                  }
+                : p,
+            ),
+          }
+        : c,
+    ),
+  });
+}
+
+export function excluirParcelamentoObservado(
+  estado: EstadoApp,
+  cartaoId: string,
+  parcelamentoId: string,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? {
+            ...c,
+            parcelamentosObservados: c.parcelamentosObservados.filter(
+              (p) => p.id !== parcelamentoId,
+            ),
+          }
+        : c,
+    ),
+  });
+}
+
+export function editarCompraCartao(
+  estado: EstadoApp,
+  cartaoId: string,
+  compraId: string,
+  dados: { descricao: string; valorTotalCentavos: Centavos },
+): EstadoApp {
+  if (dados.valorTotalCentavos <= 0) return estado;
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) => {
+      if (c.id !== cartaoId) return c;
+      return {
+        ...c,
+        compras: c.compras.map((comp) => {
+          if (comp.id !== compraId) return comp;
+          const novosValores = distribuirParcelas(
+            Math.abs(dados.valorTotalCentavos),
+            Math.max(1, comp.quantidadeParcelas),
+          );
+          return {
+            ...comp,
+            descricao: dados.descricao.trim() || comp.descricao,
+            valorTotalCentavos: Math.abs(dados.valorTotalCentavos),
+            parcelas: comp.parcelas.map((p, idx) => ({
+              ...p,
+              valorCentavos: novosValores[idx] ?? p.valorCentavos,
+            })),
+          };
+        }),
+      };
+    }),
+  });
+}
+
+export function excluirCompraCartao(
+  estado: EstadoApp,
+  cartaoId: string,
+  compraId: string,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) =>
+      c.id === cartaoId
+        ? { ...c, compras: c.compras.filter((comp) => comp.id !== compraId) }
+        : c,
+    ),
+  });
+}
+
+export function excluirCategoriaOrcamento(estado: EstadoApp, categoriaId: string): EstadoApp {
+  const restantes = estado.categorias.filter((c) => c.id !== categoriaId);
+  return avancarRevisao({
+    ...estado,
+    categorias: restantes,
+    movimentos: estado.movimentos.map((m) =>
+      m.categoriaId === categoriaId ? { ...m, categoriaId: null } : m,
+    ),
+    provisoes: estado.provisoes.map((p) =>
+      p.categoriaId === categoriaId ? { ...p, categoriaId: null } : p,
+    ),
+    preferencias: {
+      ...estado.preferencias,
+      ultimaCategoriaId:
+        estado.preferencias.ultimaCategoriaId === categoriaId
+          ? (restantes[0]?.id ?? null)
+          : estado.preferencias.ultimaCategoriaId,
+    },
+  });
+}
+
+export function excluirProvisaoAnual(estado: EstadoApp, provisaoId: string): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    provisoes: estado.provisoes.filter((p) => p.id !== provisaoId),
+    movimentos: estado.movimentos.map((m) =>
+      m.provisaoId === provisaoId ? { ...m, provisaoId: null } : m,
+    ),
+  });
+}
+
+export function excluirServicoRendaExtra(estado: EstadoApp, servicoId: string): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    rendasExtras: estado.rendasExtras.filter((s) => s.id !== servicoId),
+    movimentos: estado.movimentos.map((m) =>
+      m.rendaExtraId === servicoId ? { ...m, rendaExtraId: null } : m,
+    ),
+  });
+}
+
+export function excluirConsignado(estado: EstadoApp): EstadoApp {
+  if (!estado.consignado) return estado;
+  return avancarRevisao({
+    ...estado,
+    consignado: null,
+  });
+}
+
+export function removerDDC(estado: EstadoApp, ddcId: string): EstadoApp {
+  if (!estado.consignado) return estado;
+  const restantes = estado.consignado.ddcs.filter((d) => d.id !== ddcId);
+  const ultimo = restantes[0] ?? null;
+  return avancarRevisao({
+    ...estado,
+    consignado: {
+      ...estado.consignado,
+      ddcs: restantes,
+      saldoQuitacaoCentavos: ultimo?.saldoQuitacaoCentavos ?? null,
+      prazoRestanteMeses: ultimo?.prazoRestanteMeses ?? null,
+      dataBaseDDC: ultimo?.dataBase ?? null,
+      sistemaAmortizacao: ultimo?.sistemaAmortizacao ?? null,
+    },
+  });
+}
+
+export function adicionarPosicaoReserva(
+  estado: EstadoApp,
+  dados: Omit<PosicaoReserva, 'id'>,
+): EstadoApp {
+  const nova: PosicaoReserva = { ...dados, id: gerarId('posres') };
+  return avancarRevisao({
+    ...estado,
+    posicoesReserva: [nova, ...(estado.posicoesReserva ?? [])],
+  });
+}
+
+export function excluirPosicaoReserva(estado: EstadoApp, posicaoId: string): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    posicoesReserva: (estado.posicoesReserva ?? []).filter((p) => p.id !== posicaoId),
+    metasFinanceiras: (estado.metasFinanceiras ?? []).map((m) =>
+      m.posicaoVinculadaId === posicaoId ? { ...m, posicaoVinculadaId: null } : m,
+    ),
+  });
+}
+
+export function adicionarMetaFinanceira(
+  estado: EstadoApp,
+  dados: Omit<MetaFinanceira, 'id'>,
+): EstadoApp {
+  const nova: MetaFinanceira = { ...dados, id: gerarId('meta') };
+  return avancarRevisao({
+    ...estado,
+    metasFinanceiras: [nova, ...(estado.metasFinanceiras ?? [])],
+  });
+}
+
+export function excluirMetaFinanceira(estado: EstadoApp, metaId: string): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    metasFinanceiras: (estado.metasFinanceiras ?? []).filter((m) => m.id !== metaId),
+  });
+}
+
+export function atualizarEstadoAlerta(
+  estado: EstadoApp,
+  chave: string,
+  patch: Omit<EstadoAlertaPersistido, 'chave'>,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    alertasEstado: {
+      ...(estado.alertasEstado ?? {}),
+      [chave]: { ...patch, chave },
     },
   });
 }

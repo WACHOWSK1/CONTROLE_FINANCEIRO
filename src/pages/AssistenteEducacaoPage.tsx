@@ -13,6 +13,7 @@ import {
 } from '../domain/assistant';
 import { calcularProjecaoMultiMeses, calcularSaldosContas } from '../domain/cashflow';
 import { formatarCompetenciaBR } from '../domain/date';
+import { mascararTextoSePrivado } from '../domain/money';
 import { Badge, Card, MoneyText } from '../components/ui/Primitives';
 import { AssistantPageGuide } from '../components/ui/AssistantPageGuide';
 
@@ -23,8 +24,10 @@ export const AssistenteEducacaoPage: React.FC = () => {
     setRota,
     setModalRevisaoAberto,
     abrirEntrevistaGuiada,
+    privacidade,
   } = useApp();
   const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
+  const mask = (t: string) => mascararTextoSePrivado(t, privacidade);
   const [aba, setAba] = useState<'assistente' | 'educacao' | 'relatorio'>('assistente');
   const [termoAberto, setTermoAberto] = useState<string | null>(GLOSSARIO_FINANCEIRO[0].id);
 
@@ -134,14 +137,14 @@ export const AssistenteEducacaoPage: React.FC = () => {
                       <p className="text-[11px] font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
                         1. O que está acontecendo
                       </p>
-                      <p className="mt-1 font-medium">{ori.oQueEstaAcontecendo}</p>
+                      <p className="mt-1 font-medium">{mask(ori.oQueEstaAcontecendo)}</p>
                     </div>
                     <div className="surface-subtle p-3">
                       <p className="text-[11px] font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
                         2. Por que acontece
                       </p>
                       <p className="mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                        {ori.porQueAcontece}
+                        {mask(ori.porQueAcontece)}
                       </p>
                     </div>
                     <div className="surface-subtle p-3">
@@ -149,7 +152,7 @@ export const AssistenteEducacaoPage: React.FC = () => {
                         3. Impacto financeiro
                       </p>
                       <p className="mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                        {ori.impactoFinanceiro}
+                        {mask(ori.impactoFinanceiro)}
                       </p>
                     </div>
                   </div>
@@ -157,7 +160,7 @@ export const AssistenteEducacaoPage: React.FC = () => {
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
                     <ul className="list-disc pl-5 text-xs space-y-1" style={{ color: 'var(--color-text-secondary)' }}>
                       {ori.acoesSugeridas.map((a, i) => (
-                        <li key={i}>{a}</li>
+                        <li key={i}>{mask(a)}</li>
                       ))}
                     </ul>
                     <button

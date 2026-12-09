@@ -1,18 +1,22 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import {
   ArrowRight,
   FlaskConical,
   Lock,
+  MessageSquareText,
   Moon,
-  PlusCircle,
   ShieldCheck,
   Sun,
   Upload,
   WifiOff,
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
-import { Card, MoneyInput } from '../components/ui/Primitives';
+import { Badge, Card, MoneyInput } from '../components/ui/Primitives';
 import type { Centavos } from '../domain/types';
+
+const FullSetupInterviewPage = lazy(() =>
+  import('./FullSetupInterviewPage').then((m) => ({ default: m.FullSetupInterviewPage })),
+);
 
 export const OnboardingPage: React.FC = () => {
   const {
@@ -23,6 +27,7 @@ export const OnboardingPage: React.FC = () => {
     alternarTemaRapido,
   } = useApp();
 
+  const [modoEntrevistaCompleta, setModoEntrevistaCompleta] = useState(false);
   const [modoZero, setModoZero] = useState(false);
   const [saldoStr, setSaldoStr] = useState('0,00');
   const [saldoCentavos, setSaldoCentavos] = useState<Centavos | null>(0);
@@ -51,6 +56,23 @@ export const OnboardingPage: React.FC = () => {
       diaVencimentoCartao: diaVencCartao ? Number(diaVencCartao) : null,
     });
   };
+
+  if (modoEntrevistaCompleta) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-dvh flex items-center justify-center p-6">
+            <div className="w-full max-w-md space-y-4">
+              <div className="skeleton h-24 w-full rounded-2xl" />
+              <div className="skeleton h-40 w-full rounded-2xl" />
+            </div>
+          </div>
+        }
+      >
+        <FullSetupInterviewPage onCancelar={() => setModoEntrevistaCompleta(false)} />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="min-h-dvh flex flex-col">
@@ -130,28 +152,43 @@ export const OnboardingPage: React.FC = () => {
 
               <Card interactive padding="lg" className="flex flex-col justify-between gap-5">
                 <div className="space-y-3">
-                  <div
-                    className="w-11 h-11 rounded-2xl flex items-center justify-center"
-                    style={{
-                      backgroundColor: 'var(--color-surface-muted)',
-                      color: 'var(--color-brand-navy)',
-                    }}
-                  >
-                    <PlusCircle className="w-5 h-5" />
+                  <div className="flex items-center justify-between gap-2">
+                    <div
+                      className="w-11 h-11 rounded-2xl flex items-center justify-center"
+                      style={{
+                        backgroundColor: 'var(--color-primary-soft)',
+                        color: 'var(--color-primary)',
+                      }}
+                    >
+                      <MessageSquareText className="w-5 h-5" />
+                    </div>
+                    <Badge variant="positivo">Sem JSON</Badge>
                   </div>
                   <h2 className="font-display font-bold text-lg">Começar do zero</h2>
                   <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-                    Informe saldo bancário sem limite, salário que cai em conta e despesas principais.
-                    Campos que você não souber agora podem ser preenchidos depois.
+                    Não tem arquivo JSON? Faça uma <strong>entrevista guiada completa</strong> com
+                    perguntas simples. O que você não souber agora (fechamento, juros, datas) pode
+                    marcar como <em>“informar depois”</em>.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setModoZero(true)}
-                  className="btn-base btn-secondary w-full"
-                >
-                  Configurar manualmente
-                </button>
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setModoEntrevistaCompleta(true)}
+                    className="btn-base btn-primary w-full"
+                  >
+                    Fazer entrevista completa
+                    <ArrowRight className="w-4 h-4" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModoZero(true)}
+                    className="w-full text-xs font-medium py-1.5 underline"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                  >
+                    Prefere preencher formulário rápido de 1 página?
+                  </button>
+                </div>
               </Card>
 
               <Card interactive padding="lg" className="flex flex-col justify-between gap-5">

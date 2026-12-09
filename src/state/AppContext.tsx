@@ -20,12 +20,15 @@ import {
   apagarBase,
   carregarEstado,
   escutarSincronizacaoAbas,
+  migrarEstadoSeNecessario,
   obterInfoArmazenamento,
   salvarEstado,
   temGravacoesPendentes,
   type InfoArmazenamento,
 } from '../storage/db';
 import { compararDatas, extrairCompetencia, hojeSaoPaulo } from '../domain/date';
+import { avaliarAlertasFinanceiros } from '../domain/alerts';
+import { atualizarEstadoAlerta } from '../domain/actions';
 
 export type RotaApp =
   | 'hoje'
@@ -49,6 +52,23 @@ interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
 }
+
+interface FileSystemWritableLike {
+  write: (data: string) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+interface FileSystemFileHandleLike {
+  name: string;
+  createWritable: () => Promise<FileSystemWritableLike>;
+}
+
+type WindowWithFS = Window & {
+  showSaveFilePicker?: (opts?: {
+    suggestedName?: string;
+    types?: Array<{ description: string; accept: Record<string, string[]> }>;
+  }) => Promise<FileSystemFileHandleLike>;
+};
 
 interface AppContextValue {
   carregando: boolean;
@@ -90,6 +110,7 @@ interface AppContextValue {
     faturaAtualCartaoCentavos?: number | null;
     diaVencimentoCartao?: number | null;
   }) => Promise<void>;
+  concluirEntrevistaCompleta: (novoEstado: EstadoApp) => Promise<boolean>;
   importarPlanoInicial: (
     rawJson: unknown,
     opcoes?: OpcoesAplicacaoImportacao,
@@ -97,6 +118,11 @@ interface AppContextValue {
   restaurarBackup: (estadoRestaurado: EstadoApp) => Promise<boolean>;
   registrarBackupRealizado: () => Promise<void>;
   exportarBackupJSON: () => void;
+  salvarNoArquivoLocal: (escolherNovo?: boolean) => Promise<boolean>;
+  arquivoVinculadoNome: string | null;
+  suportaSalvarDiretoArquivo: boolean;
+  desvincularArquivoLocal: () => void;
+  alternarNotificacoesNavegador: () => Promise<void>;
   apagarTodosOsDados: () => Promise<void>;
 
   // Modals & Drawers
@@ -198,6 +224,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const estadoRef = useRef<EstadoApp>(estado);
   estadoRef.current = estado;
   const writeQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const fileHandleRef = useRef<FileSystemFileHandleLike | null>(null);
+  const notificandoChavesRef = useRef<Set<string>>(new Set());
+  const [arquivoVinculadoNome, setArquivoVinculadoNome] = useState<string | null>(null);
+  const suportaSalvarDiretoArquivo =
+    typeof window !== 'undefined' &&
+    typeof (window as WindowWithFS).showSaveFilePicker === 'function';
 
   // PWA Install Prompt
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
@@ -280,6 +312,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (ev.revisaoLocal === -1) {
         const vazio = criarEstadoVazio(estado.modoDemo);
         revisaoDiscoRef.current = 0;
+        estadoRef.current = vazio;
         setEstado(vazio);
         return;
       }
@@ -287,6 +320,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const atualizado = await carregarEstado(estado.modoDemo);
         if (atualizado) {
           revisaoDiscoRef.current = atualizado.revisaoLocal;
+          estadoRef.current = atualizado;
           setEstado(atualizado);
           notificar({
             tipo: 'info',
@@ -323,6 +357,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       window.removeEventListener('offline', onOffline);
     };
   }, [notificar]);
+
+  // Automatic civil-day rollover check & focus/visibility re-evaluation (Alertas v1.0)
+  useEffect(() => {
+    const checarViradaDia = () => {
+      const atual = estadoRef.current;
+      if (!atual.inicializado || atual.modoDemo) return;
+      const hojeReal = hojeSaoPaulo();
+      const dataBase = atual.importacao?.dataBase ?? atual.dataReferenciaHoje;
+      if (compararDatas(hojeReal, dataBase) > 0 && atual.dataReferenciaHoje !== hojeReal) {
+        const proximo = { ...atual, dataReferenciaHoje: hojeReal };
+        estadoRef.current = proximo;
+        setEstado(proximo);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') checarViradaDia();
+    };
+    const timer = window.setInterval(checarViradaDia, 60_000);
+    window.addEventListener('focus', checarViradaDia);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('focus', checarViradaDia);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
 
   // Capture PWA beforeinstallprompt & appinstalled
   useEffect(() => {
@@ -362,13 +422,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return temaSistemaEscuro ? 'escuro' : 'claro';
   }, [estado.preferencias.tema, temaSistemaEscuro]);
 
-  // Apply theme attribute to HTML root
+  // Apply theme attribute to HTML root & sync all theme-color meta tags
   useEffect(() => {
     document.documentElement.dataset.theme = temaEfetivo === 'escuro' ? 'dark' : 'light';
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      meta.setAttribute('content', temaEfetivo === 'escuro' ? '#0B1220' : '#14283F');
-    }
+    const corTema = temaEfetivo === 'escuro' ? '#0B1220' : '#14283F';
+    document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+      meta.setAttribute('content', corTema);
+    });
   }, [temaEfetivo]);
 
   const atualizarEstado = useCallback(
@@ -441,6 +501,83 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     [notificar],
   );
+
+  // Post-save neutral urgent browser notification & automatic alert closure (Alertas v1.0)
+  useEffect(() => {
+    if (!estado.inicializado || estado.modoDemo) return;
+    const aval = avaliarAlertasFinanceiros(estado, { evento: 'movimentacao' });
+
+    // Auto-close alerts whose underlying conditions are resolved
+    if (aval.chavesResolvidas.length > 0) {
+      const chaves = aval.chavesResolvidas;
+      void atualizarEstado((atual) => {
+        const mapa = { ...(atual.alertasEstado ?? {}) };
+        let mudou = false;
+        for (const ch of chaves) {
+          if (mapa[ch] && mapa[ch].status !== 'encerrado') {
+            mapa[ch] = {
+              ...mapa[ch],
+              status: 'encerrado',
+            };
+            mudou = true;
+          }
+        }
+        return mudou ? { ...atual, alertasEstado: mapa } : atual;
+      });
+    }
+
+    // Dispatch at most ONE neutral browser notification per occurrence key AFTER confirmed DB save
+    if (
+      !estado.preferencias.notificacoesNavegadorAtivas ||
+      typeof Notification === 'undefined' ||
+      Notification.permission !== 'granted'
+    ) {
+      return;
+    }
+
+    const urgente = aval.ativos.find(
+      (al) =>
+        al.urgenteParaNotificacao &&
+        !estado.alertasEstado?.[al.chave]?.notificadoEm &&
+        !notificandoChavesRef.current.has(al.chave),
+    );
+    if (!urgente) return;
+
+    notificandoChavesRef.current.add(urgente.chave);
+    const agoraIso = new Date().toISOString();
+    void atualizarEstado((atual) => {
+      const prev = atual.alertasEstado?.[urgente.chave];
+      if (prev?.notificadoEm) return atual;
+      return atualizarEstadoAlerta(atual, urgente.chave, {
+        status: prev?.status ?? 'ativo',
+        adiadoAte: prev?.adiadoAte ?? null,
+        vistoEm: prev?.vistoEm ?? agoraIso,
+        ultimaGravidade: urgente.gravidadePeso,
+        ultimaDataCritica: urgente.dataCritica,
+        ultimoValorImpactoCentavos: urgente.valorImpactoCentavos,
+        notificadoEm: agoraIso,
+      });
+    }).then((gravadoComSucesso) => {
+      if (gravadoComSucesso && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        try {
+          new Notification('Prumo', {
+            body: 'Você tem uma revisão financeira pendente',
+            tag: urgente.chave,
+          });
+        } catch {
+          // Ignore browser restrictions in non-SW contexts
+        }
+      }
+    });
+  }, [
+    estado.inicializado,
+    estado.modoDemo,
+    estado.revisaoLocal,
+    estado.dataReferenciaHoje,
+    estado.preferencias.notificacoesNavegadorAtivas,
+    estado,
+    atualizarEstado,
+  ]);
 
   const desfazerUltimaAcao = useCallback(async () => {
     const ultimo = undoStackRef.current.pop();
@@ -578,6 +715,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     await salvarEstado(estadoDemo, { modoDemo: true, forcarSobrescrita: true });
     revisaoDiscoRef.current = estadoDemo.revisaoLocal;
+    estadoRef.current = estadoDemo;
     undoStackRef.current = [];
     setTemDesfazer(false);
     setEstado(estadoDemo);
@@ -597,14 +735,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setTemDesfazer(false);
     if (pessoal) {
       revisaoDiscoRef.current = pessoal.revisaoLocal;
+      estadoRef.current = pessoal;
       setEstado(pessoal);
       setCompetenciaSelecionada(
         pessoal.folha?.primeiroMesFinanciado ?? extrairCompetencia(pessoal.dataReferenciaHoje),
       );
     } else {
       const vazio = criarEstadoVazio(false);
-      vazio.preferencias.tema = estado.preferencias.tema;
+      vazio.preferencias.tema = estadoRef.current.preferencias.tema;
+      vazio.preferencias.modoPrivacidade = estadoRef.current.preferencias.modoPrivacidade;
       revisaoDiscoRef.current = 0;
+      estadoRef.current = vazio;
       setEstado(vazio);
     }
     setRota('hoje');
@@ -691,7 +832,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             metaTesteCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.4),
             diaVencimento: null,
             essencial: true,
-            flexivelSemanal: true,
+            flexivelSemanal: false,
             icone: 'ShoppingCart',
             ativa: true,
           },
@@ -768,6 +909,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       await salvarEstado(novoEstado, { modoDemo: false, forcarSobrescrita: true });
       revisaoDiscoRef.current = novoEstado.revisaoLocal;
+      estadoRef.current = novoEstado;
       setEstado(novoEstado);
       setCompetenciaSelecionada(compAtual);
       setRota('hoje');
@@ -778,6 +920,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
     },
     [estado.preferencias, notificar],
+  );
+
+  const concluirEntrevistaCompleta = useCallback(
+    async (novoEstado: EstadoApp): Promise<boolean> => {
+      const normalizado: EstadoApp = {
+        ...novoEstado,
+        inicializado: true,
+        entrevistaConcluida: true,
+        modoDemo: false,
+        revisaoLocal: Math.max(1, estadoRef.current.revisaoLocal + 1),
+        atualizadoEm: new Date().toISOString(),
+        preferencias: {
+          ...novoEstado.preferencias,
+          tema: estadoRef.current.preferencias.tema,
+          modoPrivacidade: estadoRef.current.preferencias.modoPrivacidade,
+        },
+      };
+
+      const res = await salvarEstado(normalizado, { modoDemo: false, forcarSobrescrita: true });
+      if (!res.ok) {
+        notificar({
+          tipo: 'erro',
+          titulo: 'Erro ao salvar entrevista',
+          descricao: res.mensagem,
+        });
+        return false;
+      }
+
+      revisaoDiscoRef.current = normalizado.revisaoLocal;
+      estadoRef.current = normalizado;
+      notificandoChavesRef.current.clear();
+      undoStackRef.current = [];
+      setTemDesfazer(false);
+      setEstado(normalizado);
+      setCompetenciaSelecionada(
+        normalizado.folha?.primeiroMesFinanciado ??
+          extrairCompetencia(normalizado.dataReferenciaHoje),
+      );
+      setRota('hoje');
+      notificar({
+        tipo: 'sucesso',
+        titulo: 'Seu painel foi montado!',
+        descricao:
+          'Todos os dados foram salvos neste aparelho. O que ficou para depois pode ser preenchido a qualquer momento.',
+      });
+      return true;
+    },
+    [notificar],
   );
 
   const importarPlanoInicial = useCallback(
@@ -819,6 +1009,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       revisaoDiscoRef.current = novoEstado.revisaoLocal;
+      estadoRef.current = novoEstado;
+      notificandoChavesRef.current.clear();
       undoStackRef.current = [];
       setTemDesfazer(false);
       setEstado(novoEstado);
@@ -842,12 +1034,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const restaurarBackup = useCallback(
     async (estadoRestaurado: EstadoApp): Promise<boolean> => {
+      const migrado = migrarEstadoSeNecessario(estadoRestaurado, false);
       const normalizado: EstadoApp = {
-        ...estadoRestaurado,
+        ...migrado,
         modoDemo: false,
         inicializado: true,
         entrevistaConcluida: estadoRestaurado.entrevistaConcluida ?? true,
-        revisaoLocal: Math.max(estado.revisaoLocal + 1, estadoRestaurado.revisaoLocal + 1),
+        revisaoLocal: Math.max(estadoRef.current.revisaoLocal + 1, migrado.revisaoLocal + 1),
         atualizadoEm: new Date().toISOString(),
       };
       const res = await salvarEstado(normalizado, { modoDemo: false, forcarSobrescrita: true });
@@ -856,6 +1049,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return false;
       }
       revisaoDiscoRef.current = normalizado.revisaoLocal;
+      estadoRef.current = normalizado;
+      notificandoChavesRef.current.clear();
       undoStackRef.current = [];
       setTemDesfazer(false);
       setEstado(normalizado);
@@ -870,7 +1065,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       return true;
     },
-    [estado.revisaoLocal, notificar],
+    [notificar],
   );
 
   const registrarBackupRealizado = useCallback(async () => {
@@ -881,20 +1076,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [atualizarEstado]);
 
   const exportarBackupJSON = useCallback(() => {
-    const backup = criarBackupCompleto(estado);
+    const atual = estadoRef.current;
+    const backup = criarBackupCompleto(atual);
     const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    const dataTag = new Date().toISOString().slice(0, 10);
+    const dataTag = hojeSaoPaulo();
     a.href = url;
-    a.download = `prumo-backup-${estado.modoDemo ? 'demo-' : ''}${dataTag}.json`;
+    a.download = `prumo-backup-${atual.modoDemo ? 'demo-' : ''}${dataTag}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
 
-    if (!estado.modoDemo) {
+    if (!atual.modoDemo) {
       void registrarBackupRealizado();
     }
     notificar({
@@ -903,13 +1099,128 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       descricao:
         'Arquivo JSON salvo no seu aparelho. Como contém dados legíveis, guarde-o em local pessoal protegido.',
     });
-  }, [estado, registrarBackupRealizado, notificar]);
+  }, [registrarBackupRealizado, notificar]);
+
+  const salvarNoArquivoLocal = useCallback(
+    async (escolherNovo = false): Promise<boolean> => {
+      const win = typeof window !== 'undefined' ? (window as WindowWithFS) : null;
+      if (!win?.showSaveFilePicker) {
+        exportarBackupJSON();
+        return true;
+      }
+
+      try {
+        let handle = escolherNovo ? null : fileHandleRef.current;
+        if (!handle) {
+          const dataTag = hojeSaoPaulo();
+          handle = await win.showSaveFilePicker({
+            suggestedName: `prumo-dados-${dataTag}.json`,
+            types: [
+              {
+                description: 'Backup Prumo (.json)',
+                accept: { 'application/json': ['.json'] },
+              },
+            ],
+          });
+          fileHandleRef.current = handle;
+          setArquivoVinculadoNome(handle.name);
+        }
+
+        const backup = criarBackupCompleto(estadoRef.current);
+        const writable = await handle.createWritable();
+        await writable.write(JSON.stringify(backup, null, 2));
+        await writable.close();
+
+        if (!estadoRef.current.modoDemo) {
+          await registrarBackupRealizado();
+        }
+        notificar({
+          tipo: 'sucesso',
+          titulo: `Salvo em ${handle.name}`,
+          descricao:
+            'Todas as suas alterações foram gravadas direto no arquivo escolhido (ótimo para sincronizar via OneDrive/Drive).',
+        });
+        return true;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return false;
+        }
+        // Fallback smoothly to regular JSON download if permission/handle expired
+        fileHandleRef.current = null;
+        setArquivoVinculadoNome(null);
+        exportarBackupJSON();
+        return true;
+      }
+    },
+    [exportarBackupJSON, registrarBackupRealizado, notificar],
+  );
+
+  const desvincularArquivoLocal = useCallback(() => {
+    fileHandleRef.current = null;
+    setArquivoVinculadoNome(null);
+  }, []);
+
+  const alternarNotificacoesNavegador = useCallback(async () => {
+    const atualAtivo = Boolean(estadoRef.current.preferencias.notificacoesNavegadorAtivas);
+    if (atualAtivo) {
+      await atualizarEstado(
+        (e) => ({
+          ...e,
+          preferencias: { ...e.preferencias, notificacoesNavegadorAtivas: false },
+        }),
+        { toast: { tipo: 'info', titulo: 'Notificações do navegador desativadas' } },
+      );
+      return;
+    }
+
+    if (typeof Notification === 'undefined') {
+      notificar({
+        tipo: 'atencao',
+        titulo: 'Navegador sem suporte a notificações',
+        descricao: 'Você continua vendo todos os avisos dentro do aplicativo e pode baixar o lembrete .ics.',
+      });
+      return;
+    }
+
+    const perm =
+      Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+    if (perm !== 'granted') {
+      notificar({
+        tipo: 'atencao',
+        titulo: 'Permissão não concedida',
+        descricao: 'Os avisos continuam aparecendo normalmente dentro do aplicativo.',
+      });
+      return;
+    }
+
+    await atualizarEstado(
+      (e) => ({
+        ...e,
+        preferencias: { ...e.preferencias, notificacoesNavegadorAtivas: true },
+      }),
+      {
+        toast: {
+          tipo: 'sucesso',
+          titulo: 'Notificações neutras ativadas',
+          descricao: 'Avisos urgentes usarão apenas o texto neutro "Você tem uma revisão financeira pendente", sem valores.',
+        },
+      },
+    );
+  }, [atualizarEstado, notificar]);
 
   const apagarTodosOsDados = useCallback(async () => {
-    await apagarBase(estado.modoDemo);
+    const atual = estadoRef.current;
+    await apagarBase(atual.modoDemo);
     const vazio = criarEstadoVazio(false);
-    vazio.preferencias.tema = estado.preferencias.tema;
+    vazio.preferencias.tema = atual.preferencias.tema;
+    vazio.preferencias.modoPrivacidade = atual.preferencias.modoPrivacidade;
     revisaoDiscoRef.current = 0;
+    estadoRef.current = vazio;
+    notificandoChavesRef.current.clear();
+    fileHandleRef.current = null;
+    setArquivoVinculadoNome(null);
     undoStackRef.current = [];
     setTemDesfazer(false);
     setEstado(vazio);
@@ -919,7 +1230,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       titulo: 'Base apagada neste aparelho',
       descricao: 'Todos os dados locais foram removidos com segurança.',
     });
-  }, [estado.modoDemo, estado.preferencias.tema, notificar]);
+  }, [notificar]);
 
   const abrirRegistroRapido = useCallback((tipoInicial: 'saida' | 'entrada' = 'saida') => {
     setTipoRegistroInicial(tipoInicial);
@@ -980,10 +1291,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     entrarModoDemo,
     sairModoDemo,
     iniciarDoZero,
+    concluirEntrevistaCompleta,
     importarPlanoInicial,
     restaurarBackup,
     registrarBackupRealizado,
     exportarBackupJSON,
+    salvarNoArquivoLocal,
+    arquivoVinculadoNome,
+    suportaSalvarDiretoArquivo,
+    desvincularArquivoLocal,
+    alternarNotificacoesNavegador,
     apagarTodosOsDados,
     modalRegistroAberto,
     abrirRegistroRapido,

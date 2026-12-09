@@ -1096,6 +1096,7 @@ export function aplicarImportacaoInicial(
       dataPagamento: null,
       mesFinanciado: `${anoBase}-12`,
       essencial: false,
+      extraordinaria: true,
       nota: 'Estimativa inicial do 13º. Confirmar valor líquido real ao cair em conta.',
       criadoEm: agora,
     });

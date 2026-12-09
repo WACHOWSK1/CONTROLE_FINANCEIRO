@@ -1,20 +1,46 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { AppProvider, useApp } from './state/AppContext';
 import { AppShell } from './components/layout/AppShell';
 import { OnboardingPage } from './pages/OnboardingPage';
-import { PostImportInterviewPage } from './pages/PostImportInterviewPage';
 import { HojePage } from './pages/HojePage';
-import { CalendarioPage } from './pages/CalendarioPage';
-import { CartoesPage } from './pages/CartoesPage';
-import { PlanoPage } from './pages/PlanoPage';
-import { DividasPage } from './pages/DividasPage';
-import { SimularCompraPage } from './pages/SimularCompraPage';
-import { AssistenteEducacaoPage } from './pages/AssistenteEducacaoPage';
-import { ConfiguracoesPage } from './pages/ConfiguracoesPage';
 import { QuickEntryModal } from './components/modals/QuickEntryModal';
 import { ImportPlanModal } from './components/modals/ImportPlanModal';
 import { WeeklyReviewModal } from './components/modals/WeeklyReviewModal';
 import { ToastStack } from './components/ui/Primitives';
+
+// Lazy-load secondary routes & interviews to keep initial JS bundle lean on mobile 4G
+// (Workbox precaches every chunk automatically so offline airplane-mode remains 100% instant!)
+const PostImportInterviewPage = lazy(() =>
+  import('./pages/PostImportInterviewPage').then((m) => ({ default: m.PostImportInterviewPage })),
+);
+const CalendarioPage = lazy(() =>
+  import('./pages/CalendarioPage').then((m) => ({ default: m.CalendarioPage })),
+);
+const CartoesPage = lazy(() =>
+  import('./pages/CartoesPage').then((m) => ({ default: m.CartoesPage })),
+);
+const PlanoPage = lazy(() =>
+  import('./pages/PlanoPage').then((m) => ({ default: m.PlanoPage })),
+);
+const DividasPage = lazy(() =>
+  import('./pages/DividasPage').then((m) => ({ default: m.DividasPage })),
+);
+const SimularCompraPage = lazy(() =>
+  import('./pages/SimularCompraPage').then((m) => ({ default: m.SimularCompraPage })),
+);
+const AssistenteEducacaoPage = lazy(() =>
+  import('./pages/AssistenteEducacaoPage').then((m) => ({ default: m.AssistenteEducacaoPage })),
+);
+const ConfiguracoesPage = lazy(() =>
+  import('./pages/ConfiguracoesPage').then((m) => ({ default: m.ConfiguracoesPage })),
+);
+
+const RouteLoadingFallback: React.FC = () => (
+  <div className="space-y-4 py-4" aria-label="Carregando tela">
+    <div className="skeleton h-28 w-full rounded-2xl" />
+    <div className="skeleton h-40 w-full rounded-2xl" />
+  </div>
+);
 
 const AppRouter: React.FC = () => {
   const { carregando, estado, rota } = useApp();
@@ -42,17 +68,29 @@ const AppRouter: React.FC = () => {
       {!estado.inicializado ? (
         <OnboardingPage />
       ) : !estado.entrevistaConcluida ? (
-        <PostImportInterviewPage />
+        <Suspense
+          fallback={
+            <div className="min-h-dvh flex items-center justify-center p-6">
+              <div className="w-full max-w-md">
+                <RouteLoadingFallback />
+              </div>
+            </div>
+          }
+        >
+          <PostImportInterviewPage />
+        </Suspense>
       ) : (
         <AppShell>
-          {rota === 'hoje' && <HojePage />}
-          {rota === 'calendario' && <CalendarioPage />}
-          {rota === 'cartoes' && <CartoesPage />}
-          {rota === 'plano' && <PlanoPage />}
-          {rota === 'dividas' && <DividasPage />}
-          {rota === 'simular' && <SimularCompraPage />}
-          {rota === 'assistente' && <AssistenteEducacaoPage />}
-          {rota === 'configuracoes' && <ConfiguracoesPage />}
+          <Suspense fallback={<RouteLoadingFallback />}>
+            {rota === 'hoje' && <HojePage />}
+            {rota === 'calendario' && <CalendarioPage />}
+            {rota === 'cartoes' && <CartoesPage />}
+            {rota === 'plano' && <PlanoPage />}
+            {rota === 'dividas' && <DividasPage />}
+            {rota === 'simular' && <SimularCompraPage />}
+            {rota === 'assistente' && <AssistenteEducacaoPage />}
+            {rota === 'configuracoes' && <ConfiguracoesPage />}
+          </Suspense>
         </AppShell>
       )}
 

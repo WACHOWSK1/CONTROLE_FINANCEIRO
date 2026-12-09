@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ShoppingBag } from 'lucide-react';
+import { CheckCircle2, ExternalLink, ShoppingBag } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { simularCompraCabeComprar } from '../domain/cashflow';
+import { avaliarAlertasSimulacaoCompra } from '../domain/alerts';
 import { registrarCompraCartao, registrarMovimentoCaixa } from '../domain/actions';
 import { adicionarMeses, formatarCompetenciaBR } from '../domain/date';
-import { formatBRL } from '../domain/money';
+import { formatBRL, mascararTextoSePrivado } from '../domain/money';
 import type { Centavos } from '../domain/types';
 import {
   AlertBanner,
@@ -16,7 +17,8 @@ import {
 import { AssistantPageGuide } from '../components/ui/AssistantPageGuide';
 
 export const SimularCompraPage: React.FC = () => {
-  const { estado, competenciaSelecionada, atualizarEstado, setRota } = useApp();
+  const { estado, competenciaSelecionada, atualizarEstado, setRota, privacidade } = useApp();
+  const mask = (t: string) => mascararTextoSePrivado(t, privacidade);
 
   const [descricao, setDescricao] = useState('');
   const [valorStr, setValorStr] = useState('300,00');
@@ -30,6 +32,10 @@ export const SimularCompraPage: React.FC = () => {
   const [categoriaId, setCategoriaId] = useState(
     estado.categorias.find((c) => c.id === 'outros')?.id ?? estado.categorias[0]?.id ?? '',
   );
+  const [ofertaAVistaStr, setOfertaAVistaStr] = useState('');
+  const [ofertaAVistaC, setOfertaAVistaC] = useState<Centavos | null>(null);
+  const [encargosParteStr, setEncargosParteStr] = useState('');
+  const [encargosParteC, setEncargosParteC] = useState<Centavos | null>(null);
 
   // Keep selected card and first month synchronized if cards or top month selector change
   useEffect(() => {
@@ -56,6 +62,14 @@ export const SimularCompraPage: React.FC = () => {
       categoriaId: categoriaId || null,
     });
   }, [estado, valorC, meio, cartaoId, parcelas, primeiroMes, categoriaId]);
+
+  const alertasSimulacao = useMemo(() => {
+    if (!simulacao) return [];
+    return avaliarAlertasSimulacaoCompra(simulacao, {
+      ofertaAVistaCentavos: ofertaAVistaC,
+      encargosAParteCentavos: Math.max(0, encargosParteC ?? 0),
+    });
+  }, [simulacao, ofertaAVistaC, encargosParteC]);
 
   const mesesOpcoes = useMemo(
     () => [0, 1, 2, 3, 4].map((d) => adicionarMeses(competenciaSelecionada, d)),
@@ -95,7 +109,10 @@ export const SimularCompraPage: React.FC = () => {
             tipo: 'saida',
             descricao: descFinal,
             valorCentavos: valorC,
-            contaId: atual.contas[0]?.id ?? 'principal',
+            contaId:
+              atual.contas.find((c) => c.incluirNoCaixaOperacional)?.id ??
+              atual.contas[0]?.id ??
+              'principal',
             categoriaId: categoriaId || null,
             meioPagamento: meio === 'credito' ? 'pix' : meio,
             data: atual.dataReferenciaHoje,
@@ -253,6 +270,35 @@ export const SimularCompraPage: React.FC = () => {
             </div>
           )}
 
+          {meio === 'credito' && estado.cartoes.length > 0 && (
+            <div className="surface-subtle p-3.5 space-y-2.5">
+              <p className="text-xs font-semibold">
+                Comparar com preço à vista (opcional)
+              </p>
+              <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
+                Se a loja der desconto no Pix/dinheiro, informe abaixo para ver a diferença real sem mexer no seu saldo.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <MoneyInput
+                  label="Preço à vista (com desconto)"
+                  value={ofertaAVistaStr}
+                  onChange={(raw, c) => {
+                    setOfertaAVistaStr(raw);
+                    setOfertaAVistaC(c);
+                  }}
+                />
+                <MoneyInput
+                  label="Encargos pagos à parte"
+                  value={encargosParteStr}
+                  onChange={(raw, c) => {
+                    setEncargosParteStr(raw);
+                    setEncargosParteC(c);
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="flex flex-wrap gap-2 pt-2">
             <button
               type="button"
@@ -302,6 +348,61 @@ export const SimularCompraPage: React.FC = () => {
                   description={`Faturas ainda sem total informado em: ${simulacao.mesesComConferenciaNecessaria.map((m) => formatarCompetenciaBR(m, true)).join(', ')}.`}
                 />
               )}
+
+              {alertasSimulacao.map((al) => (
+                <Card key={al.chave} padding="md" className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Badge
+                        variant={
+                          al.severidade === 'critico'
+                            ? 'critico'
+                            : al.severidade === 'atencao'
+                              ? 'atencao'
+                              : al.severidade === 'positivo'
+                                ? 'positivo'
+                                : 'info'
+                        }
+                      >
+                        Simulação
+                      </Badge>
+                      <strong className="text-sm">{al.titulo}</strong>
+                    </div>
+                  </div>
+                  <p className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                    {mask(al.mensagem)}
+                  </p>
+                  {al.evidencias.length > 0 && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                      {al.evidencias.map((ev, i) => (
+                        <div key={i} className="surface-subtle px-2.5 py-2 text-xs">
+                          <span className="block" style={{ color: 'var(--color-text-muted)' }}>
+                            {ev.rotulo}
+                          </span>
+                          <strong className="tabular-nums">{mask(ev.valor)}</strong>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {al.fontes.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {al.fontes.map((f) => (
+                        <a
+                          key={f.url}
+                          href={f.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs underline"
+                          style={{ color: 'var(--color-info)' }}
+                        >
+                          Saiba mais: {f.titulo} ({f.orgao})
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              ))}
 
               <Card padding="lg" className="space-y-3">
                 <h3 className="font-display font-bold text-base">

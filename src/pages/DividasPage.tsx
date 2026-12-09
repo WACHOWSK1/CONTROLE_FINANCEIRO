@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calculator,
+  ExternalLink,
   FileText,
   Landmark,
   Plus,
@@ -15,14 +16,17 @@ import {
   simularFolhaComNovaParcela,
 } from '../domain/loans';
 import { calcularSaldosContas } from '../domain/cashflow';
+import { avaliarAlertasSimulacaoDivida } from '../domain/alerts';
 import {
   adicionarPropostaConsignado,
   cadastrarEmprestimoConsignado,
+  excluirConsignado,
   registrarDDC,
+  removerDDC,
   removerPropostaConsignado,
 } from '../domain/actions';
 import { formatarDataBR } from '../domain/date';
-import { centavosParaInput, formatBP, formatBRL } from '../domain/money';
+import { centavosParaInput, formatBP, formatBRL, mascararTextoSePrivado } from '../domain/money';
 import type { Centavos } from '../domain/types';
 import {
   AlertBanner,
@@ -38,7 +42,9 @@ import { DebtPayoffChart } from '../components/charts/FinancialCharts';
 import { AdvancedDisclosure, AssistantPageGuide } from '../components/ui/AssistantPageGuide';
 
 export const DividasPage: React.FC = () => {
-  const { estado, atualizarEstado } = useApp();
+  const { estado, atualizarEstado, privacidade } = useApp();
+  const mask = (t: string) => mascararTextoSePrivado(t, privacidade);
+  const [confirmarExcluirEmp, setConfirmarExcluirEmp] = useState(false);
   const contrato = estado.consignado;
   const saldos = useMemo(() => calcularSaldosContas(estado), [estado]);
 
@@ -163,6 +169,15 @@ export const DividasPage: React.FC = () => {
     return compararPropostasConsignado(contrato, contrato.propostas);
   }, [contrato]);
 
+  const alertasDivida = useMemo(
+    () =>
+      avaliarAlertasSimulacaoDivida(estado, {
+        extraMensalSimuladoCentavos: Math.max(0, simExtraC ?? 0),
+        propostaEmFoco: contrato?.propostas[0] ?? null,
+      }),
+    [estado, simExtraC, contrato],
+  );
+
   // Safety warning if voluntary extra amortization threatens reserve floor or negative cash
   const alertaCaixaAmortizacao =
     (simExtraC ?? 0) > 0 &&
@@ -272,14 +287,26 @@ export const DividasPage: React.FC = () => {
                     {contrato.prazoOriginalMeses ?? '—'} meses
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setModalDDC(true)}
-                  className="btn-base btn-sm btn-primary"
-                >
-                  <FileText className="w-4 h-4" />
-                  Registrar DDC
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setModalDDC(true)}
+                    className="btn-base btn-sm btn-primary"
+                  >
+                    <FileText className="w-4 h-4" />
+                    Registrar DDC
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmarExcluirEmp(true)}
+                    className="btn-base btn-sm btn-ghost"
+                    style={{ color: 'var(--color-danger)' }}
+                    aria-label={`Excluir empréstimo ${contrato.credor}`}
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    Excluir
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -335,13 +362,29 @@ export const DividasPage: React.FC = () => {
                     Histórico de DDCs registrados
                   </p>
                   {contrato.ddcs.map((d) => (
-                    <div key={d.id} className="flex justify-between text-xs py-1">
+                    <div key={d.id} className="flex items-center justify-between gap-2 text-xs py-1">
                       <span>
                         Data-base {formatarDataBR(d.dataBase)} • {d.prazoRestanteMeses} meses ({d.sistemaAmortizacao.toUpperCase()})
                       </span>
-                      <strong className="tabular-nums">
-                        <MoneyText value={d.saldoQuitacaoCentavos} />
-                      </strong>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <strong className="tabular-nums">
+                          <MoneyText value={d.saldoQuitacaoCentavos} />
+                        </strong>
+                        <button
+                          type="button"
+                          aria-label={`Remover DDC de ${formatarDataBR(d.dataBase)}`}
+                          onClick={() =>
+                            void atualizarEstado((atual) => removerDDC(atual, d.id), {
+                              permitirDesfazer: true,
+                              toast: { tipo: 'info', titulo: 'Registro de DDC removido' },
+                            })
+                          }
+                          className="btn-base btn-sm btn-ghost"
+                          style={{ color: 'var(--color-danger)', minHeight: '30px', padding: '0 6px' }}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -392,6 +435,52 @@ export const DividasPage: React.FC = () => {
               )}
             </Card>
           </div>
+
+          {/* Screen-scoped Credit Alerts (DDC incomplete / proposal comparison / extra payment warning) */}
+          {alertasDivida.length > 0 && (
+            <div className="space-y-2.5">
+              {alertasDivida.map((al) => (
+                <Card key={al.chave} padding="md" className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge
+                      variant={
+                        al.severidade === 'critico'
+                          ? 'critico'
+                          : al.severidade === 'atencao'
+                            ? 'atencao'
+                            : al.severidade === 'positivo'
+                              ? 'positivo'
+                              : 'info'
+                      }
+                    >
+                      Análise do crédito
+                    </Badge>
+                    <strong className="text-sm">{al.titulo}</strong>
+                  </div>
+                  <p className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                    {mask(al.mensagem)}
+                  </p>
+                  {al.fontes.length > 0 && (
+                    <div className="flex flex-wrap gap-3 pt-0.5">
+                      {al.fontes.map((f) => (
+                        <a
+                          key={f.url}
+                          href={f.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-xs underline"
+                          style={{ color: 'var(--color-info)' }}
+                        >
+                          Saiba mais: {f.titulo} ({f.orgao})
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </Card>
+              ))}
+            </div>
+          )}
 
           {/* Proposals Comparison Table */}
           <Card padding="lg" className="space-y-4">
@@ -727,7 +816,7 @@ export const DividasPage: React.FC = () => {
               <MoneyText value={simComExtraPrice.economiaNominalCentavos} />
             </p>
             <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--color-text-muted)' }}>
-              Total nominal: {formatBRL(simComExtraPrice.totalNominalPagoCentavos)}
+              Total nominal: {formatBRL(simComExtraPrice.totalNominalPagoCentavos, { privacidade })}
             </p>
           </div>
         </div>
@@ -1106,6 +1195,48 @@ export const DividasPage: React.FC = () => {
             </button>
           </div>
         </form>
+      </Modal>
+      {/* Modal: Confirm Delete Loan (replaces native window.confirm for clean PWA UX) */}
+      <Modal
+        open={confirmarExcluirEmp && contrato !== null}
+        onClose={() => setConfirmarExcluirEmp(false)}
+        title="Excluir empréstimo"
+        subtitle="Você pode desfazer logo após excluir."
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm">
+            Deseja remover o contrato com <strong>{contrato?.credor}</strong> (incluindo histórico de
+            DDCs e propostas comparadas)?
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmarExcluirEmp(false)}
+              className="btn-base btn-secondary"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                const nome = contrato?.credor ?? 'Empréstimo';
+                await atualizarEstado((atual) => excluirConsignado(atual), {
+                  permitirDesfazer: true,
+                  toast: {
+                    tipo: 'info',
+                    titulo: `Empréstimo ${nome} removido`,
+                    descricao: 'Você pode desfazer ou cadastrar outro contrato quando quiser.',
+                  },
+                });
+                setConfirmarExcluirEmp(false);
+              }}
+              className="btn-base btn-danger"
+            >
+              Excluir empréstimo
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

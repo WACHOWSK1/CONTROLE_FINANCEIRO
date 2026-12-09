@@ -165,6 +165,16 @@ function simularInternoPrice(
   pausas: Set<number>,
   modo: 'prazo' | 'prestacao',
 ) {
+  if (saldoCentavos <= 0 || prazoMeses <= 0) {
+    return {
+      prestacaoBaseCentavos: 0,
+      mesesAteQuitar: 0,
+      totalJurosCentavos: 0,
+      totalNominalPagoCentavos: 0,
+      cronograma: [] as LinhaCronogramaPrice[],
+    };
+  }
+
   const i = bpParaFator(taxaMensalBp);
   const prestacaoBase = calcularPrestacaoPrice(saldoCentavos, taxaMensalBp, prazoMeses);
   let prestacaoAtual = prestacaoBase;
@@ -180,9 +190,9 @@ function simularInternoPrice(
     const juros = taxaMensalBp > 0 ? arredondarCentavos(saldo * i) : 0;
     const saldoComJuros = saldo + juros;
 
-    // On the exact original last month (when no extra accelerated payoff), adjust final installment
+    // On the exact original last month (without term reduction), settle final rounding remainder cleanly
     let obrigatoria: Centavos;
-    if (mes === prazoMeses && extraMensal === 0) {
+    if (mes === prazoMeses && (extraMensal === 0 || modo === 'prestacao')) {
       obrigatoria = saldoComJuros;
     } else {
       obrigatoria = Math.min(prestacaoAtual, saldoComJuros);

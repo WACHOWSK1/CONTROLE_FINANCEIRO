@@ -3,28 +3,31 @@ import {
   AlertCircle,
   ArrowRight,
   Ban,
+  BellRing,
   CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClipboardCheck,
+  Clock,
+  ExternalLink,
   HelpCircle,
+  Info,
   MessageSquareText,
+  PiggyBank,
   Plus,
   ShieldAlert,
   ShoppingBag,
   Sparkles,
   TrendingUp,
-  Utensils,
   Wallet,
+  X,
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import {
-  calcularEnvelopeSemanal,
   calcularProjecaoMultiMeses,
   calcularQuantoCabeGastarHoje,
   calcularSaldosContas,
-  diasRestantesNoMes,
 } from '../domain/cashflow';
 import {
   calcularEtapaRecuperacao,
@@ -33,12 +36,15 @@ import {
   type DestinoGuiaLeigo,
 } from '../domain/assistant';
 import {
-  compararDatas,
-  diasNoMes,
+  avaliarAlertasFinanceiros,
+  type AlertaAvaliado,
+  type DestinoAlerta,
+} from '../domain/alerts';
+import { atualizarEstadoAlerta } from '../domain/actions';
+import {
+  adicionarDias,
   formatarCompetenciaBR,
   formatarDataBR,
-  parsearCompetencia,
-  primeiroDiaDoMes,
 } from '../domain/date';
 import { formatBRL, mascararTextoSePrivado } from '../domain/money';
 import {
@@ -65,15 +71,18 @@ export const HojePage: React.FC = () => {
     abrirRegistroRapido,
     alternarModoRecuperacao,
     abrirEntrevistaGuiada,
+    atualizarEstado,
     privacidade,
   } = useApp();
-
-  const mask = (t: string) => mascararTextoSePrivado(t, privacidade);
-  const fmtBRL = (c: number | null | undefined) => formatBRL(c, { privacidade });
 
   const [verContaAberto, setVerContaAberto] = useState(false);
   const [criteriosSaudeAberto, setCriteriosSaudeAberto] = useState(false);
   const [detalhesAvancadosAbertos, setDetalhesAvancadosAbertos] = useState(false);
+  const [alertaVerCalculo, setAlertaVerCalculo] = useState<AlertaAvaliado | null>(null);
+  const [painelRevisaoAlertasAberto, setPainelRevisaoAlertasAberto] = useState(false);
+
+  const mask = (t: string) => mascararTextoSePrivado(t, privacidade);
+  const fmtBRL = (c: number | null | undefined) => formatBRL(c, { privacidade });
 
   const saldos = useMemo(() => calcularSaldosContas(estado), [estado]);
   const hojeCalc = useMemo(() => calcularQuantoCabeGastarHoje(estado), [estado]);
@@ -86,41 +95,19 @@ export const HojePage: React.FC = () => {
     () => gerarGuiaAssistenteLeigo(estado, competenciaSelecionada),
     [estado, competenciaSelecionada],
   );
+  const alertas = useMemo(
+    () =>
+      avaliarAlertasFinanceiros(estado, {
+        competenciaEmFoco: competenciaSelecionada,
+      }),
+    [estado, competenciaSelecionada],
+  );
   const etapa = useMemo(() => calcularEtapaRecuperacao(estado), [estado]);
 
   const mesRef =
     projecao.meses.find((m) => m.competencia === competenciaSelecionada) ?? projecao.meses[0];
 
   const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
-
-  // Weekly flexible envelope for Alimentação (explicitly handles future cycle vs active cycle capped by real cash)
-  const catAlim = mesRef?.categoriasDetalhe.find(
-    (c) => c.categoriaId === 'alimentacao' || c.flexivelSemanal,
-  );
-  const cicloAlimFuturo = Boolean(
-    mesRef && compararDatas(estado.dataReferenciaHoje, primeiroDiaDoMes(mesRef.competencia)) < 0,
-  );
-  const envelopeAlim = useMemo(() => {
-    if (!catAlim || !mesRef) return null;
-    if (cicloAlimFuturo) {
-      const { ano, mes } = parsearCompetencia(mesRef.competencia);
-      const diasMes = diasNoMes(ano, mes);
-      return calcularEnvelopeSemanal(catAlim.restanteCentavos, diasMes, catAlim.restanteCentavos);
-    }
-    const dias = diasRestantesNoMes(estado.dataReferenciaHoje, mesRef.competencia);
-    const caixaUtilizavel = Math.max(
-      0,
-      saldos.saldoOperacionalRealCentavos - hojeCalc.reservasEProvisoesProtegidasCentavos,
-    );
-    return calcularEnvelopeSemanal(catAlim.restanteCentavos, dias, caixaUtilizavel);
-  }, [
-    catAlim,
-    mesRef,
-    cicloAlimFuturo,
-    estado.dataReferenciaHoje,
-    saldos.saldoOperacionalRealCentavos,
-    hojeCalc.reservasEProvisoesProtegidasCentavos,
-  ]);
 
   // Next due commitment
   const proximoCompromisso = useMemo(() => {
@@ -159,7 +146,7 @@ export const HojePage: React.FC = () => {
     return items;
   }, [mesRef]);
 
-  const navegarDestino = (destino: DestinoGuiaLeigo) => {
+  const navegarDestino = (destino: DestinoGuiaLeigo | DestinoAlerta) => {
     if (destino === 'entrevista') {
       void abrirEntrevistaGuiada();
     } else if (destino === 'revisao') {
@@ -167,6 +154,67 @@ export const HojePage: React.FC = () => {
     } else {
       setRota(destino);
     }
+  };
+
+  const handleAdiarAlerta = async (al: AlertaAvaliado, dias = 3) => {
+    const ate = adicionarDias(estado.dataReferenciaHoje, dias);
+    await atualizarEstado(
+      (atual) =>
+        atualizarEstadoAlerta(atual, al.chave, {
+          status: 'adiado',
+          adiadoAte: ate,
+          vistoEm: new Date().toISOString(),
+          notificadoEm: atual.alertasEstado?.[al.chave]?.notificadoEm ?? null,
+          ultimaGravidade: al.gravidadePeso,
+          ultimaDataCritica: al.dataCritica,
+          ultimoValorImpactoCentavos: al.valorImpactoCentavos,
+        }),
+      {
+        permitirDesfazer: true,
+        toast: {
+          tipo: 'info',
+          titulo: `Aviso adiado até ${formatarDataBR(ate)}`,
+          descricao: 'Ele volta antes se houver piora relevante ou vencimento.',
+        },
+      },
+    );
+  };
+
+  const handleDispensarAlerta = async (al: AlertaAvaliado) => {
+    await atualizarEstado(
+      (atual) =>
+        atualizarEstadoAlerta(atual, al.chave, {
+          status: 'dispensado',
+          adiadoAte: null,
+          vistoEm: new Date().toISOString(),
+          notificadoEm: atual.alertasEstado?.[al.chave]?.notificadoEm ?? null,
+          ultimaGravidade: al.gravidadePeso,
+          ultimaDataCritica: al.dataCritica,
+          ultimoValorImpactoCentavos: al.valorImpactoCentavos,
+        }),
+      {
+        permitirDesfazer: true,
+        toast: {
+          tipo: 'info',
+          titulo: 'Aviso dispensado da tela inicial',
+          descricao: 'Compromissos em aberto continuam acessíveis no painel de revisão.',
+        },
+      },
+    );
+  };
+
+  const handleReativarAlerta = async (al: AlertaAvaliado) => {
+    await atualizarEstado((atual) =>
+      atualizarEstadoAlerta(atual, al.chave, {
+        status: 'ativo',
+        adiadoAte: null,
+        vistoEm: new Date().toISOString(),
+        notificadoEm: atual.alertasEstado?.[al.chave]?.notificadoEm ?? null,
+        ultimaGravidade: al.gravidadePeso,
+        ultimaDataCritica: al.dataCritica,
+        ultimoValorImpactoCentavos: al.valorImpactoCentavos,
+      }),
+    );
   };
 
   const heroEstilo =
@@ -191,10 +239,12 @@ export const HojePage: React.FC = () => {
             accent: 'var(--color-success)',
           };
 
+  const totalPainelRevisao = alertas.revisao.length + alertas.adiadosOuDispensados.length;
+
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* ===================================================================== */}
-      {/* MODO ASSISTENTE (PAINEL SIMPLES PARA LEIGOS — ZERO GRÁFICOS DE CARA!) */}
+      {/* MODO ASSISTENTE (PAINEL SIMPLES PARA LEIGOS — SEM CARD SEMANAL DE COMIDA!) */}
       {/* ===================================================================== */}
       {modoAssistente ? (
         <>
@@ -240,7 +290,7 @@ export const HojePage: React.FC = () => {
                 </p>
               </div>
 
-              {/* 3 Everyday Plain-Language Numbers */}
+              {/* 3 Everyday Plain-Language Numbers (Saldo Real, Livre Hoje, Resultado do Mês) */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
                 <div className="surface-subtle p-3.5 space-y-1">
                   <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
@@ -282,17 +332,19 @@ export const HojePage: React.FC = () => {
 
                 <div className="surface-subtle p-3.5 space-y-1">
                   <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
-                    {catAlim ? `${catAlim.nome} na semana` : 'Gasto semanal sugerido'}
+                    Previsão de {mesRef ? formatarCompetenciaBR(mesRef.competencia, true) : 'mês'}
                   </p>
-                  <p className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
-                    <MoneyText value={envelopeAlim?.tetoSemanalSugeridoCentavos ?? 0} />
-                  </p>
+                  {mesRef?.incompleto ? (
+                    <p className="font-display font-bold text-base leading-snug pt-0.5" style={{ color: 'var(--color-warning)' }}>
+                      Faltam dados
+                    </p>
+                  ) : (
+                    <p className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
+                      <MoneyText value={mesRef?.resultadoMesCentavos ?? 0} showSign colorize />
+                    </p>
+                  )}
                   <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
-                    {cicloAlimFuturo && mesRef
-                      ? `Referência para ${formatarCompetenciaBR(mesRef.competencia, true)}`
-                      : envelopeAlim?.limitadoPorCaixa
-                        ? 'Ajustado ao saldo de hoje'
-                        : 'Limite tranquilo para 7 dias'}
+                    Reserva separada: <strong className="tabular-nums">{fmtBRL(saldos.saldoReservaSeparadaCentavos)}</strong>
                   </p>
                 </div>
               </div>
@@ -318,6 +370,91 @@ export const HojePage: React.FC = () => {
               </div>
             </div>
           </section>
+
+          {/* 1B. AVISO PRINCIPAL DO MOTOR DE ALERTAS (com Ver cálculo, Adiar, Dispensar + Painel de Revisão) */}
+          {alertas.principal && (
+            <Card padding="md" className="space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  <BellRing
+                    className="w-5 h-5 shrink-0 mt-0.5"
+                    style={{
+                      color:
+                        alertas.principal.severidade === 'critico'
+                          ? 'var(--color-danger)'
+                          : alertas.principal.severidade === 'atencao'
+                            ? 'var(--color-warning)'
+                            : alertas.principal.severidade === 'positivo'
+                              ? 'var(--color-success)'
+                              : 'var(--color-info)',
+                    }}
+                    aria-hidden="true"
+                  />
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-semibold text-sm">{mask(alertas.principal.titulo)}</p>
+                      {alertas.principal.dataCritica && (
+                        <Badge variant={alertas.principal.severidade === 'critico' ? 'critico' : 'atencao'}>
+                          {formatarDataBR(alertas.principal.dataCritica)}
+                        </Badge>
+                      )}
+                    </div>
+                    <p className="text-xs sm:text-sm mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                      {mask(alertas.principal.mensagem)}
+                    </p>
+                  </div>
+                </div>
+                {totalPainelRevisao > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPainelRevisaoAlertasAberto(true)}
+                    className="text-xs font-semibold px-2.5 py-1.5 rounded-lg border shrink-0"
+                    style={{
+                      borderColor: 'var(--color-border-strong)',
+                      color: 'var(--color-primary)',
+                    }}
+                  >
+                    Ver todos os avisos ({alertas.ativos.length})
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => navegarDestino(alertas.principal!.acaoDestino)}
+                  className="btn-base btn-sm btn-primary"
+                >
+                  {alertas.principal.acaoRotulo}
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAlertaVerCalculo(alertas.principal)}
+                  className="btn-base btn-sm btn-secondary"
+                >
+                  <Info className="w-3.5 h-3.5" />
+                  Ver cálculo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAdiarAlerta(alertas.principal!, 3)}
+                  className="btn-base btn-sm btn-ghost"
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  Adiar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDispensarAlerta(alertas.principal!)}
+                  className="btn-base btn-sm btn-ghost"
+                >
+                  <X className="w-3.5 h-3.5" />
+                  Dispensar
+                </button>
+              </div>
+            </Card>
+          )}
 
           {/* 2. RESUME INTERVIEW CARD (when user skipped questions during setup) */}
           {guia.pendenciasEntrevista > 0 && (
@@ -637,7 +774,7 @@ export const HojePage: React.FC = () => {
                     <Badge variant="info">Etapa {etapa.etapaAtual} de 4</Badge>
                   </div>
                   <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-                    {etapa.descricao}
+                    {mask(etapa.descricao)}
                   </p>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {etapa.progressoEtapas.map((et) => (
@@ -777,7 +914,7 @@ export const HojePage: React.FC = () => {
             </div>
           )}
 
-          {/* LAYER 1: 4 Analytical KPI Cards */}
+          {/* LAYER 1: 4 Analytical KPI Cards (Saldo, Livre Hoje, Reserva Separada, Resultado Mês) */}
           <section aria-label="Diagnóstico imediato">
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-3.5">
               <Card padding="md" className="flex flex-col justify-between gap-2">
@@ -796,9 +933,9 @@ export const HojePage: React.FC = () => {
                   </p>
                 </div>
                 <div className="pt-1 flex items-center justify-between text-xs border-t" style={{ borderColor: 'var(--color-border)' }}>
-                  <span style={{ color: 'var(--color-text-muted)' }}>Reserva separada</span>
+                  <span style={{ color: 'var(--color-text-muted)' }}>Utilizável hoje</span>
                   <strong className="tabular-nums">
-                    <MoneyText value={saldos.saldoReservaSeparadaCentavos} />
+                    <MoneyText value={alertas.saldoUtilizavelTotalCentavos} />
                   </strong>
                 </div>
               </Card>
@@ -852,39 +989,25 @@ export const HojePage: React.FC = () => {
               <Card padding="md" className="flex flex-col justify-between gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>
-                    {catAlim ? `${catAlim.nome} (7 dias)` : 'Envelope semanal'}
+                    Reserva separada
                   </span>
-                  {cicloAlimFuturo && mesRef ? (
-                    <Badge variant="projetado">Prev. {formatarCompetenciaBR(mesRef.competencia, true)}</Badge>
-                  ) : envelopeAlim?.limitadoPorCaixa ? (
-                    <Badge variant="atencao">Limitado caixa</Badge>
-                  ) : (
-                    <Utensils className="w-4 h-4" style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
-                  )}
+                  <PiggyBank className="w-4 h-4" style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
                 </div>
                 <div>
                   <p className="font-display font-extrabold text-2xl sm:text-[26px] leading-tight">
-                    <MoneyText value={envelopeAlim?.tetoSemanalSugeridoCentavos ?? 0} />
+                    <MoneyText value={saldos.saldoReservaSeparadaCentavos} />
                   </p>
                   <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                    {catAlim
-                      ? cicloAlimFuturo && mesRef
-                        ? `Ciclo de ${formatarCompetenciaBR(mesRef.competencia, true)} ainda não iniciado • Base ${fmtBRL(catAlim.planejadoCentavos)}/mês.`
-                        : envelopeAlim?.limitadoPorCaixa
-                          ? `Limitado pelo caixa atual • Restam ${fmtBRL(catAlim.restanteCentavos)} no envelope.`
-                          : `Restam ${fmtBRL(catAlim.restanteCentavos)} de ${fmtBRL(catAlim.planejadoCentavos)} no mês.`
-                      : 'Configure categorias no Plano.'}
+                    Meta inicial: {fmtBRL(metaReserva)} • {pctReserva}% alcançado.
                   </p>
                 </div>
-                {catAlim && (
-                  <div className="pt-1 space-y-1">
-                    <ProgressBar
-                      percent={catAlim.percentualConsumido}
-                      label={`Consumo de ${catAlim.nome}`}
-                      tone={catAlim.percentualConsumido > 95 ? 'critico' : catAlim.percentualConsumido > 75 ? 'atencao' : 'primary'}
-                    />
-                  </div>
-                )}
+                <div className="pt-1">
+                  <ProgressBar
+                    percent={pctReserva}
+                    label="Progresso da reserva"
+                    tone={pctReserva >= 100 ? 'positivo' : 'primary'}
+                  />
+                </div>
               </Card>
 
               <Card padding="md" className="flex flex-col justify-between gap-2">
@@ -920,26 +1043,65 @@ export const HojePage: React.FC = () => {
             </div>
           </section>
 
-          {/* Single Highest-Priority Alert Banner */}
-          <AlertBanner
-            severity={diagnostico.avisoPrincipal.severidade}
-            title={mask(diagnostico.avisoPrincipal.titulo)}
-            description={mask(diagnostico.avisoPrincipal.motivo)}
-            action={
-              <button
-                type="button"
-                onClick={() => {
-                  const d = diagnostico.avisoPrincipal.acaoDestino;
-                  if (d === 'revisao') setModalRevisaoAberto(true);
-                  else setRota(d);
-                }}
-                className="btn-base btn-sm btn-secondary w-full sm:w-auto"
-              >
-                {diagnostico.avisoPrincipal.acaoRotulo}
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            }
-          />
+          {/* Single Highest-Priority Alert Banner with Ver cálculo, Adiar, Dispensar & Review Panel */}
+          {alertas.principal ? (
+            <AlertBanner
+              severity={alertas.principal.severidade}
+              title={mask(alertas.principal.titulo)}
+              description={mask(alertas.principal.mensagem)}
+              action={
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => navegarDestino(alertas.principal!.acaoDestino)}
+                    className="btn-base btn-sm btn-primary"
+                  >
+                    {alertas.principal.acaoRotulo}
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAlertaVerCalculo(alertas.principal)}
+                    className="btn-base btn-sm btn-secondary"
+                  >
+                    Ver cálculo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleAdiarAlerta(alertas.principal!, 3)}
+                    className="btn-base btn-sm btn-ghost"
+                  >
+                    Adiar
+                  </button>
+                  {totalPainelRevisao > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPainelRevisaoAlertasAberto(true)}
+                      className="btn-base btn-sm btn-ghost"
+                    >
+                      Avisos ({alertas.ativos.length})
+                    </button>
+                  )}
+                </div>
+              }
+            />
+          ) : (
+            <AlertBanner
+              severity={diagnostico.avisoPrincipal.severidade}
+              title={mask(diagnostico.avisoPrincipal.titulo)}
+              description={mask(diagnostico.avisoPrincipal.motivo)}
+              action={
+                <button
+                  type="button"
+                  onClick={() => navegarDestino(diagnostico.avisoPrincipal.acaoDestino)}
+                  className="btn-base btn-sm btn-secondary w-full sm:w-auto"
+                >
+                  {diagnostico.avisoPrincipal.acaoRotulo}
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              }
+            />
+          )}
 
           {/* LAYER 2 + LAYER 3: Diagnosis & Actions */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -963,7 +1125,7 @@ export const HojePage: React.FC = () => {
                 </div>
 
                 <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-                  {diagnostico.resumoExecutivo}
+                  {mask(diagnostico.resumoExecutivo)}
                 </p>
 
                 <button
@@ -983,7 +1145,7 @@ export const HojePage: React.FC = () => {
                       <li key={f.criterio} className="surface-subtle p-2.5 flex items-start justify-between gap-2 text-xs">
                         <div>
                           <p className="font-semibold">{f.criterio}</p>
-                          <p style={{ color: 'var(--color-text-secondary)' }}>{f.detalhe}</p>
+                          <p style={{ color: 'var(--color-text-secondary)' }}>{mask(f.detalhe)}</p>
                         </div>
                         <Badge
                           variant={
@@ -1056,12 +1218,12 @@ export const HojePage: React.FC = () => {
                         {idx + 1}
                       </span>
                       <div className="min-w-0">
-                        <p className="font-semibold text-sm">{acao.titulo}</p>
+                        <p className="font-semibold text-sm">{mask(acao.titulo)}</p>
                         <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
-                          {acao.explicacao}
+                          {mask(acao.explicacao)}
                         </p>
                         <p className="text-[11px] font-medium mt-1" style={{ color: 'var(--color-primary)' }}>
-                          {acao.impactoTexto}
+                          {mask(acao.impactoTexto)}
                         </p>
                       </div>
                     </div>
@@ -1107,7 +1269,7 @@ export const HojePage: React.FC = () => {
                 <Badge variant="info">Etapa {etapa.etapaAtual} de 4</Badge>
               </div>
               <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-                {etapa.descricao}
+                {mask(etapa.descricao)}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {etapa.progressoEtapas.map((et) => (
@@ -1198,6 +1360,219 @@ export const HojePage: React.FC = () => {
           </section>
         </>
       )}
+
+      {/* Modal: "Ver cálculo" de qualquer alerta + Fontes oficiais "Saiba mais" */}
+      <Modal
+        open={alertaVerCalculo !== null}
+        onClose={() => setAlertaVerCalculo(null)}
+        title={alertaVerCalculo ? mask(alertaVerCalculo.titulo) : ''}
+        subtitle={
+          alertaVerCalculo
+            ? `Origem do aviso: cenário ${alertaVerCalculo.cenario} • calculado localmente em ${formatarDataBR(alertas.dataCivil)}`
+            : undefined
+        }
+        maxWidth="md"
+      >
+        {alertaVerCalculo && (
+          <div className="space-y-4 text-sm">
+            <p className="leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+              {mask(alertaVerCalculo.mensagem)}
+            </p>
+
+            <div className="surface-subtle p-3.5 space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>
+                Evidências usadas no cálculo
+              </p>
+              <dl className="divide-y text-xs sm:text-sm" style={{ borderColor: 'var(--color-border)' }}>
+                {alertaVerCalculo.evidencias.map((ev, idx) => (
+                  <div key={idx} className="py-2 flex justify-between gap-2">
+                    <dt style={{ color: 'var(--color-text-secondary)' }}>{ev.rotulo}</dt>
+                    <dd className="font-semibold text-right tabular-nums">{mask(ev.valor)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </div>
+
+            {alertaVerCalculo.fontes.length > 0 && (
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>
+                  Saiba mais (fontes oficiais)
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {alertaVerCalculo.fontes.map((f) => (
+                    <a
+                      key={f.url}
+                      href={f.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-xl border"
+                      style={{
+                        borderColor: 'var(--color-border-strong)',
+                        color: 'var(--color-primary)',
+                      }}
+                    >
+                      {f.titulo} ({f.orgao})
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const al = alertaVerCalculo;
+                    setAlertaVerCalculo(null);
+                    void handleAdiarAlerta(al, 3);
+                  }}
+                  className="btn-base btn-sm btn-secondary"
+                >
+                  Adiar 3 dias
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const al = alertaVerCalculo;
+                    setAlertaVerCalculo(null);
+                    void handleDispensarAlerta(al);
+                  }}
+                  className="btn-base btn-sm btn-ghost"
+                >
+                  Dispensar
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const dest = alertaVerCalculo.acaoDestino;
+                  setAlertaVerCalculo(null);
+                  navegarDestino(dest);
+                }}
+                className="btn-base btn-sm btn-primary"
+              >
+                {alertaVerCalculo.acaoRotulo}
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal: Painel de Revisão com todos os avisos secundários e adiados */}
+      <Modal
+        open={painelRevisaoAlertasAberto}
+        onClose={() => setPainelRevisaoAlertasAberto(false)}
+        title="Painel de revisões e avisos"
+        subtitle="Ordenados do mais urgente para o planejamento. Compromissos adiados permanecem visíveis aqui enquanto estiverem em aberto."
+        maxWidth="lg"
+      >
+        <div className="space-y-4">
+          {alertas.ativos.length > 0 && (
+            <div className="space-y-2.5">
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>
+                Avisos ativos ({alertas.ativos.length})
+              </p>
+              {alertas.ativos.map((al) => (
+                <div
+                  key={al.chave}
+                  className="surface-subtle p-3.5 rounded-xl space-y-2"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-sm">{mask(al.titulo)}</p>
+                      <p className="text-xs mt-0.5 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                        {mask(al.mensagem)}
+                      </p>
+                    </div>
+                    <Badge
+                      variant={
+                        al.severidade === 'critico'
+                          ? 'critico'
+                          : al.severidade === 'atencao'
+                            ? 'atencao'
+                            : al.severidade === 'positivo'
+                              ? 'positivo'
+                              : 'info'
+                      }
+                    >
+                      {al.cenario}
+                    </Badge>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPainelRevisaoAlertasAberto(false);
+                        navegarDestino(al.acaoDestino);
+                      }}
+                      className="btn-base btn-sm btn-primary"
+                    >
+                      {al.acaoRotulo}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPainelRevisaoAlertasAberto(false);
+                        setAlertaVerCalculo(al);
+                      }}
+                      className="btn-base btn-sm btn-secondary"
+                    >
+                      Ver cálculo
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleAdiarAlerta(al, 3)}
+                      className="btn-base btn-sm btn-ghost"
+                    >
+                      Adiar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDispensarAlerta(al)}
+                      className="btn-base btn-sm btn-ghost"
+                    >
+                      Dispensar
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {alertas.adiadosOuDispensados.length > 0 && (
+            <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
+              <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>
+                Adiados ou dispensados ainda em aberto ({alertas.adiadosOuDispensados.length})
+              </p>
+              {alertas.adiadosOuDispensados.map(({ alerta: al, estado: st }) => (
+                <div
+                  key={al.chave}
+                  className="surface-subtle p-3 rounded-xl flex flex-wrap items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">{mask(al.titulo)}</p>
+                    <p style={{ color: 'var(--color-text-muted)' }}>
+                      {st.status === 'adiado' && st.adiadoAte
+                        ? `Adiado até ${formatarDataBR(st.adiadoAte)}`
+                        : 'Dispensado da tela inicial'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleReativarAlerta(al)}
+                    className="btn-base btn-sm btn-secondary"
+                  >
+                    Mostrar novamente
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </Modal>
 
       {/* "Ver conta" Detailed Safe-to-Spend Explanation Modal */}
       <Modal

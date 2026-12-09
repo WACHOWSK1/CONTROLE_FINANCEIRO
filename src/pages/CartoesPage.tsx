@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Check,
   CheckCircle2,
   CreditCard,
   Edit3,
@@ -8,18 +9,27 @@ import {
   RefreshCw,
   RotateCcw,
   Split,
+  Tag,
+  Trash2,
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { calcularFaturaMes } from '../domain/cards';
 import {
   adicionarNovoCartao,
   adicionarRecorrenciaCartao,
+  alternarSinalizacaoRecorrencia,
   atualizarConfiguracaoCartao,
   atualizarReferenciaFatura,
   confirmarAncoraParcelamentoObservado,
   definirCoberturaRecorrenciaMes,
   detalharGrupoAssinaturas,
+  editarCompraCartao,
+  editarParcelamentoObservado,
   editarRecorrenciaOuTrocarCartao,
+  excluirCartaoCredito,
+  excluirCompraCartao,
+  excluirParcelamentoObservado,
+  excluirRecorrenciaCartao,
   fecharFaturaCartao,
   pagarFaturaCartao,
   pausarRecorrenciaAPartirDe,
@@ -61,6 +71,7 @@ export const CartoesPage: React.FC = () => {
     setCompetenciaSelecionada,
     atualizarEstado,
     abrirEntrevistaGuiada,
+    privacidade,
   } = useApp();
 
   const [cartaoAtivoId, setCartaoAtivoId] = useState<string>(estado.cartoes[0]?.id ?? '');
@@ -105,6 +116,24 @@ export const CartoesPage: React.FC = () => {
   const [idsRecIncluidas, setIdsRecIncluidas] = useState<string[]>([]);
   const [chavesParcIncluidas, setChavesParcIncluidas] = useState<string[]>([]);
   const [idsComprasIncluidas, setIdsComprasIncluidas] = useState<string[]>([]);
+  const [buscaConciliar, setBuscaConciliar] = useState('');
+  const [itemEditInlineChave, setItemEditInlineChave] = useState<string | null>(null);
+  const [inlineNome, setInlineNome] = useState('');
+  const [inlineValStr, setInlineValStr] = useState('');
+  const [novaAssinInlineAberto, setNovaAssinInlineAberto] = useState(false);
+  const [novaAssinInlineNome, setNovaAssinInlineNome] = useState('');
+  const [novaAssinInlineValStr, setNovaAssinInlineValStr] = useState('');
+
+  // Confirm delete card / item states
+  const [confirmarExcluirCartao, setConfirmarExcluirCartao] = useState(false);
+  const [itemParcelaEditar, setItemParcelaEditar] = useState<{
+    origem: 'parcelamento_observado' | 'compra_nova';
+    entidadeId: string;
+    titulo: string;
+    valorCentavos: Centavos;
+  } | null>(null);
+  const [itemParcEdNome, setItemParcEdNome] = useState('');
+  const [itemParcEdValStr, setItemParcEdValStr] = useState('');
 
   const [modalFechar, setModalFechar] = useState(false);
   const [totalFechadoStr, setTotalFechadoStr] = useState('');
@@ -113,7 +142,9 @@ export const CartoesPage: React.FC = () => {
   const [modalPagar, setModalPagar] = useState(false);
   const [valorPagarStr, setValorPagarStr] = useState('');
   const [valorPagarCentavos, setValorPagarCentavos] = useState<Centavos | null>(null);
-  const [contaPagId, setContaPagId] = useState(estado.contas[0]?.id ?? 'principal');
+  const [contaPagId, setContaPagId] = useState(
+    estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ?? estado.contas[0]?.id ?? 'principal',
+  );
   const [dataPag, setDataPag] = useState(estado.dataReferenciaHoje);
   const [pagKey, setPagKey] = useState('');
 
@@ -199,17 +230,67 @@ export const CartoesPage: React.FC = () => {
               setModalNovoCartao(false);
               setNovoCardNome('');
             }}
-            className="space-y-3"
+            className="space-y-3.5"
           >
-            <input
-              type="text"
-              placeholder="Nome / apelido do cartão"
-              value={novoCardNome}
-              onChange={(e) => setNovoCardNome(e.target.value)}
-              className="input-field"
-              required
-            />
-            <div className="flex justify-end gap-2">
+            <div>
+              <label htmlFor="nc0-nome" className="block text-sm font-medium mb-1">
+                Nome / apelido do cartão
+              </label>
+              <input
+                id="nc0-nome"
+                type="text"
+                placeholder="Ex.: Cartão Principal"
+                value={novoCardNome}
+                onChange={(e) => setNovoCardNome(e.target.value)}
+                className="input-field"
+                required
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label htmlFor="nc0-fech" className="block text-xs font-semibold mb-1">
+                  Dia fechamento (opc.)
+                </label>
+                <input
+                  id="nc0-fech"
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={novoCardFech}
+                  onChange={(e) => setNovoCardFech(e.target.value)}
+                  placeholder="Depois"
+                  className="input-field"
+                />
+              </div>
+              <div>
+                <label htmlFor="nc0-venc" className="block text-xs font-semibold mb-1">
+                  Dia vencimento (opc.)
+                </label>
+                <input
+                  id="nc0-venc"
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={novoCardVenc}
+                  onChange={(e) => setNovoCardVenc(e.target.value)}
+                  placeholder="Depois"
+                  className="input-field"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <MoneyInput
+                label="Limite total (opcional)"
+                value={novoCardLimiteStr}
+                onChange={(raw) => setNovoCardLimiteStr(raw)}
+              />
+              <MoneyInput
+                label="Média mensal (opcional)"
+                value={novoCardMediaStr}
+                onChange={(raw) => setNovoCardMediaStr(raw)}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
               <button type="button" onClick={() => setModalNovoCartao(false)} className="btn-base btn-secondary">
                 Cancelar
               </button>
@@ -239,9 +320,22 @@ export const CartoesPage: React.FC = () => {
     setNovoTotalBancoCentavos(
       resumoFatura.totalReferenciaCentavos ?? resumoFatura.totalSelecionadoCentavos,
     );
-    setIdsRecIncluidas([]);
-    setChavesParcIncluidas([]);
-    setIdsComprasIncluidas([]);
+    setIdsRecIncluidas(
+      mensalidadesESeguro.filter((i) => i.cobertura === 'incluida').map((i) => i.entidadeId),
+    );
+    setChavesParcIncluidas(
+      parcelasALancar
+        .filter((i) => i.origem === 'parcelamento_observado' && i.cobertura === 'incluida')
+        .map((i) => i.chave),
+    );
+    setIdsComprasIncluidas(
+      [...parcelasALancar, ...comprasAVistaEEstornos]
+        .filter((i) => i.origem !== 'parcelamento_observado' && i.cobertura === 'incluida')
+        .map((i) => i.entidadeId),
+    );
+    setBuscaConciliar('');
+    setItemEditInlineChave(null);
+    setNovaAssinInlineAberto(false);
     setModalConferirBanco(true);
   };
 
@@ -361,7 +455,7 @@ export const CartoesPage: React.FC = () => {
               >
                 <p className="text-xs font-semibold leading-tight">{c.nome}</p>
                 <p className="font-display font-bold text-sm tabular-nums mt-0.5">
-                  {resC.incompleta ? 'A informar' : formatBRL(resC.totalSelecionadoCentavos)}
+                  {resC.incompleta ? 'A informar' : formatBRL(resC.totalSelecionadoCentavos, { privacidade })}
                 </p>
               </button>
             );
@@ -479,14 +573,14 @@ export const CartoesPage: React.FC = () => {
             </p>
             {resumoFatura.totalMinimoCentavos !== resumoFatura.totalPrudenteCentavos && (
               <p className="text-xs mt-0.5 tabular-nums" style={{ color: 'var(--color-warning)' }}>
-                Faixa por cobertura a conferir: {formatBRL(resumoFatura.totalMinimoCentavos)} a{' '}
-                {formatBRL(resumoFatura.totalPrudenteCentavos)}
+                Faixa por cobertura a conferir: {formatBRL(resumoFatura.totalMinimoCentavos, { privacidade })} a{' '}
+                {formatBRL(resumoFatura.totalPrudenteCentavos, { privacidade })}
               </p>
             )}
             {resumoFatura.espacoRestanteMediaCentavos !== null && (
               <p className="text-xs mt-0.5 tabular-nums" style={{ color: 'var(--color-text-secondary)' }}>
-                Dentro da média de {formatBRL(resumoFatura.mediaMensalCentavos)} (restam{' '}
-                {formatBRL(resumoFatura.espacoRestanteMediaCentavos)} para demais gastos).
+                Dentro da média de {formatBRL(resumoFatura.mediaMensalCentavos, { privacidade })} (restam{' '}
+                {formatBRL(resumoFatura.espacoRestanteMediaCentavos, { privacidade })} para demais gastos).
               </p>
             )}
           </div>
@@ -585,7 +679,7 @@ export const CartoesPage: React.FC = () => {
             {resumoFatura.divergenciaFechamentoCentavos !== 0 && (
               <span style={{ color: 'var(--color-warning)' }}>
                 Diferença de conciliação:{' '}
-                <strong>{formatBRL(resumoFatura.divergenciaFechamentoCentavos, { mostrarSinal: true })}</strong>
+                <strong>{formatBRL(resumoFatura.divergenciaFechamentoCentavos, { privacidade, mostrarSinal: true })}</strong>
               </span>
             )}
           </div>
@@ -710,13 +804,13 @@ export const CartoesPage: React.FC = () => {
                           }
                           className="input-field min-h-[32px] py-1 px-2 text-xs w-auto"
                         >
-                          <option value="incluida">Já incluída na referência</option>
-                          <option value="nao_incluida">Falta lançar (somar)</option>
-                          <option value="a_conferir">A conferir (prudente)</option>
+                          <option value="incluida">Já caiu no banco</option>
+                          <option value="nao_incluida">Ainda vai cair (somar)</option>
+                          <option value="a_conferir">Falta conferir (segurança)</option>
                         </select>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1">
                         {rec && (
                           <button
                             type="button"
@@ -725,6 +819,37 @@ export const CartoesPage: React.FC = () => {
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                             Editar
+                          </button>
+                        )}
+                        {rec && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void atualizarEstado(
+                                (atual) =>
+                                  alternarSinalizacaoRecorrencia(
+                                    atual,
+                                    cartaoAtivo.id,
+                                    rec.id,
+                                    'poucoUsada',
+                                  ),
+                                {
+                                  toast: {
+                                    tipo: 'info',
+                                    titulo: rec.poucoUsada
+                                      ? 'Marcação removida'
+                                      : `${rec.nome} marcada para revisão`,
+                                  },
+                                },
+                              )
+                            }
+                            className="btn-base btn-sm btn-ghost text-xs"
+                            style={{
+                              color: rec.poucoUsada ? 'var(--color-warning)' : undefined,
+                            }}
+                          >
+                            <Tag className="w-3.5 h-3.5" />
+                            {rec.poucoUsada ? 'Pouco usada ✓' : 'Pouco usada?'}
                           </button>
                         )}
                         {rec?.tipo === 'assinaturas_agrupadas' && (
@@ -763,6 +888,30 @@ export const CartoesPage: React.FC = () => {
                           <PauseCircle className="w-3.5 h-3.5" />
                           Pausar próx. mês
                         </button>
+                        {rec && (
+                          <button
+                            type="button"
+                            aria-label={`Excluir assinatura ${rec.nome}`}
+                            onClick={() =>
+                              void atualizarEstado(
+                                (atual) =>
+                                  excluirRecorrenciaCartao(atual, cartaoAtivo.id, rec.id),
+                                {
+                                  permitirDesfazer: true,
+                                  toast: {
+                                    tipo: 'info',
+                                    titulo: `Assinatura "${rec.nome}" excluída`,
+                                  },
+                                },
+                              )
+                            }
+                            className="btn-base btn-sm btn-ghost text-xs"
+                            style={{ color: 'var(--color-danger)' }}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Excluir
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -785,7 +934,7 @@ export const CartoesPage: React.FC = () => {
                     </p>
                     <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
                       {cand.observacao ?? 'Não entra na projeção até você confirmar.'} (
-                      {formatBRL(cand.valorPrevistoCentavos)})
+                      {formatBRL(cand.valorPrevistoCentavos, { privacidade })})
                     </p>
                   </div>
                   <button
@@ -832,28 +981,77 @@ export const CartoesPage: React.FC = () => {
             </p>
           </div>
 
-          {/* Anchored installments & new purchases */}
+          {/* Anchored installments & new purchases (with Edit & Delete!) */}
           {[...parcelasALancar, ...comprasAVistaEEstornos].length > 0 && (
             <div className="space-y-2">
               {[...parcelasALancar, ...comprasAVistaEEstornos].map((item) => (
                 <div
                   key={item.chave}
-                  className="surface-subtle p-3 flex items-center justify-between gap-2 text-sm"
+                  className="surface-subtle p-3 flex flex-wrap items-center justify-between gap-2 text-sm"
                 >
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="font-medium truncate">{item.titulo}</p>
                     <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
                       {item.cobertura === 'incluida'
-                        ? 'Já incluída no total bancário'
+                        ? 'Já caiu no banco'
                         : item.cobertura === 'nao_incluida'
-                          ? 'A lançar (somada à projeção)'
-                          : 'A conferir'}
+                          ? 'Ainda vai cair (somada à fatura)'
+                          : 'Falta conferir'}
                       {item.dataLancamento ? ` • Lançado em ${formatarDataBR(item.dataLancamento)}` : ' • Data a confirmar'}
                     </p>
                   </div>
-                  <span className="font-display font-bold shrink-0">
-                    <MoneyText value={item.valorCentavos} showSign={item.tipo === 'estorno'} colorize={item.tipo === 'estorno'} />
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="font-display font-bold mr-1">
+                      <MoneyText value={item.valorCentavos} showSign={item.tipo === 'estorno'} colorize={item.tipo === 'estorno'} />
+                    </span>
+                    {(item.origem === 'parcelamento_observado' || item.origem === 'compra_nova') && (
+                      <>
+                        <button
+                          type="button"
+                          aria-label={`Editar ${item.titulo}`}
+                          onClick={() => {
+                            const origem =
+                              item.origem === 'parcelamento_observado'
+                                ? 'parcelamento_observado'
+                                : 'compra_nova';
+                            setItemParcelaEditar({
+                              origem,
+                              entidadeId: item.entidadeId,
+                              titulo: item.titulo.replace(/\s*\(\d+\/\d+\)$/, ''),
+                              valorCentavos: Math.abs(item.valorCentavos),
+                            });
+                            setItemParcEdNome(item.titulo.replace(/\s*\(\d+\/\d+\)$/, ''));
+                            setItemParcEdValStr(centavosParaInput(Math.abs(item.valorCentavos)));
+                          }}
+                          className="btn-base btn-sm btn-ghost"
+                          title="Editar nome ou valor"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Excluir ${item.titulo}`}
+                          onClick={() =>
+                            void atualizarEstado(
+                              (atual) =>
+                                item.origem === 'parcelamento_observado'
+                                  ? excluirParcelamentoObservado(atual, cartaoAtivo.id, item.entidadeId)
+                                  : excluirCompraCartao(atual, cartaoAtivo.id, item.entidadeId),
+                              {
+                                permitirDesfazer: true,
+                                toast: { tipo: 'info', titulo: `"${item.titulo}" removido da fatura` },
+                              },
+                            )
+                          }
+                          className="btn-base btn-sm btn-ghost"
+                          style={{ color: 'var(--color-danger)' }}
+                          title="Excluir parcela ou compra"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -882,7 +1080,7 @@ export const CartoesPage: React.FC = () => {
                         <p className="font-semibold text-sm">{p.estabelecimento}</p>
                         <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                           {p.quantidadeOriginal ? `${p.quantidadeOriginal}x` : 'Qtd. a conferir'} de{' '}
-                          {valorRef > 0 ? formatBRL(valorRef) : 'valor a conferir'}
+                          {valorRef > 0 ? formatBRL(valorRef, { privacidade }) : 'valor a conferir'}
                           {p.dataCompra ? ` • Compra ${formatarDataBR(p.dataCompra)}` : p.mesCompra ? ` • Mês ${p.mesCompra}` : ''}
                         </p>
                         {p.observacao && (
@@ -916,6 +1114,23 @@ export const CartoesPage: React.FC = () => {
                           {testando ? 'Remover hipótese' : 'E se cair nesta fatura?'}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void atualizarEstado(
+                            (atual) => excluirParcelamentoObservado(atual, cartaoAtivo.id, p.id),
+                            {
+                              permitirDesfazer: true,
+                              toast: { tipo: 'info', titulo: `"${p.estabelecimento}" removido` },
+                            },
+                          )
+                        }
+                        className="btn-base btn-sm btn-ghost"
+                        style={{ color: 'var(--color-danger)' }}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Excluir
+                      </button>
                     </div>
                   </div>
                 );
@@ -1059,13 +1274,26 @@ export const CartoesPage: React.FC = () => {
               </span>
             </label>
           )}
-          <div className="flex justify-end gap-2">
-            <button type="button" onClick={() => setModalDatas(false)} className="btn-base btn-secondary">
-              Cancelar
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
+            <button
+              type="button"
+              onClick={() => {
+                setModalDatas(false);
+                setConfirmarExcluirCartao(true);
+              }}
+              className="btn-base btn-sm btn-danger"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Excluir cartão
             </button>
-            <button type="submit" className="btn-base btn-primary">
-              Salvar configuração
-            </button>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setModalDatas(false)} className="btn-base btn-secondary">
+                Cancelar
+              </button>
+              <button type="submit" className="btn-base btn-primary">
+                Salvar configuração
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
@@ -1390,146 +1618,775 @@ export const CartoesPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* Modal: Reconcile Updated Bank Open Total (Recorrencias + Parcelamentos + Compras!) */}
+      {/* Modal: REDESIGNED Invoice Reconciliation & Organization Workspace (Print 3!) */}
       <Modal
         open={modalConferirBanco}
         onClose={() => setModalConferirBanco(false)}
-        title="Atualizar total lançado pelo banco"
-        subtitle="Marque as assinaturas e parcelas que já entraram neste novo total para conciliar sem somar duas vezes."
+        title={`Conferir e organizar fatura — ${cartaoAtivo.nome}`}
+        subtitle="Informe o valor que aparece hoje no app do banco e toque nos itens que JÁ caíram lá. Você também pode editar, adicionar ou apagar qualquer item aqui."
+        maxWidth="lg"
+      >
+        {(() => {
+          const totalBanco = Math.max(0, novoTotalBancoCentavos ?? 0);
+          const q = buscaConciliar.trim().toLowerCase();
+          const assinFiltradas = mensalidadesESeguro.filter(
+            (i) => !q || i.titulo.toLowerCase().includes(q),
+          );
+          const parcItens = [...parcelasALancar, ...comprasAVistaEEstornos];
+          const parcFiltradas = parcItens.filter(
+            (i) => !q || i.titulo.toLowerCase().includes(q),
+          );
+
+          // Live preview of remaining items NOT marked as already inside the bank total
+          const faltaCairAssin = mensalidadesESeguro
+            .filter((i) => !idsRecIncluidas.includes(i.entidadeId))
+            .reduce((acc, i) => acc + Math.max(0, i.valorCentavos), 0);
+          const faltaCairParc = parcItens
+            .filter((i) =>
+              i.origem === 'parcelamento_observado'
+                ? !chavesParcIncluidas.includes(i.chave)
+                : !idsComprasIncluidas.includes(i.entidadeId),
+            )
+            .reduce((acc, i) => acc + i.valorCentavos, 0);
+          const totalAindaVaiCair = Math.max(0, faltaCairAssin + faltaCairParc);
+          const totalPrevistoLive = Math.max(0, totalBanco + totalAindaVaiCair);
+
+          return (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (novoTotalBancoCentavos === null || novoTotalBancoCentavos < 0) return;
+
+                // Explicitly update coverage for EVERY recurrence (checked -> incluida, unchecked -> nao_incluida)
+                const parcelamentosIncluidos = chavesParcIncluidas
+                  .map((ch) => {
+                    const it = parcelasALancar.find(
+                      (p) => p.chave === ch && p.origem === 'parcelamento_observado',
+                    );
+                    return it && it.numeroParcela
+                      ? { parcelamentoId: it.entidadeId, numeroParcela: it.numeroParcela }
+                      : null;
+                  })
+                  .filter((x): x is { parcelamentoId: string; numeroParcela: number } => x !== null);
+
+                await atualizarEstado(
+                  (atual) => {
+                    let prox = atualizarReferenciaFatura(atual, {
+                      cartaoId: cartaoAtivo.id,
+                      mesVencimento: competenciaSelecionada,
+                      novoTotalReferenciaCentavos: novoTotalBancoCentavos,
+                      dataConferencia: atual.dataReferenciaHoje,
+                      recorrenciasIncluidasIds: idsRecIncluidas,
+                      parcelamentosIncluidos,
+                      comprasIncluidasIds: idsComprasIncluidas,
+                    });
+                    // Ensure unchecked recurrences are explicitly marked 'nao_incluida' so user can also UNCHECK an item cleanly!
+                    for (const item of mensalidadesESeguro) {
+                      if (!idsRecIncluidas.includes(item.entidadeId) && item.cobertura === 'incluida') {
+                        prox = definirCoberturaRecorrenciaMes(
+                          prox,
+                          cartaoAtivo.id,
+                          competenciaSelecionada,
+                          item.entidadeId,
+                          'nao_incluida',
+                        );
+                      }
+                    }
+                    return prox;
+                  },
+                  {
+                    permitirDesfazer: true,
+                    toast: {
+                      tipo: 'sucesso',
+                      titulo: 'Fatura organizada e atualizada',
+                      descricao: `App do banco: ${formatBRL(novoTotalBancoCentavos)} • Previsto final: ${formatBRL(totalPrevistoLive)}.`,
+                    },
+                  },
+                );
+                setModalConferirBanco(false);
+              }}
+              className="space-y-5"
+            >
+              {/* STEP 1: Bank Total + Live 3-Box Preview */}
+              <div className="space-y-3">
+                <MoneyInput
+                  label="1. Quanto aparece hoje no app do banco?"
+                  size="hero"
+                  value={novoTotalBancoStr}
+                  onChange={(raw, c) => {
+                    setNovoTotalBancoStr(raw);
+                    setNovoTotalBancoCentavos(c);
+                  }}
+                  autoFocus
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="surface-subtle p-3 rounded-xl">
+                    <p className="text-[11px] font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                      Já no app do banco
+                    </p>
+                    <p className="font-display font-bold text-base tabular-nums mt-0.5">
+                      <MoneyText value={totalBanco} />
+                    </p>
+                  </div>
+                  <div className="surface-subtle p-3 rounded-xl">
+                    <p className="text-[11px] font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                      Ainda vai cair (+)
+                    </p>
+                    <p className="font-display font-bold text-base tabular-nums mt-0.5" style={{ color: totalAindaVaiCair > 0 ? 'var(--color-warning)' : 'var(--color-success)' }}>
+                      <MoneyText value={totalAindaVaiCair} showSign={totalAindaVaiCair > 0} />
+                    </p>
+                  </div>
+                  <div
+                    className="p-3 rounded-xl border"
+                    style={{
+                      backgroundColor: 'var(--color-primary-soft)',
+                      borderColor: 'var(--color-primary-subtle)',
+                    }}
+                  >
+                    <p className="text-[11px] font-semibold" style={{ color: 'var(--color-primary)' }}>
+                      Total final previsto
+                    </p>
+                    <p className="font-display font-extrabold text-lg tabular-nums mt-0.5">
+                      <MoneyText value={totalPrevistoLive} />
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Filter when there are many items */}
+              {mensalidadesESeguro.length + parcItens.length >= 5 && (
+                <input
+                  type="search"
+                  value={buscaConciliar}
+                  onChange={(e) => setBuscaConciliar(e.target.value)}
+                  placeholder="Filtrar assinatura ou parcela pelo nome..."
+                  aria-label="Filtrar itens da fatura"
+                  className="input-field min-h-[42px] text-sm"
+                />
+              )}
+
+              {/* STEP 2A: Assinaturas e Mensalidades */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold">
+                      2. Assinaturas e mensalidades ({mensalidadesESeguro.length})
+                    </p>
+                    <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                      Toque no item se ele <strong>já apareceu</strong> no extrato do banco.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {mensalidadesESeguro.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const todas = idsRecIncluidas.length === mensalidadesESeguro.length;
+                          setIdsRecIncluidas(
+                            todas ? [] : mensalidadesESeguro.map((i) => i.entidadeId),
+                          );
+                        }}
+                        className="btn-base btn-sm btn-ghost text-xs"
+                      >
+                        {idsRecIncluidas.length === mensalidadesESeguro.length
+                          ? 'Desmarcar todas'
+                          : 'Marcar todas'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNovaAssinInlineNome('');
+                        setNovaAssinInlineValStr('');
+                        setNovaAssinInlineAberto((v) => !v);
+                      }}
+                      className="btn-base btn-sm btn-secondary text-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Nova assinatura
+                    </button>
+                  </div>
+                </div>
+
+                {novaAssinInlineAberto && (
+                  <div
+                    className="p-3 rounded-xl border grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+                    style={{
+                      backgroundColor: 'var(--color-surface-subtle)',
+                      borderColor: 'var(--color-primary-subtle)',
+                    }}
+                  >
+                    <div className="sm:col-span-5">
+                      <label htmlFor="in-rec-nome" className="block text-[11px] font-semibold mb-1">
+                        Nome da assinatura
+                      </label>
+                      <input
+                        id="in-rec-nome"
+                        type="text"
+                        value={novaAssinInlineNome}
+                        onChange={(e) => setNovaAssinInlineNome(e.target.value)}
+                        placeholder="Ex.: Streaming"
+                        className="input-field min-h-[40px] text-sm"
+                      />
+                    </div>
+                    <div className="sm:col-span-4">
+                      <MoneyInput
+                        label="Valor (R$)"
+                        value={novaAssinInlineValStr}
+                        onChange={(raw) => setNovaAssinInlineValStr(raw)}
+                      />
+                    </div>
+                    <div className="sm:col-span-3 flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const val = parseBRLParaCentavos(novaAssinInlineValStr);
+                          if (!novaAssinInlineNome.trim() || !val || val <= 0) return;
+                          await atualizarEstado(
+                            (atual) =>
+                              adicionarRecorrenciaCartao(atual, cartaoAtivo.id, {
+                                nome: novaAssinInlineNome,
+                                valorPrevistoCentavos: val,
+                                tipo: 'assinatura',
+                                situacao: 'confirmada',
+                              }),
+                            {
+                              permitirDesfazer: true,
+                              toast: {
+                                tipo: 'sucesso',
+                                titulo: `Assinatura "${novaAssinInlineNome.trim()}" adicionada`,
+                              },
+                            },
+                          );
+                          setNovaAssinInlineAberto(false);
+                        }}
+                        className="btn-base btn-sm btn-primary flex-1"
+                      >
+                        Salvar
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {assinFiltradas.length === 0 ? (
+                  <p className="text-xs py-2" style={{ color: 'var(--color-text-muted)' }}>
+                    Nenhuma assinatura listada neste filtro.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {assinFiltradas.map((i) => {
+                      const marcada = idsRecIncluidas.includes(i.entidadeId);
+                      const recObj = cartaoAtivo.recorrenciasMensais.find((r) => r.id === i.entidadeId);
+                      const editandoEste = itemEditInlineChave === i.chave;
+
+                      return (
+                        <div
+                          key={i.chave}
+                          className="rounded-xl p-3 border transition-colors space-y-2"
+                          style={{
+                            backgroundColor: marcada
+                              ? 'var(--color-success-bg)'
+                              : 'var(--color-surface-subtle)',
+                            borderColor: marcada
+                              ? 'var(--color-success-border)'
+                              : 'var(--color-border)',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={marcada}
+                              onClick={() =>
+                                setIdsRecIncluidas((prev) =>
+                                  marcada
+                                    ? prev.filter((id) => id !== i.entidadeId)
+                                    : [...prev, i.entidadeId],
+                                )
+                              }
+                              className="flex items-center gap-3 text-left flex-1 min-w-0 min-h-[40px]"
+                            >
+                              <span
+                                className="w-5 h-5 rounded-md shrink-0 flex items-center justify-center border-2"
+                                style={{
+                                  backgroundColor: marcada ? 'var(--color-success)' : 'var(--color-surface)',
+                                  borderColor: marcada ? 'var(--color-success)' : 'var(--color-border-strong)',
+                                  color: '#FFFFFF',
+                                }}
+                                aria-hidden="true"
+                              >
+                                {marcada && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-semibold text-sm truncate">
+                                  {i.titulo}
+                                </span>
+                                <span
+                                  className="block text-[11px] font-medium"
+                                  style={{
+                                    color: marcada ? 'var(--color-success)' : 'var(--color-warning)',
+                                  }}
+                                >
+                                  {marcada
+                                    ? 'Já caiu no banco (não soma de novo)'
+                                    : 'Ainda vai cair (+ soma na fatura)'}
+                                </span>
+                              </span>
+                            </button>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <strong className="font-display text-sm tabular-nums mr-1">
+                                <MoneyText value={i.valorCentavos} />
+                              </strong>
+                              {recObj && (
+                                <>
+                                  <button
+                                    type="button"
+                                    aria-label={`Editar ${i.titulo}`}
+                                    onClick={() => {
+                                      setItemEditInlineChave(editandoEste ? null : i.chave);
+                                      setInlineNome(recObj.nome);
+                                      setInlineValStr(centavosParaInput(i.valorCentavos));
+                                    }}
+                                    className="btn-base btn-sm btn-ghost"
+                                    title="Editar nome ou valor"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    aria-label={`Excluir ${i.titulo}`}
+                                    onClick={() => {
+                                      setIdsRecIncluidas((prev) =>
+                                        prev.filter((id) => id !== recObj.id),
+                                      );
+                                      void atualizarEstado(
+                                        (atual) =>
+                                          excluirRecorrenciaCartao(atual, cartaoAtivo.id, recObj.id),
+                                        {
+                                          permitirDesfazer: true,
+                                          toast: {
+                                            tipo: 'info',
+                                            titulo: `"${recObj.nome}" removida`,
+                                          },
+                                        },
+                                      );
+                                    }}
+                                    className="btn-base btn-sm btn-ghost"
+                                    style={{ color: 'var(--color-danger)' }}
+                                    title="Excluir assinatura"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {editandoEste && recObj && (
+                            <div
+                              className="pt-2 border-t grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+                              style={{ borderColor: 'var(--color-border)' }}
+                            >
+                              <div className="sm:col-span-5">
+                                <input
+                                  type="text"
+                                  aria-label="Novo nome"
+                                  value={inlineNome}
+                                  onChange={(e) => setInlineNome(e.target.value)}
+                                  className="input-field min-h-[38px] text-sm"
+                                />
+                              </div>
+                              <div className="sm:col-span-4">
+                                <MoneyInput
+                                  label="Valor"
+                                  value={inlineValStr}
+                                  onChange={(raw) => setInlineValStr(raw)}
+                                />
+                              </div>
+                              <div className="sm:col-span-3 flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const val = parseBRLParaCentavos(inlineValStr);
+                                    if (!inlineNome.trim() || val === null || val < 0) return;
+                                    await atualizarEstado(
+                                      (atual) =>
+                                        editarRecorrenciaOuTrocarCartao(
+                                          atual,
+                                          cartaoAtivo.id,
+                                          recObj.id,
+                                          {
+                                            nome: inlineNome,
+                                            valorPrevistoCentavos: val,
+                                            tipo: recObj.tipo,
+                                            situacao: recObj.situacao,
+                                            novoCartaoId: cartaoAtivo.id,
+                                            mesValorReal: competenciaSelecionada,
+                                            valorRealNoMesCentavos: val,
+                                          },
+                                        ),
+                                      {
+                                        permitirDesfazer: true,
+                                        toast: { tipo: 'sucesso', titulo: 'Item atualizado' },
+                                      },
+                                    );
+                                    setItemEditInlineChave(null);
+                                  }}
+                                  className="btn-base btn-sm btn-primary flex-1"
+                                >
+                                  Salvar
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* STEP 2B: Parcelas e Compras do Mês */}
+              {parcItens.length > 0 && (
+                <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold">
+                        3. Parcelas e compras deste mês ({parcItens.length})
+                      </p>
+                      <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                        Marque as parcelas que já aparecem lançadas no app do banco.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const obsChaves = parcItens
+                          .filter((i) => i.origem === 'parcelamento_observado')
+                          .map((i) => i.chave);
+                        const compIds = parcItens
+                          .filter((i) => i.origem !== 'parcelamento_observado')
+                          .map((i) => i.entidadeId);
+                        const todas =
+                          chavesParcIncluidas.length === obsChaves.length &&
+                          idsComprasIncluidas.length === compIds.length;
+                        setChavesParcIncluidas(todas ? [] : obsChaves);
+                        setIdsComprasIncluidas(todas ? [] : compIds);
+                      }}
+                      className="btn-base btn-sm btn-ghost text-xs"
+                    >
+                      Alternar todas
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {parcFiltradas.map((i) => {
+                      const ehObs = i.origem === 'parcelamento_observado';
+                      const marcada = ehObs
+                        ? chavesParcIncluidas.includes(i.chave)
+                        : idsComprasIncluidas.includes(i.entidadeId);
+                      const editandoEste = itemEditInlineChave === i.chave;
+
+                      return (
+                        <div
+                          key={i.chave}
+                          className="rounded-xl p-3 border transition-colors space-y-2"
+                          style={{
+                            backgroundColor: marcada
+                              ? 'var(--color-success-bg)'
+                              : 'var(--color-surface-subtle)',
+                            borderColor: marcada
+                              ? 'var(--color-success-border)'
+                              : 'var(--color-border)',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={marcada}
+                              onClick={() => {
+                                if (ehObs) {
+                                  setChavesParcIncluidas((prev) =>
+                                    marcada
+                                      ? prev.filter((c) => c !== i.chave)
+                                      : [...prev, i.chave],
+                                  );
+                                } else {
+                                  setIdsComprasIncluidas((prev) =>
+                                    marcada
+                                      ? prev.filter((id) => id !== i.entidadeId)
+                                      : [...prev, i.entidadeId],
+                                  );
+                                }
+                              }}
+                              className="flex items-center gap-3 text-left flex-1 min-w-0 min-h-[40px]"
+                            >
+                              <span
+                                className="w-5 h-5 rounded-md shrink-0 flex items-center justify-center border-2"
+                                style={{
+                                  backgroundColor: marcada ? 'var(--color-success)' : 'var(--color-surface)',
+                                  borderColor: marcada ? 'var(--color-success)' : 'var(--color-border-strong)',
+                                  color: '#FFFFFF',
+                                }}
+                                aria-hidden="true"
+                              >
+                                {marcada && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className="block font-semibold text-sm truncate">
+                                  {i.titulo}
+                                </span>
+                                <span
+                                  className="block text-[11px] font-medium"
+                                  style={{
+                                    color: marcada ? 'var(--color-success)' : 'var(--color-warning)',
+                                  }}
+                                >
+                                  {marcada
+                                    ? 'Já caiu no banco'
+                                    : 'Ainda vai cair (+ soma na fatura)'}
+                                </span>
+                              </span>
+                            </button>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              <strong className="font-display text-sm tabular-nums mr-1">
+                                <MoneyText value={i.valorCentavos} />
+                              </strong>
+                              <button
+                                type="button"
+                                aria-label={`Editar ${i.titulo}`}
+                                onClick={() => {
+                                  setItemEditInlineChave(editandoEste ? null : i.chave);
+                                  setInlineNome(i.titulo.replace(/\s*\(\d+\/\d+\)$/, ''));
+                                  setInlineValStr(centavosParaInput(Math.abs(i.valorCentavos)));
+                                }}
+                                className="btn-base btn-sm btn-ghost"
+                                title="Editar nome ou valor"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`Excluir ${i.titulo}`}
+                                onClick={() =>
+                                  void atualizarEstado(
+                                    (atual) =>
+                                      ehObs
+                                        ? excluirParcelamentoObservado(
+                                            atual,
+                                            cartaoAtivo.id,
+                                            i.entidadeId,
+                                          )
+                                        : excluirCompraCartao(atual, cartaoAtivo.id, i.entidadeId),
+                                    {
+                                      permitirDesfazer: true,
+                                      toast: { tipo: 'info', titulo: `"${i.titulo}" excluído` },
+                                    },
+                                  )
+                                }
+                                className="btn-base btn-sm btn-ghost"
+                                style={{ color: 'var(--color-danger)' }}
+                                title="Excluir parcela/compra"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {editandoEste && (
+                            <div
+                              className="pt-2 border-t grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+                              style={{ borderColor: 'var(--color-border)' }}
+                            >
+                              <div className="sm:col-span-5">
+                                <input
+                                  type="text"
+                                  aria-label="Novo nome"
+                                  value={inlineNome}
+                                  onChange={(e) => setInlineNome(e.target.value)}
+                                  className="input-field min-h-[38px] text-sm"
+                                />
+                              </div>
+                              <div className="sm:col-span-4">
+                                <MoneyInput
+                                  label={ehObs ? 'Valor da parcela' : 'Valor total'}
+                                  value={inlineValStr}
+                                  onChange={(raw) => setInlineValStr(raw)}
+                                />
+                              </div>
+                              <div className="sm:col-span-3 flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    const val = parseBRLParaCentavos(inlineValStr);
+                                    if (!inlineNome.trim() || !val || val <= 0) return;
+                                    await atualizarEstado(
+                                      (atual) =>
+                                        ehObs
+                                          ? editarParcelamentoObservado(
+                                              atual,
+                                              cartaoAtivo.id,
+                                              i.entidadeId,
+                                              { estabelecimento: inlineNome, valorParcelaCentavos: val },
+                                            )
+                                          : editarCompraCartao(atual, cartaoAtivo.id, i.entidadeId, {
+                                              descricao: inlineNome,
+                                              valorTotalCentavos: val,
+                                            }),
+                                      {
+                                        permitirDesfazer: true,
+                                        toast: { tipo: 'sucesso', titulo: 'Parcela atualizada' },
+                                      },
+                                    );
+                                    setItemEditInlineChave(null);
+                                  }}
+                                  className="btn-base btn-sm btn-primary flex-1"
+                                >
+                                  Salvar
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div
+                className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pb-1"
+                style={{
+                  borderColor: 'var(--color-border)',
+                  backgroundColor: 'var(--color-surface)',
+                }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setModalConferirBanco(false)}
+                  className="btn-base btn-secondary"
+                >
+                  Cancelar
+                </button>
+                <button type="submit" className="btn-base btn-primary">
+                  Salvar fatura organizada
+                </button>
+              </div>
+            </form>
+          );
+        })()}
+      </Modal>
+
+      {/* Modal: Edit Installment / Purchase from Card Page */}
+      <Modal
+        open={itemParcelaEditar !== null}
+        onClose={() => setItemParcelaEditar(null)}
+        title="Editar parcela ou compra"
+        maxWidth="sm"
       >
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (novoTotalBancoCentavos === null || novoTotalBancoCentavos < 0) return;
-            const parcelamentosIncluidos = chavesParcIncluidas
-              .map((ch) => {
-                const it = parcelasALancar.find((p) => p.chave === ch && p.origem === 'parcelamento_observado');
-                return it && it.numeroParcela
-                  ? { parcelamentoId: it.entidadeId, numeroParcela: it.numeroParcela }
-                  : null;
-              })
-              .filter((x): x is { parcelamentoId: string; numeroParcela: number } => x !== null);
-
+            if (!itemParcelaEditar) return;
+            const val = parseBRLParaCentavos(itemParcEdValStr);
+            if (!itemParcEdNome.trim() || !val || val <= 0) return;
             await atualizarEstado(
               (atual) =>
-                atualizarReferenciaFatura(atual, {
-                  cartaoId: cartaoAtivo.id,
-                  mesVencimento: competenciaSelecionada,
-                  novoTotalReferenciaCentavos: novoTotalBancoCentavos,
-                  dataConferencia: atual.dataReferenciaHoje,
-                  recorrenciasIncluidasIds: idsRecIncluidas,
-                  parcelamentosIncluidos,
-                  comprasIncluidasIds: idsComprasIncluidas,
-                }),
+                itemParcelaEditar.origem === 'parcelamento_observado'
+                  ? editarParcelamentoObservado(atual, cartaoAtivo.id, itemParcelaEditar.entidadeId, {
+                      estabelecimento: itemParcEdNome,
+                      valorParcelaCentavos: val,
+                    })
+                  : editarCompraCartao(atual, cartaoAtivo.id, itemParcelaEditar.entidadeId, {
+                      descricao: itemParcEdNome,
+                      valorTotalCentavos: val,
+                    }),
               {
                 permitirDesfazer: true,
-                toast: {
-                  tipo: 'sucesso',
-                  titulo: 'Referência da fatura atualizada',
-                  descricao: `Novo total bancário: ${formatBRL(novoTotalBancoCentavos)}. Parcelas de outros meses preservadas.`,
-                },
+                toast: { tipo: 'sucesso', titulo: 'Item da fatura atualizado' },
               },
             );
-            setModalConferirBanco(false);
+            setItemParcelaEditar(null);
           }}
           className="space-y-4"
         >
+          <div>
+            <label htmlFor="ep-nome" className="block text-sm font-medium mb-1">
+              Descrição / loja
+            </label>
+            <input
+              id="ep-nome"
+              type="text"
+              value={itemParcEdNome}
+              onChange={(e) => setItemParcEdNome(e.target.value)}
+              className="input-field"
+              required
+            />
+          </div>
           <MoneyInput
-            label="Novo total lançado no aplicativo do cartão"
-            value={novoTotalBancoStr}
-            onChange={(raw, c) => {
-              setNovoTotalBancoStr(raw);
-              setNovoTotalBancoCentavos(c);
-            }}
-            autoFocus
+            label={
+              itemParcelaEditar?.origem === 'parcelamento_observado'
+                ? 'Valor da parcela (R$)'
+                : 'Valor total da compra (R$)'
+            }
+            value={itemParcEdValStr}
+            onChange={(raw) => setItemParcEdValStr(raw)}
           />
-
-          {mensalidadesESeguro.filter((i) => i.cobertura !== 'incluida').length > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold">
-                Mensalidades/seguros que já entraram neste total bancário:
-              </p>
-              {mensalidadesESeguro
-                .filter((i) => i.cobertura !== 'incluida')
-                .map((i) => (
-                  <label key={i.chave} className="flex items-center gap-2 text-sm cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={idsRecIncluidas.includes(i.entidadeId)}
-                      onChange={(e) =>
-                        setIdsRecIncluidas((prev) =>
-                          e.target.checked
-                            ? [...prev, i.entidadeId]
-                            : prev.filter((id) => id !== i.entidadeId),
-                        )
-                      }
-                      className="w-4 h-4 accent-[var(--color-primary)]"
-                    />
-                    <span>
-                      {i.titulo} ({formatBRL(i.valorCentavos)})
-                    </span>
-                  </label>
-                ))}
-            </div>
-          )}
-
-          {[...parcelasALancar, ...comprasAVistaEEstornos].filter((i) => i.cobertura !== 'incluida')
-            .length > 0 && (
-            <div className="space-y-2">
-              <p className="text-xs font-semibold">
-                Parcelas/compras que já entraram neste total bancário:
-              </p>
-              {[...parcelasALancar, ...comprasAVistaEEstornos]
-                .filter((i) => i.cobertura !== 'incluida')
-                .map((i) => {
-                  const ehObs = i.origem === 'parcelamento_observado';
-                  const marcado = ehObs
-                    ? chavesParcIncluidas.includes(i.chave)
-                    : idsComprasIncluidas.includes(i.entidadeId);
-                  return (
-                    <label key={i.chave} className="flex items-center gap-2 text-sm cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={marcado}
-                        onChange={(e) => {
-                          if (ehObs) {
-                            setChavesParcIncluidas((prev) =>
-                              e.target.checked
-                                ? [...prev, i.chave]
-                                : prev.filter((c) => c !== i.chave),
-                            );
-                          } else {
-                            setIdsComprasIncluidas((prev) =>
-                              e.target.checked
-                                ? [...prev, i.entidadeId]
-                                : prev.filter((id) => id !== i.entidadeId),
-                            );
-                          }
-                        }}
-                        className="w-4 h-4 accent-[var(--color-primary)]"
-                      />
-                      <span>
-                        {i.titulo} ({formatBRL(i.valorCentavos)})
-                      </span>
-                    </label>
-                  );
-                })}
-            </div>
-          )}
-
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setModalConferirBanco(false)}
+              onClick={() => setItemParcelaEditar(null)}
               className="btn-base btn-secondary"
             >
               Cancelar
             </button>
             <button type="submit" className="btn-base btn-primary">
-              Atualizar e conciliar
+              Salvar
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal: Confirm Delete Credit Card */}
+      <Modal
+        open={confirmarExcluirCartao}
+        onClose={() => setConfirmarExcluirCartao(false)}
+        title={`Excluir cartão "${cartaoAtivo.nome}"`}
+        subtitle="Você pode desfazer logo após excluir."
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm">
+            Tem certeza que deseja excluir o cartão <strong>{cartaoAtivo.nome}</strong> junto com
+            suas assinaturas e faturas previstas?
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmarExcluirCartao(false)}
+              className="btn-base btn-secondary"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await atualizarEstado((atual) => excluirCartaoCredito(atual, cartaoAtivo.id), {
+                  permitirDesfazer: true,
+                  toast: { tipo: 'info', titulo: `Cartão "${cartaoAtivo.nome}" excluído` },
+                });
+                setConfirmarExcluirCartao(false);
+              }}
+              className="btn-base btn-danger"
+            >
+              Excluir cartão
+            </button>
+          </div>
+        </div>
       </Modal>
 
       {/* Modal: Close Invoice */}

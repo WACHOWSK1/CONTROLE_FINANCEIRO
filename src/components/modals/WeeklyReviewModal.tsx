@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarPlus, CheckCircle2, CreditCard, Scale, Utensils } from 'lucide-react';
 import { useApp } from '../../state/AppContext';
 import { Modal, MoneyInput, MoneyText, Badge } from '../ui/Primitives';
@@ -31,6 +31,7 @@ export const WeeklyReviewModal: React.FC = () => {
     competenciaSelecionada,
     atualizarEstado,
     notificar,
+    privacidade,
   } = useApp();
 
   const saldos = useMemo(() => calcularSaldosContas(estado), [estado]);
@@ -44,8 +45,18 @@ export const WeeklyReviewModal: React.FC = () => {
   const [motivoAjuste, setMotivoAjuste] = useState('');
   const [faturasConferidas, setFaturasConferidas] = useState(false);
   const [acaoSemana, setAcaoSemana] = useState(
-    'Respeitar o teto semanal de alimentação nas próximas compras',
+    'Conferir vencimentos dos próximos 7 dias e manter gastos dentro do planejado',
   );
+
+  // Always synchronize bank balance input with latest real balance when modal opens
+  useEffect(() => {
+    if (!modalRevisaoAberto) return;
+    setPasso(1);
+    setSaldoBancoStr(centavosParaInput(saldos.saldoOperacionalRealCentavos));
+    setSaldoBancoCentavos(saldos.saldoOperacionalRealCentavos);
+    setMotivoAjuste('');
+    setFaturasConferidas(false);
+  }, [modalRevisaoAberto, saldos.saldoOperacionalRealCentavos]);
 
   const diferenca =
     saldoBancoCentavos !== null ? saldoBancoCentavos - saldos.saldoOperacionalRealCentavos : 0;
@@ -65,29 +76,27 @@ export const WeeklyReviewModal: React.FC = () => {
     [estado, competenciaSelecionada],
   );
 
-  const catAlim =
-    previsaoMes.categoriasDetalhe.find((c) => c.categoriaId === 'alimentacao') ??
-    previsaoMes.categoriasDetalhe.find((c) => c.flexivelSemanal);
+  const catFlexivel = previsaoMes.categoriasDetalhe.find((c) => c.flexivelSemanal) ?? null;
 
   const envelopeAlim = useMemo(() => {
-    if (!catAlim) return null;
+    if (!catFlexivel) return null;
     const cicloFuturo =
       compararDatas(estado.dataReferenciaHoje, primeiroDiaDoMes(competenciaSelecionada)) < 0;
     if (cicloFuturo) {
       const { ano, mes } = parsearCompetencia(competenciaSelecionada);
       return calcularEnvelopeSemanal(
-        catAlim.restanteCentavos,
+        catFlexivel.restanteCentavos,
         diasNoMes(ano, mes),
-        catAlim.restanteCentavos,
+        catFlexivel.restanteCentavos,
       );
     }
     const dias = diasRestantesNoMes(estado.dataReferenciaHoje, competenciaSelecionada);
     return calcularEnvelopeSemanal(
-      catAlim.restanteCentavos,
+      catFlexivel.restanteCentavos,
       dias,
       Math.max(0, saldos.saldoOperacionalRealCentavos),
     );
-  }, [catAlim, estado.dataReferenciaHoje, competenciaSelecionada, saldos.saldoOperacionalRealCentavos]);
+  }, [catFlexivel, estado.dataReferenciaHoje, competenciaSelecionada, saldos.saldoOperacionalRealCentavos]);
 
   const baixarICS = () => {
     const ics = gerarICSRevisaoSemanal(
@@ -249,7 +258,7 @@ export const WeeklyReviewModal: React.FC = () => {
               <Badge variant={diferenca === 0 ? 'positivo' : 'atencao'}>
                 {diferenca === 0
                   ? 'Conferido — sem divergência'
-                  : `Diferença: ${formatBRL(diferenca, { mostrarSinal: true })}`}
+                  : `Diferença: ${formatBRL(diferenca, { privacidade, mostrarSinal: true })}`}
               </Badge>
             </div>
 
@@ -273,7 +282,7 @@ export const WeeklyReviewModal: React.FC = () => {
                 }}
               >
                 <p className="text-sm font-semibold">
-                  Encontramos uma diferença de {formatBRL(diferenca, { mostrarSinal: true })}.
+                  Encontramos uma diferença de {formatBRL(diferenca, { privacidade, mostrarSinal: true })}.
                 </p>
                 <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                   O Prumo não apaga seu histórico. Você pode registrar um ajuste identificado agora ou lançar os movimentos que faltaram depois.
@@ -290,7 +299,7 @@ export const WeeklyReviewModal: React.FC = () => {
                   onClick={() => void handleConciliarAjuste()}
                   className="btn-base btn-sm btn-secondary"
                 >
-                  Registrar ajuste identificado ({formatBRL(diferenca, { mostrarSinal: true })})
+                  Registrar ajuste identificado ({formatBRL(diferenca, { privacidade, mostrarSinal: true })})
                 </button>
               </div>
             )}
@@ -316,7 +325,7 @@ export const WeeklyReviewModal: React.FC = () => {
                         ? f.mensagemIncompleta
                         : f.modoCalculo === 'media'
                           ? 'Estimativa pela média mensal'
-                          : `Referência: ${formatBRL(f.totalReferenciaCentavos)}`}
+                          : `Referência: ${formatBRL(f.totalReferenciaCentavos, { privacidade })}`}
                     </p>
                   </div>
                   <div className="text-right">
@@ -342,20 +351,20 @@ export const WeeklyReviewModal: React.FC = () => {
           </div>
         )}
 
-        {/* Step 3: Weekly Food Limit & Single Action */}
+        {/* Step 3: Weekly Flexible Envelope & Single Action */}
         {passo === 3 && (
           <div className="space-y-4">
-            {catAlim && envelopeAlim && (
+            {catFlexivel && envelopeAlim && (
               <div className="surface-subtle p-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                    Envelope semanal sugerido — {catAlim.nome}
+                    Envelope semanal sugerido — {catFlexivel.nome}
                   </p>
                   <p className="font-display font-bold text-2xl mt-0.5" style={{ color: 'var(--color-primary)' }}>
                     <MoneyText value={envelopeAlim.tetoSemanalSugeridoCentavos} />
                   </p>
                   <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                    Restam <MoneyText value={catAlim.restanteCentavos} /> no mês • {envelopeAlim.mensagem}
+                    Restam <MoneyText value={catFlexivel.restanteCentavos} /> no mês • {envelopeAlim.mensagem}
                   </p>
                 </div>
                 <Badge variant="positivo">Para 7 dias</Badge>
@@ -368,10 +377,10 @@ export const WeeklyReviewModal: React.FC = () => {
               </label>
               <div className="flex flex-wrap gap-2">
                 {[
-                  'Respeitar o teto semanal de alimentação nas próximas compras',
+                  'Conferir vencimentos dos próximos 7 dias e manter gastos dentro do planejado',
                   'Conferir e preencher os dias de vencimento dos cartões',
                   'Revisar assinaturas recorrentes e pausar o que não uso',
-                  'Solicitar DDC do consignado ao banco',
+                  'Solicitar DDC do empréstimo ao banco',
                 ].map((sug) => (
                   <button
                     key={sug}

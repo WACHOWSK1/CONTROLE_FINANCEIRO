@@ -29,7 +29,7 @@ export function reaisParaCentavos(reais: number): Centavos {
 }
 
 /**
- * Parses Brazilian user input such as "1.234,56", "1234,56", "-4100,00", "R$ 50", "99.90".
+ * Parses Brazilian user input such as "1.234,56", "1234,56", "-600,00", "R$ 50", "99.90".
  * Returns null if input cannot be safely parsed.
  */
 export function parseBRLParaCentavos(input: string): Centavos | null {
@@ -173,5 +173,5 @@ export function centavosParaInput(centavos: Centavos | null | undefined): string
  */
 export function mascararTextoSePrivado(texto: string, privacidade: boolean): string {
   if (!privacidade) return texto;
-  return texto.replace(/[+\-\u2212]?R\$\s*[+\-\u2212]?[\d.]+,\d{2}/g, 'R$ •••••');
+  return texto.replace(/[+\-\u2212]?R\$\s*[+\-\u2212]?[\d.]+(?:,\d{2})?/g, 'R$ •••••');
 }

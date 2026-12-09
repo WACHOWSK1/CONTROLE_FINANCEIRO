@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import {
+  Bell,
+  BellOff,
   CalendarPlus,
   Database,
   Download,
@@ -12,7 +14,9 @@ import {
   MessageSquareText,
   Monitor,
   Moon,
+  Save,
   ShieldCheck,
+  Sliders,
   Smartphone,
   Sparkles,
   Sun,
@@ -21,8 +25,10 @@ import {
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { exportarMovimentosCSV, gerarICSRevisaoSemanal } from '../domain/actions';
+import { obterParametrosAlertas } from '../domain/alerts';
 import { solicitarPersistenciaArmazenamento } from '../storage/db';
-import { formatarDataBR } from '../domain/date';
+import { formatarDataBR, hojeSaoPaulo } from '../domain/date';
+import { centavosParaInput, parseBRLParaCentavos } from '../domain/money';
 import { AlertBanner, Badge, Card, Modal } from '../components/ui/Primitives';
 import type { TemaPreferido } from '../domain/types';
 
@@ -32,7 +38,12 @@ export const ConfiguracoesPage: React.FC = () => {
     privacidade,
     alternarPrivacidade,
     setTema,
+    atualizarEstado,
     exportarBackupJSON,
+    salvarNoArquivoLocal,
+    arquivoVinculadoNome,
+    suportaSalvarDiretoArquivo,
+    alternarNotificacoesNavegador,
     setModalImportacaoAberto,
     apagarTodosOsDados,
     entrarModoDemo,
@@ -50,13 +61,23 @@ export const ConfiguracoesPage: React.FC = () => {
   const [modalApagar, setModalApagar] = useState(false);
   const [confirmacaoTexto, setConfirmacaoTexto] = useState('');
 
+  const paramsAtuais = obterParametrosAlertas(estado);
+  const [mostrarParams, setMostrarParams] = useState(false);
+  const [pFatDias, setPFatDias] = useState(String(paramsAtuais.diasFaturaProxima));
+  const [pParcialDias, setPParcialDias] = useState(String(paramsAtuais.diasJanelaParcial));
+  const [pProvDias, setPProvDias] = useState(String(paramsAtuais.diasProvisaoProxima));
+  const [pEnvPct, setPEnvPct] = useState(String(paramsAtuais.percentualEnvelopeAtencao));
+  const [pPisoHora, setPPisoHora] = useState(
+    centavosParaInput(paramsAtuais.pisoHoraRendaExtraCentavos),
+  );
+
   const handleExportarCSV = () => {
     const csv = exportarMovimentosCSV(estado);
     const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `prumo-movimentos-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `prumo-movimentos-${hojeSaoPaulo()}.csv`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -157,11 +178,80 @@ export const ConfiguracoesPage: React.FC = () => {
         </div>
       </Card>
 
+      {/* Prominent 1-click Save & Sync Card (Never re-fill data again!) */}
+      <Card padding="lg" className="space-y-4 border-2 border-[var(--color-primary)]">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0 flex-1">
+            <span
+              className="w-10 h-10 rounded-2xl inline-flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: 'var(--color-primary-subtle)',
+                color: 'var(--color-primary)',
+              }}
+            >
+              <Save className="w-5 h-5" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display font-bold text-base">
+                  Salvar seus dados para nunca precisar preencher de novo
+                </h2>
+                <Badge variant="positivo">Auto-salvamento ativo</Badge>
+              </div>
+              <p className="text-xs sm:text-sm mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                Tudo o que você altera fica gravado automaticamente neste navegador (IndexedDB + cópia de segurança local). Para <strong>usar no celular e no computador</strong> ou se proteger caso limpe o navegador, salve <strong>1 único arquivo JSON</strong> na sua pasta do OneDrive / Google Drive.
+              </p>
+              {arquivoVinculadoNome && (
+                <p className="text-xs mt-1.5 font-semibold" style={{ color: 'var(--color-primary)' }}>
+                  Arquivo vinculado nesta sessão: {arquivoVinculadoNome} (clique em &ldquo;Salvar arquivo agora&rdquo; para atualizar em 1 clique).
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => void salvarNoArquivoLocal(false)}
+            className="btn-base btn-primary"
+          >
+            <Save className="w-4 h-4" />
+            {arquivoVinculadoNome
+              ? `Salvar em ${arquivoVinculadoNome}`
+              : suportaSalvarDiretoArquivo
+                ? 'Salvar arquivo agora (OneDrive / PC)'
+                : 'Baixar arquivo atualizado (.json)'}
+          </button>
+          {arquivoVinculadoNome && suportaSalvarDiretoArquivo && (
+            <button
+              type="button"
+              onClick={() => void salvarNoArquivoLocal(true)}
+              className="btn-base btn-secondary"
+            >
+              Escolher outro arquivo
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setModalImportacaoAberto(true)}
+            className="btn-base btn-secondary"
+          >
+            <Upload className="w-4 h-4" />
+            Carregar arquivo salvo
+          </button>
+        </div>
+
+        <div className="surface-subtle p-3 text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+          <strong>Dica importante:</strong> não use em <em>Aba Anônima</em> (ela apaga tudo ao fechar). E se você reimportar o arquivo inicial antigo em vez do seu backup salvo, ele volta para os valores antigos — sempre abra o <strong>arquivo salvo mais recente</strong>.
+        </div>
+      </Card>
+
       {/* Privacy & Storage Transparency Banner (Section 19) */}
       <AlertBanner
         severity="info"
         title="Onde seus dados ficam guardados"
-        description="Todas as informações ficam exclusivamente no IndexedDB deste navegador neste aparelho. Nada é enviado para servidores externos. Instalar o aplicativo (PWA) melhora o acesso off-line, mas NÃO cria backup automático nem substitui guardar seu arquivo JSON em local pessoal protegido."
+        description="Todas as informações ficam exclusivamente neste aparelho. Nada é enviado para servidores externos. Instalar o aplicativo (PWA) melhora o acesso off-line, mas NÃO envia dados para a nuvem — usar 'Salvar arquivo agora' na pasta do OneDrive/Drive é o jeito mais seguro e privado de sincronizar PC e celular."
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -350,6 +440,165 @@ export const ConfiguracoesPage: React.FC = () => {
               {privacidade ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               {privacidade ? 'Oculto' : 'Visível'}
             </button>
+          </div>
+
+          <div className="surface-subtle p-3.5 flex items-center justify-between gap-3">
+            <div>
+              <p className="font-semibold text-sm">Notificações neutras do navegador (opcional)</p>
+              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                Envia aviso urgente sem expor valores (&ldquo;Você tem uma revisão financeira pendente&rdquo;) quando houver falta de caixa ou conta vencida.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void alternarNotificacoesNavegador()}
+              aria-pressed={Boolean(estado.preferencias.notificacoesNavegadorAtivas)}
+              className="btn-base btn-sm btn-secondary shrink-0"
+            >
+              {estado.preferencias.notificacoesNavegadorAtivas ? (
+                <Bell className="w-4 h-4" />
+              ) : (
+                <BellOff className="w-4 h-4" />
+              )}
+              {estado.preferencias.notificacoesNavegadorAtivas ? 'Ativas' : 'Desligadas'}
+            </button>
+          </div>
+
+          <div className="surface-subtle p-3.5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="font-semibold text-sm flex items-center gap-1.5">
+                  <Sliders className="w-4 h-4" style={{ color: 'var(--color-primary)' }} />
+                  Parâmetros dos alertas financeiros
+                </p>
+                <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  Ajuste janelas de antecedência (fatura: {paramsAtuais.diasFaturaProxima}d • provisões: {paramsAtuais.diasProvisaoProxima}d • limite categoria: {paramsAtuais.percentualEnvelopeAtencao}%).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!mostrarParams) {
+                    const p = obterParametrosAlertas(estado);
+                    setPFatDias(String(p.diasFaturaProxima));
+                    setPParcialDias(String(p.diasJanelaParcial));
+                    setPProvDias(String(p.diasProvisaoProxima));
+                    setPEnvPct(String(p.percentualEnvelopeAtencao));
+                    setPPisoHora(centavosParaInput(p.pisoHoraRendaExtraCentavos));
+                  }
+                  setMostrarParams((v) => !v);
+                }}
+                className="btn-base btn-sm btn-ghost shrink-0"
+              >
+                {mostrarParams ? 'Ocultar' : 'Ajustar'}
+              </button>
+            </div>
+
+            {mostrarParams && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const piso = parseBRLParaCentavos(pPisoHora) ?? paramsAtuais.pisoHoraRendaExtraCentavos;
+                  await atualizarEstado(
+                    (atual) => ({
+                      ...atual,
+                      planejamento: {
+                        ...atual.planejamento,
+                        parametrosAlertas: {
+                          ...obterParametrosAlertas(atual),
+                          diasFaturaProxima: Math.max(1, Number(pFatDias) || 3),
+                          diasJanelaParcial: Math.max(1, Number(pParcialDias) || 7),
+                          diasProvisaoProxima: Math.max(7, Number(pProvDias) || 90),
+                          percentualEnvelopeAtencao: Math.max(50, Math.min(99, Number(pEnvPct) || 80)),
+                          pisoHoraRendaExtraCentavos: Math.max(0, piso),
+                        },
+                      },
+                    }),
+                    { toast: { tipo: 'sucesso', titulo: 'Parâmetros dos alertas salvos' } },
+                  );
+                  setMostrarParams(false);
+                }}
+                className="space-y-3 pt-2 border-t"
+                style={{ borderColor: 'var(--color-border)' }}
+              >
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+                  <div>
+                    <label htmlFor="pa-fat" className="block font-semibold mb-1">
+                      Fatura próxima (dias)
+                    </label>
+                    <input
+                      id="pa-fat"
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={pFatDias}
+                      onChange={(e) => setPFatDias(e.target.value)}
+                      className="input-field min-h-[38px] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="pa-parc" className="block font-semibold mb-1">
+                      Janela parcial (dias)
+                    </label>
+                    <input
+                      id="pa-parc"
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={pParcialDias}
+                      onChange={(e) => setPParcialDias(e.target.value)}
+                      className="input-field min-h-[38px] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="pa-prov" className="block font-semibold mb-1">
+                      Provisão anual (dias)
+                    </label>
+                    <input
+                      id="pa-prov"
+                      type="number"
+                      min={7}
+                      max={365}
+                      value={pProvDias}
+                      onChange={(e) => setPProvDias(e.target.value)}
+                      className="input-field min-h-[38px] text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="pa-env" className="block font-semibold mb-1">
+                      Aviso teto categoria (%)
+                    </label>
+                    <input
+                      id="pa-env"
+                      type="number"
+                      min={50}
+                      max={99}
+                      value={pEnvPct}
+                      onChange={(e) => setPEnvPct(e.target.value)}
+                      className="input-field min-h-[38px] text-xs"
+                    />
+                  </div>
+                  <div className="col-span-2">
+                    <label htmlFor="pa-hora" className="block font-semibold mb-1">
+                      Piso líquido/hora renda extra (R$)
+                    </label>
+                    <input
+                      id="pa-hora"
+                      type="text"
+                      inputMode="decimal"
+                      value={pPisoHora}
+                      onChange={(e) => setPPisoHora(e.target.value)}
+                      className="input-field min-h-[38px] text-xs"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end">
+                  <button type="submit" className="btn-base btn-sm btn-primary">
+                    Salvar parâmetros
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
 
           <div className="surface-subtle p-3.5 flex flex-wrap items-center justify-between gap-3">
