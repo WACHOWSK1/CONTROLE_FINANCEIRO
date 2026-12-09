@@ -43,7 +43,7 @@ import type {
   EstadoCobertura,
   SituacaoRecorrencia,
 } from '../domain/types';
-import { Badge, Card, MoneyInput, MoneyText } from '../components/ui/Primitives';
+import { Badge, Card, IntegerInput, MoneyInput, MoneyText } from '../components/ui/Primitives';
 
 interface OptionCardProps {
   selected: boolean;
@@ -188,15 +188,17 @@ const DayPicker: React.FC<DayPickerProps> = ({
           </label>
           <input
             id={`${idPrefix}-outro`}
-            type="number"
+            type="text"
             inputMode="numeric"
-            min={1}
-            max={31}
+            pattern="[0-9]*"
+            enterKeyHint="done"
+            autoComplete="off"
             value={outroStr}
             onChange={(e) => {
-              setOutroStr(e.target.value);
-              const n = Number(e.target.value);
-              if (Number.isInteger(n) && n >= 1 && n <= 31) {
+              const dig = e.target.value.replace(/\D/g, '').slice(0, 2);
+              setOutroStr(dig);
+              const n = Number(dig);
+              if (dig !== '' && Number.isInteger(n) && n >= 1 && n <= 31) {
                 onChange(n);
               } else {
                 onChange(null);
@@ -500,7 +502,8 @@ export const PostImportInterviewPage: React.FC = () => {
           ddcSaldoCentavos !== null &&
           ddcSaldoCentavos > 0 &&
           Number.isInteger(prazoNum) &&
-          prazoNum > 0;
+          prazoNum > 0 &&
+          prazoNum <= 360;
 
         await atualizarEstado((atual) =>
           aplicarRespostaConsignado(atual, {
@@ -543,7 +546,8 @@ export const PostImportInterviewPage: React.FC = () => {
         ddcSaldoCentavos !== null &&
         ddcSaldoCentavos > 0 &&
         Number.isInteger(prazo) &&
-        prazo > 0
+        prazo > 0 &&
+        prazo <= 360
       );
     }
     return true;
@@ -557,7 +561,7 @@ export const PostImportInterviewPage: React.FC = () => {
     <div className="min-h-dvh flex flex-col">
       {/* Top Distraction-Free Progress Header */}
       <header
-        className="sticky top-0 z-20 border-b backdrop-blur-md"
+        className="sticky top-0 z-20 border-b backdrop-blur-md pt-safe-top"
         style={{
           backgroundColor: 'color-mix(in srgb, var(--color-surface) 92%, transparent)',
           borderColor: 'var(--color-border)',
@@ -1226,13 +1230,16 @@ export const PostImportInterviewPage: React.FC = () => {
                             type="button"
                             aria-pressed={ativo}
                             onClick={() =>
-                              setDecisoesParcelas((prev) => ({
-                                ...prev,
-                                [cartaoDoPasso.id]: {
-                                  ...(prev[cartaoDoPasso.id] ?? {}),
-                                  [parc.id]: { ...dec, acao: opt.id },
-                                },
-                              }))
+                              setDecisoesParcelas((prev) => {
+                                const atual = prev[cartaoDoPasso.id]?.[parc.id] ?? dec;
+                                return {
+                                  ...prev,
+                                  [cartaoDoPasso.id]: {
+                                    ...(prev[cartaoDoPasso.id] ?? {}),
+                                    [parc.id]: { ...atual, acao: opt.id },
+                                  },
+                                };
+                              })
                             }
                             className="min-h-[46px] px-3 rounded-xl text-xs sm:text-sm font-semibold border-2 transition-colors"
                             style={{
@@ -1252,103 +1259,128 @@ export const PostImportInterviewPage: React.FC = () => {
                     </div>
 
                     {dec.acao === 'informar' && (
-                      <div className="surface-subtle p-3 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                        <div>
-                          <label
-                            htmlFor={`p-prox-${parc.id}`}
-                            className="block text-xs font-semibold mb-1"
-                          >
-                            Próxima parcela nº
-                          </label>
-                          <input
-                            id={`p-prox-${parc.id}`}
-                            type="number"
-                            inputMode="numeric"
-                            min={1}
-                            max={60}
-                            value={dec.proximaParcelaNumero ?? 1}
-                            onChange={(e) => {
-                              const prox = Math.max(1, Number(e.target.value) || 1);
-                              setDecisoesParcelas((prev) => ({
-                                ...prev,
-                                [cartaoDoPasso.id]: {
-                                  ...(prev[cartaoDoPasso.id] ?? {}),
-                                  [parc.id]: {
-                                    ...dec,
-                                    proximaParcelaNumero: prox,
-                                    quantidadeOriginal: Math.max(
-                                      dec.quantidadeOriginal ?? 1,
-                                      prox,
-                                    ),
-                                  },
-                                },
-                              }));
-                            }}
-                            className="input-field"
-                          />
+                      <div className="surface-subtle p-3 space-y-2.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div>
+                            <label
+                              htmlFor={`p-prox-${parc.id}`}
+                              className="block text-xs font-semibold mb-1"
+                            >
+                              Próxima parcela nº
+                            </label>
+                            <IntegerInput
+                              id={`p-prox-${parc.id}`}
+                              ariaLabel={`Próxima parcela de ${parc.estabelecimento}`}
+                              showStepper
+                              min={1}
+                              max={60}
+                              value={dec.proximaParcelaNumero ?? 1}
+                              fallbackValue={1}
+                              onChange={(val) => {
+                                if (val === null) return;
+                                setDecisoesParcelas((prev) => {
+                                  const atual = prev[cartaoDoPasso.id]?.[parc.id] ?? dec;
+                                  return {
+                                    ...prev,
+                                    [cartaoDoPasso.id]: {
+                                      ...(prev[cartaoDoPasso.id] ?? {}),
+                                      [parc.id]: {
+                                        ...atual,
+                                        proximaParcelaNumero: val,
+                                      },
+                                    },
+                                  };
+                                });
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor={`p-tot-${parc.id}`}
+                              className="block text-xs font-semibold mb-1"
+                            >
+                              Total de parcelas
+                            </label>
+                            <IntegerInput
+                              id={`p-tot-${parc.id}`}
+                              ariaLabel={`Total de parcelas de ${parc.estabelecimento}`}
+                              showStepper
+                              min={1}
+                              max={60}
+                              value={dec.quantidadeOriginal ?? 2}
+                              fallbackValue={dec.proximaParcelaNumero ?? 1}
+                              onChange={(val) => {
+                                if (val === null) return;
+                                setDecisoesParcelas((prev) => {
+                                  const atual = prev[cartaoDoPasso.id]?.[parc.id] ?? dec;
+                                  return {
+                                    ...prev,
+                                    [cartaoDoPasso.id]: {
+                                      ...(prev[cartaoDoPasso.id] ?? {}),
+                                      [parc.id]: {
+                                        ...atual,
+                                        quantidadeOriginal: val,
+                                      },
+                                    },
+                                  };
+                                });
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <label
+                              htmlFor={`p-mes-${parc.id}`}
+                              className="block text-xs font-semibold mb-1"
+                            >
+                              Mês dessa fatura
+                            </label>
+                            <select
+                              id={`p-mes-${parc.id}`}
+                              value={dec.proximoMesVencimento ?? mesBaseParcelas}
+                              onChange={(e) =>
+                                setDecisoesParcelas((prev) => {
+                                  const atual = prev[cartaoDoPasso.id]?.[parc.id] ?? dec;
+                                  return {
+                                    ...prev,
+                                    [cartaoDoPasso.id]: {
+                                      ...(prev[cartaoDoPasso.id] ?? {}),
+                                      [parc.id]: { ...atual, proximoMesVencimento: e.target.value },
+                                    },
+                                  };
+                                })
+                              }
+                              className="input-field"
+                            >
+                              {mesesOpcoes.map((comp) => (
+                                <option key={comp} value={comp}>
+                                  {formatarCompetenciaBR(comp, true)}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
                         </div>
-                        <div>
-                          <label
-                            htmlFor={`p-tot-${parc.id}`}
-                            className="block text-xs font-semibold mb-1"
-                          >
-                            Total de parcelas
-                          </label>
-                          <input
-                            id={`p-tot-${parc.id}`}
-                            type="number"
-                            inputMode="numeric"
-                            min={1}
-                            max={60}
-                            value={dec.quantidadeOriginal ?? 2}
-                            onChange={(e) => {
-                              const tot = Math.max(1, Number(e.target.value) || 1);
-                              setDecisoesParcelas((prev) => ({
-                                ...prev,
-                                [cartaoDoPasso.id]: {
-                                  ...(prev[cartaoDoPasso.id] ?? {}),
-                                  [parc.id]: {
-                                    ...dec,
-                                    quantidadeOriginal: tot,
-                                    proximaParcelaNumero: Math.min(
-                                      dec.proximaParcelaNumero ?? 1,
-                                      tot,
-                                    ),
-                                  },
-                                },
-                              }));
-                            }}
-                            className="input-field"
-                          />
-                        </div>
-                        <div>
-                          <label
-                            htmlFor={`p-mes-${parc.id}`}
-                            className="block text-xs font-semibold mb-1"
-                          >
-                            Mês dessa fatura
-                          </label>
-                          <select
-                            id={`p-mes-${parc.id}`}
-                            value={dec.proximoMesVencimento ?? mesBaseParcelas}
-                            onChange={(e) =>
-                              setDecisoesParcelas((prev) => ({
-                                ...prev,
-                                [cartaoDoPasso.id]: {
-                                  ...(prev[cartaoDoPasso.id] ?? {}),
-                                  [parc.id]: { ...dec, proximoMesVencimento: e.target.value },
-                                },
-                              }))
-                            }
-                            className="input-field"
-                          >
-                            {mesesOpcoes.map((comp) => (
-                              <option key={comp} value={comp}>
-                                {formatarCompetenciaBR(comp, true)}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                        {(() => {
+                          const proxN = dec.proximaParcelaNumero ?? 1;
+                          const totN = dec.quantidadeOriginal ?? 1;
+                          const faltam = totN >= proxN ? totN - proxN + 1 : 1;
+                          return (
+                            <p
+                              className="text-xs leading-snug"
+                              style={{
+                                color:
+                                  proxN > totN
+                                    ? 'var(--color-warning)'
+                                    : 'var(--color-text-secondary)',
+                              }}
+                            >
+                              {proxN > totN
+                                ? `Atenção: o total de parcelas (${totN}) está menor que a próxima parcela (${proxN}). Ao salvar, ajustaremos o total para ${proxN}x.`
+                                : faltam === 1
+                                  ? `Última parcela (${proxN}/${totN}) em ${formatarCompetenciaBR(dec.proximoMesVencimento ?? mesBaseParcelas, true)}.`
+                                  : `Faltam ${faltam} parcelas (${proxN}/${totN} até ${totN}/${totN}), começando em ${formatarCompetenciaBR(dec.proximoMesVencimento ?? mesBaseParcelas, true)}.`}
+                            </p>
+                          );
+                        })()}
                       </div>
                     )}
                   </Card>
@@ -1443,12 +1475,13 @@ export const PostImportInterviewPage: React.FC = () => {
                     </label>
                     <input
                       id="ent-ddc-prazo"
-                      type="number"
+                      type="text"
                       inputMode="numeric"
-                      min={1}
-                      max={180}
+                      pattern="[0-9]*"
+                      enterKeyHint="done"
+                      autoComplete="off"
                       value={ddcPrazoStr}
-                      onChange={(e) => setDdcPrazoStr(e.target.value)}
+                      onChange={(e) => setDdcPrazoStr(e.target.value.replace(/\D/g, '').slice(0, 3))}
                       placeholder="Ex.: 48"
                       className="input-field tabular-nums"
                     />

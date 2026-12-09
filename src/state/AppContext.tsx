@@ -29,6 +29,7 @@ import {
 import { compararDatas, extrairCompetencia, hojeSaoPaulo } from '../domain/date';
 import { avaliarAlertasFinanceiros } from '../domain/alerts';
 import { atualizarEstadoAlerta } from '../domain/actions';
+import { detectarPlataforma, vibrarLeveAndroid, type InfoPlataforma } from '../domain/platform';
 
 export type RotaApp =
   | 'hoje'
@@ -143,7 +144,8 @@ interface AppContextValue {
   dispensarToast: (id: string) => void;
   erroEspacoDisco: string | null;
 
-  // PWA & Storage info
+  // PWA, Platform & Storage info
+  plataforma: InfoPlataforma;
   podeInstalarPWA: boolean;
   appInstaladoStandalone: boolean;
   dispararInstalacaoPWA: () => Promise<'accepted' | 'dismissed' | 'indisponivel'>;
@@ -230,6 +232,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const suportaSalvarDiretoArquivo =
     typeof window !== 'undefined' &&
     typeof (window as WindowWithFS).showSaveFilePicker === 'function';
+
+  // Platform detection (Android vs iOS vs Desktop)
+  const plataforma = useMemo<InfoPlataforma>(() => detectarPlataforma(), []);
 
   // PWA Install Prompt
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
@@ -422,14 +427,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return temaSistemaEscuro ? 'escuro' : 'claro';
   }, [estado.preferencias.tema, temaSistemaEscuro]);
 
-  // Apply theme attribute to HTML root & sync all theme-color meta tags
+  // Apply theme & platform attributes to HTML root & sync all theme-color meta tags
   useEffect(() => {
     document.documentElement.dataset.theme = temaEfetivo === 'escuro' ? 'dark' : 'light';
+    document.documentElement.dataset.platform = plataforma.so;
+    document.documentElement.dataset.standalone = appInstaladoStandalone ? '1' : '0';
     const corTema = temaEfetivo === 'escuro' ? '#0B1220' : '#14283F';
     document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
       meta.setAttribute('content', corTema);
     });
-  }, [temaEfetivo]);
+  }, [temaEfetivo, plataforma.so, appInstaladoStandalone]);
 
   const atualizarEstado = useCallback(
     (
@@ -492,6 +499,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setEstado(comRevisao);
         if (opcoes?.toast) {
           notificar({ ...opcoes.toast, podeDesfazer: opcoes.permitirDesfazer });
+          if (opcoes.toast.tipo === 'sucesso') {
+            vibrarLeveAndroid(plataforma, 10);
+          }
         }
         return true;
       });
@@ -499,7 +509,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       writeQueueRef.current = tarefa.catch(() => false);
       return tarefa;
     },
-    [notificar],
+    [notificar, plataforma],
   );
 
   // Post-save neutral urgent browser notification & automatic alert closure (Alertas v1.0)
@@ -1314,6 +1324,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notificar,
     dispensarToast,
     erroEspacoDisco,
+    plataforma,
     podeInstalarPWA: installEvent !== null && !appInstaladoStandalone,
     appInstaladoStandalone,
     dispararInstalacaoPWA,

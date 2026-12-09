@@ -45,6 +45,7 @@ import {
   Badge,
   Card,
   GlossaryTooltip,
+  IntegerInput,
   Modal,
   MoneyInput,
   MoneyText,
@@ -647,22 +648,27 @@ export const PlanoPage: React.FC = () => {
 
                       {!prov.liquidada && (
                         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                          <label className="text-xs flex items-center gap-2">
-                            Salários até o vencimento:
-                            <input
-                              type="number"
+                          <div className="text-xs flex flex-wrap items-center gap-2">
+                            <label htmlFor={`prov-sal-${prov.id}`}>Salários até o vencimento:</label>
+                            <IntegerInput
+                              id={`prov-sal-${prov.id}`}
+                              ariaLabel={`Salários até vencer ${prov.nome}`}
+                              showStepper
                               min={0}
                               max={24}
                               value={salDisp}
-                              onChange={(e) =>
+                              fallbackValue={0}
+                              onChange={(val) => {
+                                if (val === null) return;
                                 setProvSalariosMap((prev) => ({
                                   ...prev,
-                                  [prov.id]: Math.max(0, Number(e.target.value)),
-                                }))
-                              }
-                              className="input-field min-h-[32px] w-16 text-xs py-1 text-center"
+                                  [prov.id]: val,
+                                }));
+                              }}
+                              className="w-[144px]"
+                              inputClassName="min-h-[40px] py-1 text-sm"
                             />
-                          </label>
+                          </div>
                           <div className="flex flex-wrap gap-1.5">
                             <button
                               type="button"
@@ -1144,7 +1150,12 @@ export const PlanoPage: React.FC = () => {
                   nome: catNome,
                   baseMensalCentavos: baseC,
                   metaTesteCentavos: metaC !== null && metaC >= 0 ? metaC : baseC,
-                  diaVencimento: catDiaVenc ? Math.max(1, Math.min(31, Number(catDiaVenc))) : null,
+                  diaVencimento: (() => {
+                    const n = Number(catDiaVenc);
+                    return catDiaVenc.trim() && Number.isInteger(n) && n >= 1
+                      ? Math.min(31, n)
+                      : null;
+                  })(),
                   essencial: catEssencial,
                   flexivelSemanal: catFlex,
                 }),
@@ -1185,12 +1196,13 @@ export const PlanoPage: React.FC = () => {
             </label>
             <input
               id="cat-dia"
-              type="number"
-              min={1}
-              max={31}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              enterKeyHint="done"
               value={catDiaVenc}
-              onChange={(e) => setCatDiaVenc(e.target.value)}
-              className="input-field"
+              onChange={(e) => setCatDiaVenc(e.target.value.replace(/\D/g, '').slice(0, 2))}
+              className="input-field tabular-nums"
             />
           </div>
           <div className="space-y-2 text-xs">
@@ -1420,7 +1432,7 @@ export const PlanoPage: React.FC = () => {
                   custoDirectoCentavos: Math.max(0, exCustoC ?? 0),
                   provisaoTributosCentavos: Math.max(0, exTribC ?? 0),
                   taxaPlataformaCentavos: Math.max(0, exTaxaC ?? 0),
-                  horasTotais: Math.max(0.5, Number(exHoras) || 1),
+                  horasTotais: Math.max(0.5, Number(exHoras.replace(',', '.')) || 1),
                   dataPrevistaPagamento: exDataPrev || null,
                   dataRecebimento: null,
                   estado: exEstado,
@@ -1496,11 +1508,12 @@ export const PlanoPage: React.FC = () => {
               <input
                 id="ex-h"
                 type="number"
+                inputMode="decimal"
                 step="0.5"
                 min={0.5}
                 value={exHoras}
                 onChange={(e) => setExHoras(e.target.value)}
-                className="input-field"
+                className="input-field tabular-nums"
               />
             </div>
             <div>
@@ -1603,11 +1616,13 @@ export const PlanoPage: React.FC = () => {
               </label>
               <input
                 id="pos-dias"
-                type="number"
-                min={0}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={posResgateDias}
-                onChange={(e) => setPosResgateDias(e.target.value)}
-                className="input-field"
+                onChange={(e) => setPosResgateDias(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                className="input-field tabular-nums"
               />
             </div>
             <div>

@@ -56,6 +56,7 @@ import {
   Badge,
   Card,
   EmptyState,
+  IntegerInput,
   Modal,
   MoneyInput,
   MoneyText,
@@ -189,6 +190,12 @@ export const CartoesPage: React.FC = () => {
     );
   }, [cartaoAtivo, competenciaSelecionada, estado.planejamento.hipoteseFaturaNoCalendario]);
 
+  const parseDiaOpcional = (raw: string): number | null => {
+    const n = Number(raw);
+    if (!raw.trim() || !Number.isInteger(n) || n < 1) return null;
+    return Math.min(31, n);
+  };
+
   if (!cartaoAtivo || !resumoFatura) {
     return (
       <div className="space-y-4">
@@ -219,8 +226,8 @@ export const CartoesPage: React.FC = () => {
                 (atual) =>
                   adicionarNovoCartao(atual, {
                     nome: novoCardNome,
-                    diaFechamento: novoCardFech ? Number(novoCardFech) : null,
-                    diaVencimento: novoCardVenc ? Number(novoCardVenc) : null,
+                    diaFechamento: parseDiaOpcional(novoCardFech),
+                    diaVencimento: parseDiaOpcional(novoCardVenc),
                     limiteTotalCentavos: parseBRLParaCentavos(novoCardLimiteStr),
                     mediaMensalCentavos: parseBRLParaCentavos(novoCardMediaStr),
                     primeiroMesRecorrencias: competenciaSelecionada,
@@ -229,6 +236,10 @@ export const CartoesPage: React.FC = () => {
               );
               setModalNovoCartao(false);
               setNovoCardNome('');
+              setNovoCardFech('');
+              setNovoCardVenc('');
+              setNovoCardLimiteStr('');
+              setNovoCardMediaStr('');
             }}
             className="space-y-3.5"
           >
@@ -253,13 +264,14 @@ export const CartoesPage: React.FC = () => {
                 </label>
                 <input
                   id="nc0-fech"
-                  type="number"
-                  min={1}
-                  max={31}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  enterKeyHint="done"
                   value={novoCardFech}
-                  onChange={(e) => setNovoCardFech(e.target.value)}
+                  onChange={(e) => setNovoCardFech(e.target.value.replace(/\D/g, '').slice(0, 2))}
                   placeholder="Depois"
-                  className="input-field"
+                  className="input-field tabular-nums"
                 />
               </div>
               <div>
@@ -268,13 +280,14 @@ export const CartoesPage: React.FC = () => {
                 </label>
                 <input
                   id="nc0-venc"
-                  type="number"
-                  min={1}
-                  max={31}
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  enterKeyHint="done"
                   value={novoCardVenc}
-                  onChange={(e) => setNovoCardVenc(e.target.value)}
+                  onChange={(e) => setNovoCardVenc(e.target.value.replace(/\D/g, '').slice(0, 2))}
                   placeholder="Depois"
-                  className="input-field"
+                  className="input-field tabular-nums"
                 />
               </div>
             </div>
@@ -1191,8 +1204,8 @@ export const CartoesPage: React.FC = () => {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            const fech = diaFechInput ? Math.max(1, Math.min(31, Number(diaFechInput))) : null;
-            const venc = diaVencInput ? Math.max(1, Math.min(31, Number(diaVencInput))) : null;
+            const fech = parseDiaOpcional(diaFechInput);
+            const venc = parseDiaOpcional(diaVencInput);
             const lim = limiteInputStr.trim() ? parseBRLParaCentavos(limiteInputStr) : null;
             const med = mediaInputStr.trim() ? parseBRLParaCentavos(mediaInputStr) : null;
             await atualizarEstado(
@@ -1222,13 +1235,14 @@ export const CartoesPage: React.FC = () => {
               </label>
               <input
                 id="c-fech"
-                type="number"
-                min={1}
-                max={31}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={diaFechInput}
-                onChange={(e) => setDiaFechInput(e.target.value)}
+                onChange={(e) => setDiaFechInput(e.target.value.replace(/\D/g, '').slice(0, 2))}
                 placeholder="Ex.: 20"
-                className="input-field"
+                className="input-field tabular-nums"
               />
             </div>
             <div>
@@ -1237,13 +1251,14 @@ export const CartoesPage: React.FC = () => {
               </label>
               <input
                 id="c-venc"
-                type="number"
-                min={1}
-                max={31}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={diaVencInput}
-                onChange={(e) => setDiaVencInput(e.target.value)}
+                onChange={(e) => setDiaVencInput(e.target.value.replace(/\D/g, '').slice(0, 2))}
                 placeholder="Ex.: 5"
-                className="input-field"
+                className="input-field tabular-nums"
               />
             </div>
           </div>
@@ -1312,8 +1327,8 @@ export const CartoesPage: React.FC = () => {
               (atual) =>
                 adicionarNovoCartao(atual, {
                   nome: novoCardNome,
-                  diaFechamento: novoCardFech ? Number(novoCardFech) : null,
-                  diaVencimento: novoCardVenc ? Number(novoCardVenc) : null,
+                  diaFechamento: parseDiaOpcional(novoCardFech),
+                  diaVencimento: parseDiaOpcional(novoCardVenc),
                   limiteTotalCentavos: novoCardLimiteStr.trim()
                     ? parseBRLParaCentavos(novoCardLimiteStr)
                     : null,
@@ -1349,12 +1364,13 @@ export const CartoesPage: React.FC = () => {
               </label>
               <input
                 id="nc-f"
-                type="number"
-                min={1}
-                max={31}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={novoCardFech}
-                onChange={(e) => setNovoCardFech(e.target.value)}
-                className="input-field"
+                onChange={(e) => setNovoCardFech(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                className="input-field tabular-nums"
               />
             </div>
             <div>
@@ -1363,12 +1379,13 @@ export const CartoesPage: React.FC = () => {
               </label>
               <input
                 id="nc-v"
-                type="number"
-                min={1}
-                max={31}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={novoCardVenc}
-                onChange={(e) => setNovoCardVenc(e.target.value)}
-                className="input-field"
+                onChange={(e) => setNovoCardVenc(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                className="input-field tabular-nums"
               />
             </div>
           </div>
@@ -2620,14 +2637,16 @@ export const CartoesPage: React.FC = () => {
             e.preventDefault();
             if (!parcAncorar) return;
             const valC = parseBRLParaCentavos(ancValorStr);
+            const proxNum = Math.max(1, Math.min(60, Number(ancProxNum) || 1));
+            const qtdNum = Math.max(proxNum, Math.min(60, Number(ancQtd) || proxNum));
             await atualizarEstado(
               (atual) =>
                 confirmarAncoraParcelamentoObservado(atual, cartaoAtivo.id, parcAncorar.id, {
-                  quantidadeOriginal: ancQtd ? Number(ancQtd) : undefined,
+                  quantidadeOriginal: qtdNum,
                   valorParcelaCentavos: valC ?? undefined,
-                  proximaParcelaNumero: Number(ancProxNum),
+                  proximaParcelaNumero: proxNum,
                   proximoMesVencimento: ancProxMes,
-                  diaPrevistoLancamento: ancDiaLanc ? Number(ancDiaLanc) : null,
+                  diaPrevistoLancamento: parseDiaOpcional(ancDiaLanc),
                 }),
               {
                 permitirDesfazer: true,
@@ -2642,33 +2661,35 @@ export const CartoesPage: React.FC = () => {
           }}
           className="space-y-4"
         >
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor="anc-prox" className="block text-xs font-semibold mb-1">
                 Número da próxima parcela
               </label>
-              <input
+              <IntegerInput
                 id="anc-prox"
-                type="number"
+                ariaLabel="Número da próxima parcela"
+                showStepper
                 min={1}
-                value={ancProxNum}
-                onChange={(e) => setAncProxNum(e.target.value)}
-                className="input-field"
-                required
+                max={60}
+                value={ancProxNum ? Number(ancProxNum) : null}
+                fallbackValue={1}
+                onChange={(v) => setAncProxNum(v === null ? '' : String(v))}
               />
             </div>
             <div>
               <label htmlFor="anc-qtd" className="block text-xs font-semibold mb-1">
                 Total original de parcelas
               </label>
-              <input
+              <IntegerInput
                 id="anc-qtd"
-                type="number"
+                ariaLabel="Total original de parcelas"
+                showStepper
                 min={1}
-                value={ancQtd}
-                onChange={(e) => setAncQtd(e.target.value)}
-                className="input-field"
-                required
+                max={60}
+                value={ancQtd ? Number(ancQtd) : null}
+                fallbackValue={Math.max(1, Number(ancProxNum) || 1)}
+                onChange={(v) => setAncQtd(v === null ? '' : String(v))}
               />
             </div>
           </div>
@@ -2692,12 +2713,13 @@ export const CartoesPage: React.FC = () => {
               </label>
               <input
                 id="anc-dia"
-                type="number"
-                min={1}
-                max={31}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={ancDiaLanc}
-                onChange={(e) => setAncDiaLanc(e.target.value)}
-                className="input-field"
+                onChange={(e) => setAncDiaLanc(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                className="input-field tabular-nums"
               />
             </div>
           </div>

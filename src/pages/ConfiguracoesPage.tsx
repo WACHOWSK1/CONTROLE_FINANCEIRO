@@ -15,6 +15,7 @@ import {
   Monitor,
   Moon,
   Save,
+  Share,
   ShieldCheck,
   Sliders,
   Smartphone,
@@ -52,6 +53,7 @@ export const ConfiguracoesPage: React.FC = () => {
     alternarModoRecuperacao,
     podeInstalarPWA,
     appInstaladoStandalone,
+    plataforma,
     dispararInstalacaoPWA,
     infoArmazenamento,
     atualizarInfoArmazenamento,
@@ -242,8 +244,20 @@ export const ConfiguracoesPage: React.FC = () => {
           </button>
         </div>
 
-        <div className="surface-subtle p-3 text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-          <strong>Dica importante:</strong> não use em <em>Aba Anônima</em> (ela apaga tudo ao fechar). E se você reimportar o arquivo inicial antigo em vez do seu backup salvo, ele volta para os valores antigos — sempre abra o <strong>arquivo salvo mais recente</strong>.
+        <div className="surface-subtle p-3 text-xs leading-relaxed space-y-1" style={{ color: 'var(--color-text-secondary)' }}>
+          <p>
+            <strong>Dica importante:</strong> não use em <em>Aba Anônima</em> (ela apaga tudo ao fechar). E se você reimportar o arquivo inicial antigo em vez do seu backup salvo, ele volta para os valores antigos — sempre abra o <strong>arquivo salvo mais recente</strong>.
+          </p>
+          {plataforma.ehIOS && (
+            <p>
+              <strong>No {plataforma.ehIPad ? 'iPad' : 'iPhone'} (iOS):</strong> o arquivo salvo vai para o app <strong>Arquivos</strong> (você pode escolher salvar no iCloud Drive ou OneDrive). Se instalar o Prumo na Tela de Início depois, basta carregar esse arquivo JSON lá dentro.
+            </p>
+          )}
+          {plataforma.ehAndroid && (
+            <p>
+              <strong>No Android:</strong> o arquivo salvo vai para a pasta <strong>Downloads</strong> — você pode compartilhá-lo com o Google Drive ou OneDrive para sincronizar com o computador.
+            </p>
+          )}
         </div>
       </Card>
 
@@ -321,12 +335,12 @@ export const ConfiguracoesPage: React.FC = () => {
               <div>
                 <h2 className="font-display font-bold text-base">Instalação (PWA) e aparelho</h2>
                 <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                  Moeda: BRL • Fuso: America/Sao_Paulo • Esquema v{estado.versaoEsquema}
+                  UX adaptada: <strong>{plataforma.rotuloEstiloUX}</strong> • BRL • Esquema v{estado.versaoEsquema}
                 </p>
               </div>
             </div>
             <Badge variant={appInstaladoStandalone ? 'positivo' : 'neutro'}>
-              {appInstaladoStandalone ? 'Instalado (Standalone)' : 'No navegador'}
+              {appInstaladoStandalone ? 'Instalado (Standalone)' : plataforma.rotuloSO}
             </Badge>
           </div>
 
@@ -337,23 +351,51 @@ export const ConfiguracoesPage: React.FC = () => {
               className="btn-base btn-primary w-full"
             >
               <Download className="w-4 h-4" />
-              Instalar Prumo neste aparelho
+              Instalar Prumo neste {plataforma.ehAndroid ? 'Android' : 'aparelho'}
             </button>
+          ) : plataforma.ehIOS ? (
+            <div className="surface-subtle p-3.5 space-y-2 text-xs">
+              <p className="font-semibold flex items-center gap-1.5">
+                <Share className="w-4 h-4" style={{ color: 'var(--color-primary)' }} />
+                Como instalar no {plataforma.ehIPad ? 'iPad' : 'iPhone'} (Safari):
+              </p>
+              {!plataforma.ehSafariIOS && (
+                <p className="font-medium" style={{ color: 'var(--color-warning)' }}>
+                  Você está usando outro navegador no iOS — abra este link no <strong>Safari</strong> para habilitar a instalação.
+                </p>
+              )}
+              <p style={{ color: 'var(--color-text-secondary)' }}>
+                1. Toque no botão <strong>Compartilhar</strong> (quadrado com seta para cima) na barra do Safari.
+                <br />
+                2. Escolha <em>Adicionar à Tela de Início</em> → <em>Adicionar</em>.
+              </p>
+            </div>
+          ) : plataforma.ehAndroid ? (
+            <div className="surface-subtle p-3.5 space-y-2 text-xs">
+              <p className="font-semibold flex items-center gap-1.5">
+                <Smartphone className="w-4 h-4" style={{ color: 'var(--color-primary)' }} />
+                Como instalar no Android (Chrome):
+              </p>
+              <p style={{ color: 'var(--color-text-secondary)' }}>
+                Toque no menu ⋮ no canto superior direito → <em>Adicionar à tela inicial</em> → <em>Instalar aplicativo</em>.
+              </p>
+            </div>
           ) : (
             <div className="surface-subtle p-3.5 space-y-2 text-xs">
               <p className="font-semibold flex items-center gap-1.5">
                 <Laptop className="w-4 h-4" style={{ color: 'var(--color-primary)' }} />
-                Chrome no computador:
+                Chrome / Edge no computador:
               </p>
               <p style={{ color: 'var(--color-text-secondary)' }}>
                 Clique no ícone de instalação na barra de endereço ou abra o menu ⋮ → <em>Salvar e compartilhar</em> → <em>Instalar Prumo</em>.
               </p>
               <p className="font-semibold flex items-center gap-1.5 pt-1">
                 <Smartphone className="w-4 h-4" style={{ color: 'var(--color-primary)' }} />
-                Chrome no Android:
+                No celular (Android ou iPhone):
               </p>
               <p style={{ color: 'var(--color-text-secondary)' }}>
-                Toque no menu ⋮ → <em>Adicionar à tela inicial</em> → <em>Instalar aplicativo</em>.
+                <strong>Android:</strong> menu ⋮ → <em>Instalar aplicativo</em>.{' '}
+                <strong>iPhone/iPad:</strong> abra no Safari → botão <em>Compartilhar</em> → <em>Adicionar à Tela de Início</em>.
               </p>
             </div>
           )}
@@ -447,6 +489,9 @@ export const ConfiguracoesPage: React.FC = () => {
               <p className="font-semibold text-sm">Notificações neutras do navegador (opcional)</p>
               <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
                 Envia aviso urgente sem expor valores (&ldquo;Você tem uma revisão financeira pendente&rdquo;) quando houver falta de caixa ou conta vencida.
+                {plataforma.ehIOS && !appInstaladoStandalone
+                  ? ' No iPhone/iPad (iOS), instale primeiro na Tela de Início pelo Safari para habilitar notificações.'
+                  : ''}
               </p>
             </div>
             <button
@@ -506,9 +551,9 @@ export const ConfiguracoesPage: React.FC = () => {
                         ...atual.planejamento,
                         parametrosAlertas: {
                           ...obterParametrosAlertas(atual),
-                          diasFaturaProxima: Math.max(1, Number(pFatDias) || 3),
-                          diasJanelaParcial: Math.max(1, Number(pParcialDias) || 7),
-                          diasProvisaoProxima: Math.max(7, Number(pProvDias) || 90),
+                          diasFaturaProxima: Math.max(1, Math.min(30, Number(pFatDias) || 3)),
+                          diasJanelaParcial: Math.max(1, Math.min(30, Number(pParcialDias) || 7)),
+                          diasProvisaoProxima: Math.max(7, Math.min(365, Number(pProvDias) || 90)),
                           percentualEnvelopeAtencao: Math.max(50, Math.min(99, Number(pEnvPct) || 80)),
                           pisoHoraRendaExtraCentavos: Math.max(0, piso),
                         },
@@ -528,12 +573,13 @@ export const ConfiguracoesPage: React.FC = () => {
                     </label>
                     <input
                       id="pa-fat"
-                      type="number"
-                      min={1}
-                      max={30}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      enterKeyHint="done"
                       value={pFatDias}
-                      onChange={(e) => setPFatDias(e.target.value)}
-                      className="input-field min-h-[38px] text-xs"
+                      onChange={(e) => setPFatDias(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                      className="input-field min-h-[38px] text-xs tabular-nums"
                     />
                   </div>
                   <div>
@@ -542,12 +588,13 @@ export const ConfiguracoesPage: React.FC = () => {
                     </label>
                     <input
                       id="pa-parc"
-                      type="number"
-                      min={1}
-                      max={30}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      enterKeyHint="done"
                       value={pParcialDias}
-                      onChange={(e) => setPParcialDias(e.target.value)}
-                      className="input-field min-h-[38px] text-xs"
+                      onChange={(e) => setPParcialDias(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                      className="input-field min-h-[38px] text-xs tabular-nums"
                     />
                   </div>
                   <div>
@@ -556,12 +603,13 @@ export const ConfiguracoesPage: React.FC = () => {
                     </label>
                     <input
                       id="pa-prov"
-                      type="number"
-                      min={7}
-                      max={365}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      enterKeyHint="done"
                       value={pProvDias}
-                      onChange={(e) => setPProvDias(e.target.value)}
-                      className="input-field min-h-[38px] text-xs"
+                      onChange={(e) => setPProvDias(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                      className="input-field min-h-[38px] text-xs tabular-nums"
                     />
                   </div>
                   <div>
@@ -570,12 +618,13 @@ export const ConfiguracoesPage: React.FC = () => {
                     </label>
                     <input
                       id="pa-env"
-                      type="number"
-                      min={50}
-                      max={99}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      enterKeyHint="done"
                       value={pEnvPct}
-                      onChange={(e) => setPEnvPct(e.target.value)}
-                      className="input-field min-h-[38px] text-xs"
+                      onChange={(e) => setPEnvPct(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                      className="input-field min-h-[38px] text-xs tabular-nums"
                     />
                   </div>
                   <div className="col-span-2">

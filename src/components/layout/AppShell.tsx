@@ -24,8 +24,10 @@ import {
   Save,
   Search,
   Settings,
+  Share,
   ShieldAlert,
   ShoppingBag,
+  Smartphone,
   Sun,
   Target,
   WifiOff,
@@ -43,7 +45,7 @@ interface NavItem {
   simpleLabel: string;
   simpleShortLabel: string;
   simpleHint: string;
-  icon: React.ComponentType<{ className?: string }>;
+  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   grupo: 'dia' | 'plano' | 'sistema';
 }
 
@@ -170,12 +172,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     aplicarAtualizacaoPWA,
     dispensarAtualizacaoPWA,
     podeInstalarPWA,
+    appInstaladoStandalone,
+    plataforma,
     dispararInstalacaoPWA,
   } = useApp();
 
   const [sidebarRecolhida, setSidebarRecolhida] = useState(false);
   const [menuMobileAberto, setMenuMobileAberto] = useState(false);
   const [painelPendenciasAberto, setPainelPendenciasAberto] = useState(false);
+  const [modalInstalarIOS, setModalInstalarIOS] = useState(false);
 
   // Reset scroll to top cleanly on route change
   useEffect(() => {
@@ -210,18 +215,28 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         type="button"
         onClick={() => setRota(tabId)}
         aria-current={ativo ? 'page' : undefined}
-        className="min-h-[56px] flex flex-col items-center justify-center gap-1 text-[11px] font-semibold transition-colors active:scale-95"
+        className={`min-h-[56px] flex flex-col items-center justify-center ${
+          plataforma.ehIOS ? 'gap-0.5 text-[10px]' : 'gap-1 text-[11px]'
+        } font-semibold transition-colors active:scale-95`}
         style={{
           color: ativo ? 'var(--color-primary)' : 'var(--color-text-secondary)',
         }}
       >
         <span
-          className="px-3.5 py-1 rounded-full transition-colors inline-flex items-center justify-center"
+          className={
+            plataforma.ehIOS
+              ? 'px-2 py-0.5 transition-colors inline-flex items-center justify-center'
+              : 'px-3.5 py-1 rounded-full transition-colors inline-flex items-center justify-center'
+          }
           style={{
-            backgroundColor: ativo ? 'var(--color-primary-subtle)' : 'transparent',
+            backgroundColor: !plataforma.ehIOS && ativo ? 'var(--color-primary-subtle)' : 'transparent',
           }}
         >
-          <Icon className="w-5 h-5" aria-hidden="true" />
+          <Icon
+            className={plataforma.ehIOS ? 'w-[22px] h-[22px]' : 'w-5 h-5'}
+            strokeWidth={plataforma.ehIOS && ativo ? 2.4 : 2}
+            aria-hidden="true"
+          />
         </span>
         <span className="leading-none">
           {modoAssistente ? item.simpleShortLabel : item.shortLabel}
@@ -391,14 +406,14 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         {/* Demo Mode Isolation Strip */}
         {estado.modoDemo && (
           <div
-            className="px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+            className="px-3 sm:px-4 pb-2 pt-safe-top flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
             style={{
               backgroundColor: 'var(--color-info-bg)',
               color: 'var(--color-info)',
               borderBottom: '1px solid var(--color-info-border)',
             }}
           >
-            <span className="inline-flex items-center gap-2 min-w-0">
+            <span className="inline-flex items-center gap-2 min-w-0 pt-2">
               <FlaskConical className="w-4 h-4 shrink-0" />
               <span className="truncate">
                 <strong>Modo Demonstração</strong> — dados fictícios isolados.
@@ -407,7 +422,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
             <button
               type="button"
               onClick={() => void sairModoDemo()}
-              className="px-3 py-1.5 rounded-lg font-semibold shrink-0"
+              className="px-3 py-1.5 mt-2 rounded-lg font-semibold shrink-0"
               style={{
                 backgroundColor: 'var(--color-surface)',
                 color: 'var(--color-text)',
@@ -419,14 +434,17 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
         )}
 
-        {/* Top App Bar — MD3 clean single-line layout (56px mobile, 64px desktop) */}
+        {/* Top App Bar — Adapts automatically to Android MD3 vs iOS HIG (translucent + safe-area top) */}
         <header
-          className="sticky top-0 z-20 px-2 sm:px-6 h-14 lg:h-16 flex items-center justify-between gap-2"
+          className={`sticky top-0 z-20 ${!estado.modoDemo ? 'pt-safe-top' : ''} ${
+            plataforma.ehIOS ? 'ios-bar-surface' : ''
+          }`}
           style={{
-            backgroundColor: 'var(--color-surface)',
+            backgroundColor: plataforma.ehIOS ? undefined : 'var(--color-surface)',
             borderBottom: '1px solid var(--color-border)',
           }}
         >
+          <div className="px-2 sm:px-6 h-14 lg:h-16 flex items-center justify-between gap-2">
           {/* Left: Hamburger (48px target) + Single-line Title */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 lg:flex-initial">
             <button
@@ -605,6 +623,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               Registrar
             </button>
           </div>
+          </div>
         </header>
 
         {/* Mobile Compact Context Bar (< md): Month Selector + Single Recovery Mode Pill */}
@@ -724,27 +743,31 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </main>
       </div>
 
-      {/* MD3 Thumb-Zone 5-Slot Bottom Navigation Bar (4 primary tabs + centered "+ Registrar", ZERO FAB occlusion!) */}
+      {/* Thumb-Zone 5-Slot Bottom Navigation Bar — Adapts to Android MD3 vs iOS Apple HIG */}
       <nav
         aria-label="Navegação inferior"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-30 pb-safe"
+        className={`lg:hidden fixed bottom-0 inset-x-0 z-30 pb-safe ${
+          plataforma.ehIOS ? 'ios-bar-surface' : ''
+        }`}
         style={{
-          backgroundColor: 'var(--color-surface)',
+          backgroundColor: plataforma.ehIOS ? undefined : 'var(--color-surface)',
           borderTop: '1px solid var(--color-border)',
-          boxShadow: '0 -2px 12px rgba(11, 18, 32, 0.08)',
+          boxShadow: plataforma.ehIOS ? 'none' : '0 -2px 12px rgba(11, 18, 32, 0.08)',
         }}
       >
-        <div className="grid grid-cols-5 items-center h-[68px] px-1">
+        <div className={`grid grid-cols-5 items-center ${plataforma.ehIOS ? 'h-[62px]' : 'h-[68px]'} px-1`}>
           {renderMobileNavTab('hoje')}
           {renderMobileNavTab('calendario')}
 
-          {/* Centered ergonomic thumb-zone Registrar button (equally reachable left or right hand!) */}
+          {/* Centered ergonomic thumb-zone Registrar button (circle on iOS HIG, squircle FAB on Android MD3) */}
           <div className="flex flex-col items-center justify-center">
             <button
               type="button"
               onClick={() => abrirRegistroRapido('saida')}
               aria-label="Registrar"
-              className="w-12 h-12 rounded-2xl flex items-center justify-center shadow-md active:scale-95 transition-transform"
+              className={`w-12 h-12 ${
+                plataforma.ehIOS ? 'rounded-full' : 'rounded-2xl'
+              } flex items-center justify-center shadow-md active:scale-95 transition-transform`}
               style={{
                 backgroundColor: 'var(--color-primary)',
                 color: 'var(--color-on-primary)',
@@ -809,7 +832,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     type="button"
                     onClick={() => {
                       setPainelPendenciasAberto(false);
-                      setRota(p.toLowerCase().includes('cartão') ? 'cartoes' : 'calendario');
+                      setRota(
+                        /(cart[ãa]o|fatura|vencimento do)/i.test(p) ? 'cartoes' : 'calendario',
+                      );
                     }}
                     className="btn-base btn-sm btn-secondary shrink-0"
                   >
@@ -842,16 +867,18 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               color: 'var(--color-sidebar-text)',
             }}
           >
-            <div className="h-14 px-4 flex items-center justify-between border-b border-white/10">
-              <BrandMark />
-              <button
-                type="button"
-                onClick={() => setMenuMobileAberto(false)}
-                aria-label="Fechar menu"
-                className="min-w-[48px] min-h-[48px] -mr-2 inline-flex items-center justify-center rounded-xl"
-              >
-                <X className="w-5 h-5" />
-              </button>
+            <div className="pt-safe-top border-b border-white/10 shrink-0">
+              <div className="h-14 px-4 flex items-center justify-between">
+                <BrandMark />
+                <button
+                  type="button"
+                  onClick={() => setMenuMobileAberto(false)}
+                  aria-label="Fechar menu"
+                  className="min-w-[48px] min-h-[48px] -mr-2 inline-flex items-center justify-center rounded-xl"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
             <div
               className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 pb-safe space-y-1"
@@ -977,11 +1004,97 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     <Download className="w-4 h-4" /> Instalar aplicativo
                   </button>
                 )}
+                {plataforma.ehIOS && !appInstaladoStandalone && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuMobileAberto(false);
+                      setModalInstalarIOS(true);
+                    }}
+                    className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center justify-center gap-2 text-xs font-semibold"
+                    style={{
+                      backgroundColor: 'var(--color-primary)',
+                      color: 'var(--color-on-primary)',
+                    }}
+                  >
+                    <Share className="w-4 h-4" /> Instalar no {plataforma.ehIPad ? 'iPad' : 'iPhone'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* iOS Safari Step-by-Step PWA Installation Guide Modal */}
+      <Modal
+        open={modalInstalarIOS}
+        onClose={() => setModalInstalarIOS(false)}
+        title={`Instalar Prumo no ${plataforma.ehIPad ? 'iPad' : 'iPhone'}`}
+        subtitle="No iOS, a instalação é feita diretamente pelo botão Compartilhar do Safari."
+        maxWidth="sm"
+      >
+        <div className="space-y-3 text-sm">
+          {!plataforma.ehSafariIOS && (
+            <AlertBanner
+              severity="atencao"
+              title="Abra este endereço no Safari"
+              description="No iPhone/iPad, outros navegadores não conseguem criar o ícone de aplicativo completo. Copie o endereço e abra no Safari."
+            />
+          )}
+          <ol className="space-y-2.5 text-xs sm:text-sm">
+            <li className="surface-subtle p-3 flex items-start gap-2.5">
+              <span
+                className="w-6 h-6 rounded-full inline-flex items-center justify-center text-xs font-bold shrink-0"
+                style={{ backgroundColor: 'var(--color-primary-subtle)', color: 'var(--color-primary)' }}
+              >
+                1
+              </span>
+              <span>
+                Toque no botão <strong>Compartilhar</strong>{' '}
+                <Share className="w-3.5 h-3.5 inline-block mx-0.5 align-text-bottom" /> na barra
+                inferior do Safari.
+              </span>
+            </li>
+            <li className="surface-subtle p-3 flex items-start gap-2.5">
+              <span
+                className="w-6 h-6 rounded-full inline-flex items-center justify-center text-xs font-bold shrink-0"
+                style={{ backgroundColor: 'var(--color-primary-subtle)', color: 'var(--color-primary)' }}
+              >
+                2
+              </span>
+              <span>
+                Role a lista para baixo e toque em <strong>Adicionar à Tela de Início</strong>.
+              </span>
+            </li>
+            <li className="surface-subtle p-3 flex items-start gap-2.5">
+              <span
+                className="w-6 h-6 rounded-full inline-flex items-center justify-center text-xs font-bold shrink-0"
+                style={{ backgroundColor: 'var(--color-primary-subtle)', color: 'var(--color-primary)' }}
+              >
+                3
+              </span>
+              <span>
+                Toque em <strong>Adicionar</strong> no canto superior direito. O Prumo abrirá em
+                tela cheia como aplicativo nativo!
+              </span>
+            </li>
+          </ol>
+          <p className="text-xs flex items-center gap-1.5" style={{ color: 'var(--color-text-muted)' }}>
+            <Smartphone className="w-3.5 h-3.5 shrink-0" />
+            Dica: faça um backup em JSON antes de migrar do navegador para o ícone da Tela de Início, pois o iOS separa o armazenamento entre os dois.
+          </p>
+          <div className="flex justify-end pt-1">
+            <button
+              type="button"
+              onClick={() => setModalInstalarIOS(false)}
+              className="btn-base btn-primary w-full sm:w-auto"
+            >
+              Entendi
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

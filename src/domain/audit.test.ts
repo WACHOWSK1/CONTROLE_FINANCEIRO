@@ -28,6 +28,7 @@ import {
   simularCompraCabeComprar,
 } from './cashflow';
 import { gerarDiagnosticoFinanceiro, gerarGuiaAssistenteLeigo } from './assistant';
+import { detectarPlataforma } from './platform';
 import { criarCartaoRascunho, criarRascunhoEntrevistaCompleta, resumirRascunhoEntrevista } from './fullInterview';
 import { apagarBase, carregarEstado, migrarEstadoSeNecessario, salvarEstado } from '../storage/db';
 import type { EstadoApp } from './types';
@@ -440,5 +441,59 @@ describe('Auditoria Completa — Regressões de Integridade, Cálculos, Armazena
     expect(resumo.itensInformarDepois.some((i) => i.includes('Prazo de resgate da reserva'))).toBe(
       true,
     );
+  });
+
+  it('detecta corretamente Android, iPhone Safari, iPhone Chrome, iPadOS (MacIntel touch) e Desktop', () => {
+    const android = detectarPlataforma({
+      userAgent:
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36',
+      platform: 'Linux armv8l',
+      maxTouchPoints: 5,
+    });
+    expect(android.so).toBe('android');
+    expect(android.ehAndroid).toBe(true);
+    expect(android.ehIOS).toBe(false);
+    expect(android.rotuloEstiloUX).toContain('Material 3');
+
+    const iphoneSafari = detectarPlataforma({
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+    });
+    expect(iphoneSafari.so).toBe('ios');
+    expect(iphoneSafari.ehIOS).toBe(true);
+    expect(iphoneSafari.ehSafariIOS).toBe(true);
+    expect(iphoneSafari.ehIPad).toBe(false);
+    expect(iphoneSafari.rotuloEstiloUX).toContain('Apple HIG');
+
+    const iphoneChrome = detectarPlataforma({
+      userAgent:
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/126.0.0.0 Mobile/15E148 Safari/604.1',
+      platform: 'iPhone',
+      maxTouchPoints: 5,
+    });
+    expect(iphoneChrome.so).toBe('ios');
+    expect(iphoneChrome.ehSafariIOS).toBe(false);
+
+    const ipadOS = detectarPlataforma({
+      userAgent:
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15',
+      platform: 'MacIntel',
+      maxTouchPoints: 5,
+    });
+    expect(ipadOS.so).toBe('ios');
+    expect(ipadOS.ehIPad).toBe(true);
+    expect(ipadOS.ehSafariIOS).toBe(true);
+
+    const desktop = detectarPlataforma({
+      userAgent:
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      platform: 'Win32',
+      maxTouchPoints: 0,
+    });
+    expect(desktop.so).toBe('desktop');
+    expect(desktop.ehDesktop).toBe(true);
+    expect(desktop.ehMobile).toBe(false);
   });
 });

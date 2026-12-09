@@ -229,10 +229,58 @@
     animation: prumo-pulse 1.5s ease-in-out infinite;
   }
 
-  /* Safe area padding for Android gesture/3-button bar & iOS home indicator */
+  /* Safe area padding for Android gesture/3-button bar & iOS home indicator / Dynamic Island */
   .pb-safe {
     padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
   }
+
+  .pt-safe-top {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+  /* Native Apple HIG translucent frosted glass for iOS headers and tab bars */
+  .ios-bar-surface {
+    background-color: color-mix(in srgb, var(--color-surface) 84%, transparent);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+  }
+  /* Toast clearance above mobile bottom nav + iOS Home Indicator / Android nav bar */
+  .toast-mobile-offset {
+    bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+
+  @media (min-width: 1024px) {
+    .toast-mobile-offset {
+      bottom: 1.25rem;
+    }
+  }
+}
+
+/* ==========================================================================
+   Platform-Specific Adaptive UX (detected automatically on <html data-platform>)
+   - iOS: Apple HIG (zero auto-zoom on 16px inputs while preserving 24px hero inputs, translucent bars)
+   - Android: Material Design 3 (crisp tonal surfaces, touch manipulation, smooth scroll)
+   ========================================================================== */
+[data-platform='ios'] input:not([type='checkbox']):not([type='radio']):not(.text-2xl):not(.text-xl):not(.text-lg),
+[data-platform='ios'] select:not(.text-2xl):not(.text-xl):not(.text-lg),
+[data-platform='ios'] textarea:not(.text-2xl):not(.text-xl):not(.text-lg),
+[data-platform='ios'] .input-field:not(.text-2xl):not(.text-xl):not(.text-lg) {
+  /* Guarantees Safari on iPhone/iPad NEVER auto-zooms the viewport on input focus */
+  font-size: 16px !important;
+}
+
+[data-platform='ios'] nav button,
+[data-platform='ios'] header button {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+[data-platform='ios'] .pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+[data-platform='android'] .btn-base:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 @keyframes prumo-pulse {

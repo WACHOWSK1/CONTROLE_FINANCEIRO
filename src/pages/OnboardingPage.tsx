@@ -43,17 +43,23 @@ export const OnboardingPage: React.FC = () => {
   const [faturaCentavos, setFaturaCentavos] = useState<Centavos | null>(null);
   const [diaVencCartao, setDiaVencCartao] = useState('');
 
+  const parseDiaOpcional = (raw: string): number | null => {
+    const n = Number(raw);
+    if (!raw.trim() || !Number.isInteger(n) || n < 1) return null;
+    return Math.min(31, n);
+  };
+
   const handleCriarZero = async (e: React.FormEvent) => {
     e.preventDefault();
     await iniciarDoZero({
       saldoSemLimiteCentavos: saldoCentavos ?? 0,
       reservaSeparadaCentavos: Math.max(0, reservaCentavos ?? 0),
       salarioLiquidoCentavos: Math.max(0, salarioCentavos ?? 0),
-      diaCreditoSalario: diaSalario ? Number(diaSalario) : null,
+      diaCreditoSalario: parseDiaOpcional(diaSalario),
       despesasForaCartoesCentavos: Math.max(0, despesasCentavos ?? 0),
       nomeCartaoPrincipal: nomeCartao.trim() || undefined,
       faturaAtualCartaoCentavos: faturaCentavos,
-      diaVencimentoCartao: diaVencCartao ? Number(diaVencCartao) : null,
+      diaVencimentoCartao: parseDiaOpcional(diaVencCartao),
     });
   };
 
@@ -77,28 +83,30 @@ export const OnboardingPage: React.FC = () => {
   return (
     <div className="min-h-dvh flex flex-col">
       {/* Minimal Header */}
-      <header className="w-full max-w-5xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
-        <div className="flex items-center gap-2.5">
-          <img src="/favicon.svg" alt="" className="w-9 h-9 rounded-xl" />
-          <div>
-            <p className="font-display font-bold text-lg leading-none">Prumo</p>
-            <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-              Gestão e educação financeira pessoal
-            </p>
+      <header className="w-full max-w-5xl mx-auto pt-safe-top">
+        <div className="px-4 sm:px-6 h-16 flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <img src="/favicon.svg" alt="" className="w-9 h-9 rounded-xl" />
+            <div>
+              <p className="font-display font-bold text-lg leading-none">Prumo</p>
+              <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                Gestão e educação financeira pessoal
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={alternarTemaRapido}
+            aria-label={temaEfetivo === 'escuro' ? 'Ativar tema claro' : 'Ativar tema escuro'}
+            className="btn-base btn-sm btn-secondary"
+          >
+            {temaEfetivo === 'escuro' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            {temaEfetivo === 'escuro' ? 'Claro' : 'Escuro'}
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={alternarTemaRapido}
-          aria-label={temaEfetivo === 'escuro' ? 'Ativar tema claro' : 'Ativar tema escuro'}
-          className="btn-base btn-sm btn-secondary"
-        >
-          {temaEfetivo === 'escuro' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          {temaEfetivo === 'escuro' ? 'Claro' : 'Escuro'}
-        </button>
       </header>
 
-      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-12">
+      <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-12 pb-safe">
         {!modoZero ? (
           <div className="space-y-8">
             <div className="max-w-2xl space-y-3">
@@ -297,13 +305,14 @@ export const OnboardingPage: React.FC = () => {
                   </label>
                   <input
                     id="z-dia-sal"
-                    type="number"
-                    min={1}
-                    max={31}
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]*"
+                    enterKeyHint="done"
                     value={diaSalario}
-                    onChange={(e) => setDiaSalario(e.target.value)}
+                    onChange={(e) => setDiaSalario(e.target.value.replace(/\D/g, '').slice(0, 2))}
                     placeholder="Preencher depois"
-                    className="input-field"
+                    className="input-field tabular-nums"
                   />
                 </div>
               </div>
@@ -350,13 +359,16 @@ export const OnboardingPage: React.FC = () => {
                     </label>
                     <input
                       id="z-venc-c"
-                      type="number"
-                      min={1}
-                      max={31}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      enterKeyHint="done"
                       value={diaVencCartao}
-                      onChange={(e) => setDiaVencCartao(e.target.value)}
+                      onChange={(e) =>
+                        setDiaVencCartao(e.target.value.replace(/\D/g, '').slice(0, 2))
+                      }
                       placeholder="Depois"
-                      className="input-field text-sm"
+                      className="input-field text-sm tabular-nums"
                     />
                   </div>
                 </div>

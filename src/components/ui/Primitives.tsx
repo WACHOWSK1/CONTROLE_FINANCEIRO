@@ -1,10 +1,12 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
   HelpCircle,
   Info,
+  Minus,
+  Plus,
   RotateCcw,
   X,
 } from 'lucide-react';
@@ -281,6 +283,7 @@ export const MoneyInput: React.FC<{
           id={fieldId}
           type="text"
           inputMode="decimal"
+          enterKeyHint="done"
           autoFocus={autoFocus}
           value={value}
           placeholder={placeholder}
@@ -310,6 +313,188 @@ export const MoneyInput: React.FC<{
 };
 
 // ============================================================================
+// IntegerInput — Free-editing integer field (Android + iOS numeric keypad)
+// Never snaps back to "1" or "0" on Backspace; optional ergonomic − / + stepper
+// ============================================================================
+
+export const IntegerInput: React.FC<{
+  id?: string;
+  ariaLabel?: string;
+  value: number | null;
+  onChange: (value: number | null) => void;
+  min?: number;
+  max?: number;
+  allowEmpty?: boolean;
+  fallbackValue?: number;
+  showStepper?: boolean;
+  placeholder?: string;
+  disabled?: boolean;
+  className?: string;
+  inputClassName?: string;
+}> = ({
+  id,
+  ariaLabel,
+  value,
+  onChange,
+  min = 0,
+  max = 999,
+  allowEmpty = false,
+  fallbackValue,
+  showStepper = false,
+  placeholder,
+  disabled = false,
+  className = '',
+  inputClassName = '',
+}) => {
+  const [texto, setTexto] = useState<string>(() => (value === null ? '' : String(value)));
+  const focadoRef = useRef(false);
+
+  // Sync external updates (e.g. parent reset or sibling button) without interrupting active typing
+  useEffect(() => {
+    if (focadoRef.current) return;
+    setTexto(value === null ? '' : String(value));
+  }, [value]);
+
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    let apenasDigitos = e.target.value.replace(/\D/g, '');
+    if (apenasDigitos.length > 1) {
+      apenasDigitos = apenasDigitos.replace(/^0+/, '') || '0';
+    }
+
+    if (apenasDigitos === '') {
+      setTexto('');
+      if (allowEmpty) onChange(null);
+      return;
+    }
+
+    const parsed = Number.parseInt(apenasDigitos, 10);
+    if (Number.isInteger(parsed)) {
+      if (parsed > max) {
+        setTexto(String(max));
+        onChange(max);
+      } else {
+        setTexto(apenasDigitos);
+        if (parsed >= min) {
+          onChange(parsed);
+        }
+      }
+    }
+  };
+
+  const handleBlur = () => {
+    focadoRef.current = false;
+    if (texto.trim() === '') {
+      if (allowEmpty) {
+        onChange(null);
+        setTexto('');
+      } else {
+        const padrao = Math.max(min, Math.min(max, fallbackValue ?? value ?? min));
+        onChange(padrao);
+        setTexto(String(padrao));
+      }
+      return;
+    }
+
+    const parsed = Number.parseInt(texto, 10);
+    const clamped = Number.isInteger(parsed)
+      ? Math.max(min, Math.min(max, parsed))
+      : Math.max(min, Math.min(max, fallbackValue ?? min));
+    onChange(clamped);
+    setTexto(String(clamped));
+  };
+
+  const ajustarPasso = (delta: number) => {
+    if (disabled) return;
+    const base =
+      texto.trim() !== '' && Number.isInteger(Number.parseInt(texto, 10))
+        ? Number.parseInt(texto, 10)
+        : (value ?? fallbackValue ?? min);
+    const proximo = Math.max(min, Math.min(max, base + delta));
+    setTexto(String(proximo));
+    onChange(proximo);
+  };
+
+  const valorNumericoAtual =
+    texto.trim() !== '' && Number.isInteger(Number.parseInt(texto, 10))
+      ? Number.parseInt(texto, 10)
+      : (value ?? min);
+
+  if (!showStepper) {
+    return (
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        enterKeyHint="done"
+        autoComplete="off"
+        aria-label={ariaLabel}
+        disabled={disabled}
+        value={texto}
+        placeholder={placeholder}
+        onFocus={() => {
+          focadoRef.current = true;
+        }}
+        onChange={handleChange}
+        onBlur={handleBlur}
+        className={`input-field tabular-nums ${inputClassName} ${className}`.trim()}
+      />
+    );
+  }
+
+  return (
+    <div className={`flex items-center gap-1.5 ${className}`.trim()}>
+      <button
+        type="button"
+        disabled={disabled || valorNumericoAtual <= min}
+        onClick={() => ajustarPasso(-1)}
+        aria-label={`Diminuir ${ariaLabel ?? 'quantidade'}`}
+        className="min-w-[44px] min-h-[44px] rounded-xl border inline-flex items-center justify-center shrink-0 active:scale-95 transition-transform disabled:opacity-40"
+        style={{
+          backgroundColor: 'var(--color-surface)',
+          borderColor: 'var(--color-border-strong)',
+          color: 'var(--color-text)',
+        }}
+      >
+        <Minus className="w-4 h-4" />
+      </button>
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        pattern="[0-9]*"
+        enterKeyHint="done"
+        autoComplete="off"
+        aria-label={ariaLabel}
+        disabled={disabled}
+        value={texto}
+        placeholder={placeholder}
+        onFocus={() => {
+          focadoRef.current = true;
+        }}
+        onChange={handleChange}
+        onBlur={handleBlur}
+        className={`input-field tabular-nums text-center font-semibold min-w-0 flex-1 ${inputClassName}`.trim()}
+      />
+      <button
+        type="button"
+        disabled={disabled || valorNumericoAtual >= max}
+        onClick={() => ajustarPasso(1)}
+        aria-label={`Aumentar ${ariaLabel ?? 'quantidade'}`}
+        className="min-w-[44px] min-h-[44px] rounded-xl border inline-flex items-center justify-center shrink-0 active:scale-95 transition-transform disabled:opacity-40"
+        style={{
+          backgroundColor: 'var(--color-surface)',
+          borderColor: 'var(--color-border-strong)',
+          color: 'var(--color-text)',
+        }}
+      >
+        <Plus className="w-4 h-4" />
+      </button>
+    </div>
+  );
+};
+
+// ============================================================================
 // GlossaryTooltip — MD3 Mobile Bottom Sheet + Centered Desktop Popover (Zero edge clipping!)
 // ============================================================================
 
@@ -318,6 +503,7 @@ export const GlossaryTooltip: React.FC<{
   label?: string;
 }> = ({ termoId, label }) => {
   const [aberto, setAberto] = useState(false);
+  const { plataforma } = useApp();
   const termo = GLOSSARIO_FINANCEIRO.find((g) => g.id === termoId);
 
   useEffect(() => {
@@ -359,16 +545,20 @@ export const GlossaryTooltip: React.FC<{
             role="dialog"
             aria-modal="true"
             aria-label={termo.termo}
-            className="w-full sm:max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[28px] sm:rounded-2xl p-5 pb-safe text-left block"
+            className={`w-full sm:max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain ${
+              plataforma.ehIOS ? 'rounded-t-[20px]' : 'rounded-t-[28px]'
+            } sm:rounded-2xl p-5 pb-safe text-left block`}
             style={{
               backgroundColor: 'var(--color-surface)',
               border: '1px solid var(--color-border-strong)',
               boxShadow: 'var(--shadow-modal)',
             }}
           >
-            {/* MD3 Mobile drag handle cue */}
+            {/* Platform-native bottom-sheet grabber cue */}
             <span
-              className="sm:hidden block w-10 h-1 rounded-full mx-auto mb-3.5"
+              className={`sm:hidden block rounded-full mx-auto mb-3.5 ${
+                plataforma.ehIOS ? 'w-9 h-[5px] opacity-70' : 'w-10 h-1'
+              }`}
               style={{ backgroundColor: 'var(--color-border-strong)' }}
               aria-hidden="true"
             />
@@ -442,6 +632,7 @@ export const Modal: React.FC<{
   children: React.ReactNode;
 }> = ({ open, onClose, title, subtitle, maxWidth = 'md', footer, children }) => {
   const titleId = useId();
+  const { plataforma } = useApp();
 
   useEffect(() => {
     if (!open) return;
@@ -477,17 +668,19 @@ export const Modal: React.FC<{
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`w-full ${maxMap[maxWidth]} max-h-[88dvh] flex flex-col rounded-t-[28px] sm:rounded-2xl overflow-hidden`}
+        className={`w-full ${maxMap[maxWidth]} max-h-[88dvh] flex flex-col ${
+          plataforma.ehIOS ? 'rounded-t-[20px]' : 'rounded-t-[28px]'
+        } sm:rounded-2xl overflow-hidden`}
         style={{
           backgroundColor: 'var(--color-surface)',
           border: '1px solid var(--color-border)',
           boxShadow: 'var(--shadow-modal)',
         }}
       >
-        {/* Material Design 3 drag handle cue on mobile */}
+        {/* Platform-native bottom-sheet grabber cue on mobile (HIG slim pill on iOS, MD3 pill on Android) */}
         <div className="sm:hidden pt-2.5 pb-0.5 flex justify-center shrink-0" aria-hidden="true">
           <div
-            className="w-10 h-1 rounded-full"
+            className={plataforma.ehIOS ? 'w-9 h-[5px] rounded-full opacity-70' : 'w-10 h-1 rounded-full'}
             style={{ backgroundColor: 'var(--color-border-strong)' }}
           />
         </div>
@@ -578,7 +771,7 @@ export const ToastStack: React.FC = () => {
   return (
     <div
       aria-live="polite"
-      className="fixed z-[60] bottom-[88px] lg:bottom-5 right-3 sm:right-5 left-3 sm:left-auto flex flex-col gap-2 max-w-md pointer-events-none"
+      className="fixed z-[60] toast-mobile-offset right-3 sm:right-5 left-3 sm:left-auto flex flex-col gap-2 max-w-md pointer-events-none"
     >
       {toasts.map((t) => {
         const s =

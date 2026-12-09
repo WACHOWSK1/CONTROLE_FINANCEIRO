@@ -36,7 +36,7 @@ import { criarBackupCompleto } from '../domain/importer';
 import { hojeSaoPaulo } from '../domain/date';
 import { centavosParaInput, formatBRL, parseBRLParaCentavos } from '../domain/money';
 import type { EstadoCobertura } from '../domain/types';
-import { Badge, Card, MoneyInput, MoneyText } from '../components/ui/Primitives';
+import { Badge, Card, IntegerInput, MoneyInput, MoneyText } from '../components/ui/Primitives';
 
 interface FullSetupInterviewPageProps {
   onCancelar: () => void;
@@ -206,15 +206,17 @@ const FlexibleDayPicker: React.FC<{
           </label>
           <input
             id={`${idPrefix}-outro`}
-            type="number"
+            type="text"
             inputMode="numeric"
-            min={1}
-            max={31}
+            pattern="[0-9]*"
+            enterKeyHint="done"
+            autoComplete="off"
             value={outroStr}
             onChange={(e) => {
-              setOutroStr(e.target.value);
-              const n = Number(e.target.value);
-              if (Number.isInteger(n) && n >= 1 && n <= 31) {
+              const dig = e.target.value.replace(/\D/g, '').slice(0, 2);
+              setOutroStr(dig);
+              const n = Number(dig);
+              if (dig !== '' && Number.isInteger(n) && n >= 1 && n <= 31) {
                 onChange(n);
               } else {
                 onChange(null);
@@ -441,7 +443,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
     <div className="min-h-dvh flex flex-col">
       {/* Sticky Minimal Progress Header */}
       <header
-        className="sticky top-0 z-20 border-b backdrop-blur-md"
+        className="sticky top-0 z-20 border-b backdrop-blur-md pt-safe-top"
         style={{
           backgroundColor: 'color-mix(in srgb, var(--color-surface) 92%, transparent)',
           borderColor: 'var(--color-border)',
@@ -1094,21 +1096,18 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                           <label htmlFor={`cat-dia-${cat.id}`} className="block text-xs font-medium mb-1">
                             Dia venc. (opc.)
                           </label>
-                          <input
+                          <IntegerInput
                             id={`cat-dia-${cat.id}`}
-                            type="number"
+                            ariaLabel={`Dia de vencimento de ${cat.nome}`}
+                            allowEmpty
                             min={1}
                             max={31}
-                            value={cat.diaVencimento ?? ''}
-                            onChange={(e) => {
-                              const n = Number(e.target.value);
-                              atualizarCategoria(cat.id, {
-                                diaVencimento:
-                                  Number.isInteger(n) && n >= 1 && n <= 31 ? n : null,
-                              });
-                            }}
+                            value={cat.diaVencimento}
+                            onChange={(val) =>
+                              atualizarCategoria(cat.id, { diaVencimento: val })
+                            }
                             placeholder="Depois"
-                            className="input-field min-h-[44px] text-sm"
+                            inputClassName="min-h-[44px] text-sm"
                           />
                         </div>
                         <div className="sm:col-span-3">
@@ -1629,20 +1628,25 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                                 </div>
                                 <div className="sm:col-span-3">
                                   <input
-                                    type="number"
-                                    min={1}
-                                    max={60}
+                                    type="text"
+                                    inputMode="numeric"
+                                    pattern="[0-9]*"
+                                    enterKeyHint="done"
+                                    autoComplete="off"
                                     disabled={pDraft.naoSeiQtd}
                                     value={pDraft.naoSeiQtd ? '' : pDraft.qtdStr}
                                     onChange={(e) =>
                                       setParcDraft((prev) => ({
                                         ...prev,
-                                        [card.id]: { ...pDraft, qtdStr: e.target.value },
+                                        [card.id]: {
+                                          ...pDraft,
+                                          qtdStr: e.target.value.replace(/\D/g, '').slice(0, 2),
+                                        },
                                       }))
                                     }
                                     placeholder="Faltam Xx"
                                     aria-label="Quantas parcelas faltam"
-                                    className="input-field min-h-[40px] text-xs"
+                                    className="input-field min-h-[40px] text-xs tabular-nums"
                                   />
                                 </div>
                               </div>
@@ -1670,7 +1674,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                                     const restantes =
                                       pDraft.naoSeiQtd || !Number.isInteger(q) || q <= 0
                                         ? null
-                                        : q;
+                                        : Math.min(60, q);
                                     atualizarCartao(card.id, {
                                       parcelamentos: [
                                         ...card.parcelamentos,
@@ -1850,22 +1854,25 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                   <p className="text-xs font-semibold">Quantas parcelas ainda faltam?</p>
                   <div className="flex flex-wrap items-center gap-2">
                     <input
-                      type="number"
-                      min={1}
-                      max={360}
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      enterKeyHint="done"
+                      autoComplete="off"
                       value={empQtdStr}
                       onChange={(e) => {
-                        setEmpQtdStr(e.target.value);
-                        const n = Number(e.target.value);
+                        const dig = e.target.value.replace(/\D/g, '').slice(0, 3);
+                        setEmpQtdStr(dig);
+                        const n = Number(dig);
                         setRascunho((p) => ({
                           ...p,
                           emprestimoParcelasRestantes:
-                            Number.isInteger(n) && n > 0 ? n : null,
+                            dig !== '' && Number.isInteger(n) && n > 0 ? Math.min(360, n) : null,
                         }));
                       }}
                       placeholder="Ex.: 24"
                       aria-label="Quantas parcelas faltam no empréstimo"
-                      className="input-field max-w-[130px] text-sm"
+                      className="input-field max-w-[130px] text-sm tabular-nums"
                     />
                     <button
                       type="button"

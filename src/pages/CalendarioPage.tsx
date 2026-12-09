@@ -1140,8 +1140,12 @@ export const CalendarioPage: React.FC = () => {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            const dSal = diaSalInput ? Math.max(1, Math.min(31, Number(diaSalInput))) : null;
-            const dAjuda = diaAjudaInput ? Math.max(1, Math.min(31, Number(diaAjudaInput))) : null;
+            const parseDia = (s: string) => {
+              const n = Number(s);
+              return s.trim() && Number.isInteger(n) && n >= 1 ? Math.min(31, n) : null;
+            };
+            const dSal = parseDia(diaSalInput);
+            const dAjuda = parseDia(diaAjudaInput);
             await atualizarEstado(
               (atual) => ({
                 ...atual,
@@ -1164,13 +1168,14 @@ export const CalendarioPage: React.FC = () => {
             </label>
             <input
               id="dh-sal"
-              type="number"
-              min={1}
-              max={31}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              enterKeyHint="done"
               value={diaSalInput}
-              onChange={(e) => setDiaSalInput(e.target.value)}
+              onChange={(e) => setDiaSalInput(e.target.value.replace(/\D/g, '').slice(0, 2))}
               placeholder="Ex.: 29 ou 5"
-              className="input-field"
+              className="input-field tabular-nums"
             />
           </div>
           {estado.ajudaMensal && (
@@ -1180,13 +1185,14 @@ export const CalendarioPage: React.FC = () => {
               </label>
               <input
                 id="dh-ajuda"
-                type="number"
-                min={1}
-                max={31}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={diaAjudaInput}
-                onChange={(e) => setDiaAjudaInput(e.target.value)}
+                onChange={(e) => setDiaAjudaInput(e.target.value.replace(/\D/g, '').slice(0, 2))}
                 placeholder="Ex.: 10"
-                className="input-field"
+                className="input-field tabular-nums"
               />
             </div>
           )}

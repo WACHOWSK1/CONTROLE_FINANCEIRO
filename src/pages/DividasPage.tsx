@@ -135,7 +135,12 @@ export const DividasPage: React.FC = () => {
   }, [simTaxaPct]);
 
   const simBasePrice = useMemo(
-    () => simularEmprestimoPrice(Math.max(100, simSaldoC ?? 120000), taxaBp, Math.max(1, Number(simPrazo) || 12)),
+    () =>
+      simularEmprestimoPrice(
+        Math.max(100, simSaldoC ?? 120000),
+        taxaBp,
+        Math.max(1, Math.min(360, Number(simPrazo) || 12)),
+      ),
     [simSaldoC, taxaBp, simPrazo],
   );
 
@@ -153,10 +158,10 @@ export const DividasPage: React.FC = () => {
       simularEmprestimoPrice(
         Math.max(100, simSaldoC ?? 120000),
         taxaBp,
-        Math.max(1, Number(simPrazo) || 12),
+        Math.max(1, Math.min(360, Number(simPrazo) || 12)),
         {
           extraMensalCentavos: Math.max(0, simExtraC ?? 0),
-          mesInicioExtra: Math.max(1, Number(simMesInicioExtra) || 1),
+          mesInicioExtra: Math.max(1, Math.min(360, Number(simMesInicioExtra) || 1)),
           mesesPausaExtra,
           modoAmortizacao: simModoAmort,
         },
@@ -714,11 +719,12 @@ export const DividasPage: React.FC = () => {
             </label>
             <input
               id="sp-prazo"
-              type="number"
-              min={1}
-              max={360}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              enterKeyHint="done"
               value={simPrazo}
-              onChange={(e) => setSimPrazo(e.target.value)}
+              onChange={(e) => setSimPrazo(e.target.value.replace(/\D/g, '').slice(0, 3))}
               className="input-field tabular-nums"
             />
           </div>
@@ -746,12 +752,13 @@ export const DividasPage: React.FC = () => {
               </select>
               <input
                 aria-label="Mês de início do extra"
-                type="number"
-                min={1}
-                max={360}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={simMesInicioExtra}
-                onChange={(e) => setSimMesInicioExtra(e.target.value)}
-                className="input-field w-16 text-center text-xs"
+                onChange={(e) => setSimMesInicioExtra(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                className="input-field w-16 text-center text-xs tabular-nums"
                 title="Mês inicial do extra"
               />
             </div>
@@ -838,16 +845,16 @@ export const DividasPage: React.FC = () => {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!empCredor.trim() || !empParcelaC || empParcelaC <= 0) return;
-            const jNum = Number(empJurosPct.replace(',', '.'));
-            const cNum = Number(empCetAnualPct.replace(',', '.'));
+            const jNum = empJurosPct.trim() ? Number(empJurosPct.replace(',', '.')) : NaN;
+            const cNum = empCetAnualPct.trim() ? Number(empCetAnualPct.replace(',', '.')) : NaN;
             await atualizarEstado(
               (atual) =>
                 cadastrarEmprestimoConsignado(atual, {
                   credor: empCredor,
                   parcelaCentavos: empParcelaC,
-                  prazoOriginalMeses: Math.max(1, Number(empPrazo) || 12),
-                  jurosMensaisBp: Number.isFinite(jNum) ? Math.round(jNum * 100) : null,
-                  cetAnualBp: Number.isFinite(cNum) ? Math.round(cNum * 100) : null,
+                  prazoOriginalMeses: Math.max(1, Math.min(360, Number(empPrazo) || 12)),
+                  jurosMensaisBp: Number.isFinite(jNum) && jNum >= 0 ? Math.round(jNum * 100) : null,
+                  cetAnualBp: Number.isFinite(cNum) && cNum >= 0 ? Math.round(cNum * 100) : null,
                   contratadoEm: atual.dataReferenciaHoje,
                 }),
               { toast: { tipo: 'sucesso', titulo: 'Empréstimo cadastrado' } },
@@ -885,11 +892,13 @@ export const DividasPage: React.FC = () => {
               </label>
               <input
                 id="ne-prazo"
-                type="number"
-                min={1}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={empPrazo}
-                onChange={(e) => setEmpPrazo(e.target.value)}
-                className="input-field"
+                onChange={(e) => setEmpPrazo(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                className="input-field tabular-nums"
               />
             </div>
           </div>
@@ -946,13 +955,15 @@ export const DividasPage: React.FC = () => {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!ddcSaldoC || ddcSaldoC <= 0 || !ddcPrazo) return;
+            const prazoNum = Number(ddcPrazo);
+            if (!ddcSaldoC || ddcSaldoC <= 0 || !Number.isInteger(prazoNum) || prazoNum < 1) return;
+            const prazoLimpo = Math.min(360, prazoNum);
             await atualizarEstado(
               (atual) =>
                 registrarDDC(atual, {
                   dataBase: ddcData,
                   saldoQuitacaoCentavos: ddcSaldoC,
-                  prazoRestanteMeses: Number(ddcPrazo),
+                  prazoRestanteMeses: prazoLimpo,
                   sistemaAmortizacao: ddcSistema,
                   observacao: null,
                 }),
@@ -962,7 +973,7 @@ export const DividasPage: React.FC = () => {
             );
             setSimSaldoStr(centavosParaInput(ddcSaldoC));
             setSimSaldoC(ddcSaldoC);
-            setSimPrazo(ddcPrazo);
+            setSimPrazo(String(prazoLimpo));
             setModalDDC(false);
           }}
           className="space-y-4"
@@ -987,11 +998,13 @@ export const DividasPage: React.FC = () => {
               </label>
               <input
                 id="ddc-pr"
-                type="number"
-                min={1}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={ddcPrazo}
-                onChange={(e) => setDdcPrazo(e.target.value)}
-                className="input-field"
+                onChange={(e) => setDdcPrazo(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                className="input-field tabular-nums"
                 required
               />
             </div>
@@ -1040,8 +1053,17 @@ export const DividasPage: React.FC = () => {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            if (!propInst.trim() || !propParcelaC || !propPrazo) return;
-            const cetNum = Number(propCetAnual.replace(',', '.'));
+            const prazoNum = Number(propPrazo);
+            if (
+              !propInst.trim() ||
+              !propParcelaC ||
+              propParcelaC <= 0 ||
+              !Number.isInteger(prazoNum) ||
+              prazoNum < 1
+            ) {
+              return;
+            }
+            const cetNum = propCetAnual.trim() ? Number(propCetAnual.replace(',', '.')) : NaN;
             await atualizarEstado(
               (atual) =>
                 adicionarPropostaConsignado(atual, {
@@ -1050,11 +1072,11 @@ export const DividasPage: React.FC = () => {
                   mesmaModalidade: propMesmaMod,
                   dataBase: atual.consignado?.dataBaseDDC ?? atual.dataReferenciaHoje,
                   saldoBaseCentavos: atual.consignado?.saldoQuitacaoCentavos ?? 0,
-                  prazoMeses: Number(propPrazo),
+                  prazoMeses: Math.min(360, prazoNum),
                   parcelaCentavos: propParcelaC,
                   jurosMensaisBp: null,
                   cetMensalBp: null,
-                  cetAnualBp: Number.isFinite(cetNum) ? Math.round(cetNum * 100) : 0,
+                  cetAnualBp: Number.isFinite(cetNum) && cetNum >= 0 ? Math.round(cetNum * 100) : 0,
                   custosFinanciadosCentavos: 0,
                   custosPagosAParteCentavos: Math.max(0, propCustosParteC ?? 0),
                   totalRemanescenteCentavos: null,
@@ -1130,11 +1152,13 @@ export const DividasPage: React.FC = () => {
               </label>
               <input
                 id="pp-pr"
-                type="number"
-                min={1}
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
                 value={propPrazo}
-                onChange={(e) => setPropPrazo(e.target.value)}
-                className="input-field"
+                onChange={(e) => setPropPrazo(e.target.value.replace(/\D/g, '').slice(0, 3))}
+                className="input-field tabular-nums"
                 required
               />
             </div>

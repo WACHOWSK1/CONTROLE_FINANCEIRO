@@ -346,4 +346,76 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     ).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Cancelar/i }));
   });
+
+  it('permite apagar e digitar livremente a quantidade de parcelas e aplica data-platform na raiz HTML', async () => {
+    render(<App />);
+
+    // Platform attribute is always synced on <html> for Android / iOS / Desktop CSS
+    await waitFor(() => {
+      expect(['android', 'ios', 'desktop']).toContain(document.documentElement.dataset.platform);
+    });
+
+    // Import demo JSON to reach the PostImportInterviewPage installment step
+    fireEvent.click(await screen.findByRole('button', { name: /Importar arquivo JSON/i }));
+    const fileInput = await screen.findByLabelText(/Escolher arquivo JSON/i);
+    const jsonTexto = JSON.stringify(PLANO_DEMONSTRACAO_FICTICIO);
+    const arquivo = new File([jsonTexto], 'plano-parcelas.json', { type: 'application/json' });
+    if (typeof arquivo.text !== 'function') {
+      Object.defineProperty(arquivo, 'text', { value: async () => jsonTexto });
+    }
+    fireEvent.change(fileInput, { target: { files: [arquivo] } });
+    fireEvent.click(await screen.findByRole('button', { name: /Avançar para perguntas rápidas/i }));
+
+    // Advance straight to the Parcelas step (Passo 7)
+    await screen.findByText(/Pronto! Já li o seu arquivo\./i);
+    fireEvent.click(screen.getByRole('button', { name: /Começar perguntas/i }));
+    for (let i = 0; i < 5; i++) {
+      await screen.findByRole('button', { name: /Continuar/i });
+      fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+    }
+
+    expect(await screen.findByText(/Encontrei compras parceladas sem a data final/i)).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: /Sei qual falta/i })[0]);
+
+    const inputTotal = (await screen.findByRole('textbox', {
+      name: /Total de parcelas/i,
+    })) as HTMLInputElement;
+    const inputProx = screen.getByRole('textbox', {
+      name: /Próxima parcela/i,
+    }) as HTMLInputElement;
+
+    // Erasing completely to "" MUST NOT snap back to "1" (fixes "13" bug!)
+    fireEvent.focus(inputTotal);
+    fireEvent.change(inputTotal, { target: { value: '' } });
+    expect(inputTotal.value).toBe('');
+    fireEvent.change(inputTotal, { target: { value: '4' } });
+    expect(inputTotal.value).toBe('4');
+    fireEvent.blur(inputTotal);
+    expect(inputTotal.value).toBe('4');
+
+    // Same for Próxima parcela nº + stepper button increment
+    fireEvent.focus(inputProx);
+    fireEvent.change(inputProx, { target: { value: '' } });
+    expect(inputProx.value).toBe('');
+    fireEvent.change(inputProx, { target: { value: '2' } });
+    fireEvent.blur(inputProx);
+    expect(inputProx.value).toBe('2');
+
+    // Live human summary reflects 2/4 -> 4/4 (3 remaining installments!)
+    expect(screen.getByText(/Faltam 3 parcelas \(2\/4 até 4\/4\)/i)).toBeTruthy();
+
+    // Stepper "+" increases total from 4 to 5 while preserving Próxima parcela = 2
+    fireEvent.click(screen.getByRole('button', { name: /Aumentar Total de parcelas/i }));
+    expect(inputTotal.value).toBe('5');
+    expect(inputProx.value).toBe('2');
+
+    // Leading zeros normalize cleanly ("06" -> "6") and values above max=60 clamp visually in sync ("99" -> "60")
+    fireEvent.focus(inputTotal);
+    fireEvent.change(inputTotal, { target: { value: '06' } });
+    expect(inputTotal.value).toBe('6');
+    fireEvent.change(inputTotal, { target: { value: '99' } });
+    expect(inputTotal.value).toBe('60');
+    fireEvent.blur(inputTotal);
+    expect(inputTotal.value).toBe('60');
+  });
 });
