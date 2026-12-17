@@ -241,6 +241,9 @@ export function criarEstadoVazio(modoDemo = false): EstadoApp {
     posicoesReserva: [],
     metasFinanceiras: [],
     alertasEstado: {},
+    perfilFinanceiro: null,
+    dividasInventario: [],
+    plano90Dias: {},
     preferencias: {
       ultimoMeioPagamento: 'pix',
       ultimoCartaoId: null,

@@ -56,15 +56,39 @@ import {
   CashflowEvolutionChart,
 } from '../components/charts/FinancialCharts';
 import { AdvancedDisclosure, AssistantPageGuide } from '../components/ui/AssistantPageGuide';
+import {
+  InvestmentsToolkit,
+  ProvableCutCalculator,
+} from '../components/plan/InvestmentsToolkit';
 
 export const PlanoPage: React.FC = () => {
-  const { estado, competenciaSelecionada, atualizarEstado, privacidade } = useApp();
+  const {
+    estado,
+    competenciaSelecionada,
+    atualizarEstado,
+    privacidade,
+    subAbaAlvo,
+    consumirSubAbaAlvo,
+  } = useApp();
   const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
   const mask = (t: string) => mascararTextoSePrivado(t, privacidade);
 
-  const [subAba, setSubAba] = useState<'cenarios' | 'envelopes' | 'provisoes' | 'renda_extra'>(
-    'cenarios',
-  );
+  const [subAba, setSubAba] = useState<
+    'cenarios' | 'envelopes' | 'provisoes' | 'investimentos' | 'renda_extra'
+  >('cenarios');
+
+  useEffect(() => {
+    if (
+      subAbaAlvo === 'cenarios' ||
+      subAbaAlvo === 'envelopes' ||
+      subAbaAlvo === 'provisoes' ||
+      subAbaAlvo === 'investimentos' ||
+      subAbaAlvo === 'renda_extra'
+    ) {
+      setSubAba(subAbaAlvo);
+      consumirSubAbaAlvo();
+    }
+  }, [subAbaAlvo, consumirSubAbaAlvo]);
   const [horizonteMeses, setHorizonteMeses] = useState<6 | 12>(6);
 
   // Interactive non-destructive scenario sandbox (Tests 3 & 5)
@@ -228,12 +252,13 @@ export const PlanoPage: React.FC = () => {
         dicaEvitar="Não conte com dinheiro incerto para pagar contas essenciais — experimente desmarcar 'Incluir ajuda mensal' para testar sua segurança."
       />
 
-      {/* Sub-navigation tabs (clean 2x2 grid on Android 360px, inline on sm+) */}
+      {/* Sub-navigation tabs (clean horizontal scroll pill strip on narrow mobile, inline on sm+) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div
-          className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl gap-1"
+          className="flex overflow-x-auto no-scrollbar p-1 rounded-xl gap-1"
           style={{ backgroundColor: 'var(--color-surface-muted)' }}
           role="tablist"
+          aria-label="Seções do planejamento"
         >
           {[
             {
@@ -251,6 +276,11 @@ export const PlanoPage: React.FC = () => {
               label: modoAssistente ? 'Guardar dinheiro' : 'Provisões e reserva',
               icon: PiggyBank,
             },
+            {
+              id: 'investimentos' as const,
+              label: modoAssistente ? 'Investir melhor' : 'Investimentos e metas',
+              icon: Target,
+            },
             { id: 'renda_extra' as const, label: 'Renda extra', icon: Briefcase },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -262,13 +292,13 @@ export const PlanoPage: React.FC = () => {
                 role="tab"
                 aria-selected={ativo}
                 onClick={() => setSubAba(tab.id)}
-                className="min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
+                className="min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
                 style={{
                   backgroundColor: ativo ? 'var(--color-surface)' : 'transparent',
                   color: ativo ? 'var(--color-text)' : 'var(--color-text-secondary)',
                 }}
               >
-                <Icon className="w-4 h-4" />
+                <Icon className="w-4 h-4 shrink-0" />
                 {tab.label}
               </button>
             );
@@ -573,6 +603,8 @@ export const PlanoPage: React.FC = () => {
         </Card>
       )}
 
+      {subAba === 'envelopes' && <ProvableCutCalculator />}
+
       {/* =================================================================== */}
       {/* TAB 3: ANNUAL PROVISIONS & EMERGENCY RESERVE                        */}
       {/* =================================================================== */}
@@ -771,7 +803,7 @@ export const PlanoPage: React.FC = () => {
               </div>
             </div>
             <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-              Para movimentar dinheiro entre sua conta operacional e a reserva sem contar como gasto, use "Transferir entre contas" na aba Calendário.
+              Para movimentar dinheiro entre sua conta operacional e a reserva sem contar como gasto, use "Transferir entre contas" na aba {modoAssistente ? 'Minhas Contas' : 'Calendário'}.
             </p>
 
             {/* Safe 30-day reserve capacity & live deposit simulator (Alertas v1.0) */}
@@ -1130,6 +1162,11 @@ export const PlanoPage: React.FC = () => {
           )}
         </Card>
       )}
+
+      {/* =================================================================== */}
+      {/* TAB 5: INVESTMENTS, 2-LAYER RESERVE & REAL ACCUMULATION (PDF CH.5-6)*/}
+      {/* =================================================================== */}
+      {subAba === 'investimentos' && <InvestmentsToolkit />}
 
       {/* Modal: Add/Edit Budget Category */}
       <Modal

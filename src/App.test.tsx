@@ -203,13 +203,21 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     fireEvent.click(screen.getByRole('radio', { name: /Modo Assistente/i }));
     fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
 
-    // Step 12: Final summary -> open personalized dashboard!
+    // Step 12: Reality, habits & protection profile (PDF Guide)
+    expect(
+      await screen.findByText(/Para te orientar melhor: qual é o seu momento hoje/i),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Sair de dívidas e juros caros/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 13: Final summary shows personalized Reality Diagnosis & opens dashboard!
     expect(await screen.findByText(/Tudo pronto! Montamos o seu painel\./i)).toBeTruthy();
+    expect(screen.getByText(/Seus primeiros passos para melhorar/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Abrir meu painel/i }));
 
     // Dashboard now renders as a friendly Layperson Assistant with Do/Avoid & resume card!
-    expect(await screen.findByText(/Saldo real em conta/i)).toBeTruthy();
-    expect(screen.getByText(/O que fazer agora/i)).toBeTruthy();
+    expect(await screen.findByText(/O que fazer agora/i)).toBeTruthy();
+    expect(screen.getByText(/Saldo real em conta/i)).toBeTruthy();
     expect(screen.getByText(/O que evitar agora/i)).toBeTruthy();
     expect(screen.getByText(/Como ficam os próximos meses/i)).toBeTruthy();
     const btnContinuarEntrevista = screen.getByRole('button', { name: /Continuar entrevista/i });
@@ -312,19 +320,28 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     ).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
 
-    // Step 8: Panel style -> Modo Assistente (default)
+    // Step 8: Reality, habits & protection profile (PDF Guide)
+    expect(
+      await screen.findByText(/Para te orientar melhor: qual é o seu momento hoje/i),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Montar reserva e contas anuais/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 9: Panel style -> Modo Assistente (default)
     expect(
       await screen.findByText(/Como você prefere ver o aplicativo no dia a dia/i),
     ).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
 
-    // Step 9: Final Summary shows transparent "Deixados para informar depois" list & opens Dashboard!
+    // Step 10: Final Summary shows personalized diagnosis + "Deixados para informar depois" list!
     expect(await screen.findByText(/Tudo pronto! Montamos o seu painel\./i)).toBeTruthy();
+    expect(screen.getByText(/Seus primeiros passos para melhorar/i)).toBeTruthy();
     expect(screen.getByText(/Deixados para informar depois/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Abrir meu painel agora/i }));
 
     // Dashboard renders with the user's R$ 1.250,00 real balance!
-    expect(await screen.findByText(/Saldo real em conta/i)).toBeTruthy();
+    expect(await screen.findByText(/O que fazer agora/i)).toBeTruthy();
+    expect(screen.getByText(/Saldo real em conta/i)).toBeTruthy();
     expect(screen.getAllByText(/1\.250,00/).length).toBeGreaterThan(0);
   });
 
@@ -417,5 +434,78 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     expect(inputTotal.value).toBe('60');
     fireEvent.blur(inputTotal);
     expect(inputTotal.value).toBe('60');
+  });
+
+  it('integra fluxo de 13 semanas, Avalanche vs Bola de Neve, investimentos e plano de 90 dias do guia PDF', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
+    await screen.findByRole('button', { name: /Sair da demonstração/i });
+
+    // Hoje shows the Reality Direction card with 90-day plan progress
+    expect(screen.getByText(/Direcionamento para a sua realidade/i)).toBeTruthy();
+
+    // Contas -> Previsão 13 semanas tab renders weekly table & stress test toggles
+    fireEvent.click(screen.getAllByRole('button', { name: /Minhas Contas/i })[0]);
+    fireEvent.click(await screen.findByRole('tab', { name: /Previsão 13 semanas/i }));
+    expect(await screen.findByText(/Previsão móvel de 13 semanas/i)).toBeTruthy();
+    expect(screen.getByText(/E se entradas atrasarem 7 dias\?/i)).toBeTruthy();
+
+    // Empréstimo (Dívidas) -> renders Avalanche vs Bola de Neve, Amortizar ou investir & copyable negotiation scripts
+    fireEvent.click(screen.getAllByRole('button', { name: /Empréstimo/i })[0]);
+    expect(await screen.findByText(/Avalanche vs\. Bola de Neve/i)).toBeTruthy();
+    expect(screen.getByText(/Amortizar ou investir\?/i)).toBeTruthy();
+    expect(screen.getByText(/Roteiro de negociação, limite realista e seus direitos/i)).toBeTruthy();
+
+    // Próximos Meses (Plano) -> Investir melhor tab renders CDB vs LCI/LCA & 2-layer reserve
+    fireEvent.click(screen.getAllByRole('button', { name: /Próximos Meses/i })[0]);
+    fireEvent.click(await screen.findByRole('tab', { name: /Investir melhor/i }));
+    expect(await screen.findByText(/Onde guardar a reserva em duas camadas/i)).toBeTruthy();
+    expect(screen.getByText(/Compare rendimento líquido e ganho real/i)).toBeTruthy();
+
+    // Dúvidas e Dicas -> 6 decision indicators, interactive 90-day plan & Fraud Shield
+    fireEvent.click(screen.getAllByRole('button', { name: /Dúvidas e Dicas/i })[0]);
+    expect(await screen.findByText(/Painel que orienta decisões \(6 indicadores\)/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: /Plano 90 dias/i }));
+    expect(await screen.findByText(/Plano prático de aplicação em 90 dias/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: /Guia, dicionário e golpes/i }));
+    expect(await screen.findByText(/Proteção contra fraudes e golpes financeiros/i)).toBeTruthy();
+    expect(screen.getByText(/Ferramentas públicas e oficiais de consulta/i)).toBeTruthy();
+  });
+
+  it('valida regressões de UI da auditoria: aba 13 semanas isolada, deep-links diretos e campos de valor mascarados no Modo Privacidade', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
+    await screen.findByRole('button', { name: /Sair da demonstração/i });
+
+    // Deep-link "13 semanas" from Hoje opens Calendário directly on Previsão 13 semanas WITHOUT rendering Extrato
+    fireEvent.click(screen.getByRole('button', { name: /^13 semanas$/i }));
+    expect(await screen.findByText(/Previsão móvel de 13 semanas/i)).toBeTruthy();
+    const tab13 = screen.getByRole('tab', { name: /Previsão 13 semanas/i });
+    expect(tab13.getAttribute('aria-selected')).toBe('true');
+    const outrasAbas = screen
+      .getAllByRole('tab')
+      .filter((t) => t !== tab13 && t.closest('[role="tablist"]') === tab13.closest('[role="tablist"]'));
+    expect(outrasAbas.every((t) => t.getAttribute('aria-selected') === 'false')).toBe(true);
+
+    // Deep-link "Ver plano completo" from Hoje opens Assistente directly on Plano 90 dias tab
+    fireEvent.click(screen.getAllByRole('button', { name: /Início/i })[0]);
+    fireEvent.click((await screen.findAllByRole('button', { name: /Ver plano completo/i }))[0]);
+    expect(await screen.findByText(/Plano prático de aplicação em 90 dias/i)).toBeTruthy();
+    const tabPlano90 = screen.getByRole('tab', { name: /Plano 90 dias/i });
+    expect(tabPlano90.getAttribute('aria-selected')).toBe('true');
+
+    // Privacy Mode masks pre-filled MoneyInput values while unfocused and reveals them only on focus
+    fireEvent.click(screen.getAllByRole('button', { name: /Empréstimo/i })[0]);
+    const inputSim = (await screen.findByLabelText(/Nova prestação simulada/i)) as HTMLInputElement;
+    const valorReal = inputSim.value;
+    expect(valorReal).not.toBe('••••••');
+    fireEvent.click(screen.getByRole('button', { name: /Ocultar valores monetários/i }));
+    expect(inputSim.value).toBe('••••••');
+    fireEvent.focus(inputSim);
+    expect(inputSim.value).toBe(valorReal);
+    fireEvent.blur(inputSim);
+    expect(inputSim.value).toBe('••••••');
+    fireEvent.click(screen.getByRole('button', { name: /Mostrar valores monetários/i }));
+    expect(inputSim.value).toBe(valorReal);
   });
 });

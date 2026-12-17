@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CheckCircle2, ExternalLink, ShoppingBag } from 'lucide-react';
+import { CheckCircle2, Clock, ExternalLink, Scale, ShoppingBag } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import { simularCompraCabeComprar } from '../domain/cashflow';
+import { calcularAVistaVsParcelado } from '../domain/calculators';
 import { avaliarAlertasSimulacaoCompra } from '../domain/alerts';
 import { registrarCompraCartao, registrarMovimentoCaixa } from '../domain/actions';
 import { adicionarMeses, formatarCompetenciaBR } from '../domain/date';
-import { formatBRL, mascararTextoSePrivado } from '../domain/money';
+import { distribuirParcelas, formatBRL, mascararTextoSePrivado, parsePercentualBR } from '../domain/money';
 import type { Centavos } from '../domain/types';
 import {
   AlertBanner,
@@ -36,6 +37,8 @@ export const SimularCompraPage: React.FC = () => {
   const [ofertaAVistaC, setOfertaAVistaC] = useState<Centavos | null>(null);
   const [encargosParteStr, setEncargosParteStr] = useState('');
   const [encargosParteC, setEncargosParteC] = useState<Centavos | null>(null);
+  const [taxaRendimentoMensalPct, setTaxaRendimentoMensalPct] = useState('0,85');
+  const [primeiraNoAto, setPrimeiraNoAto] = useState(false);
 
   // Keep selected card and first month synchronized if cards or top month selector change
   useEffect(() => {
@@ -66,10 +69,42 @@ export const SimularCompraPage: React.FC = () => {
   const alertasSimulacao = useMemo(() => {
     if (!simulacao) return [];
     return avaliarAlertasSimulacaoCompra(simulacao, {
-      ofertaAVistaCentavos: ofertaAVistaC,
-      encargosAParteCentavos: Math.max(0, encargosParteC ?? 0),
+      ofertaAVistaCentavos: meio === 'credito' ? ofertaAVistaC : null,
+      encargosAParteCentavos: meio === 'credito' ? Math.max(0, encargosParteC ?? 0) : 0,
     });
-  }, [simulacao, ofertaAVistaC, encargosParteC]);
+  }, [simulacao, meio, ofertaAVistaC, encargosParteC]);
+
+  // Exact Present Value & Equilibrium Monthly Yield analysis (PDF p. 57)
+  const analiseAVistaVsParcelado = useMemo(() => {
+    if (meio !== 'credito' || !valorC || valorC <= 0 || !ofertaAVistaC || ofertaAVistaC <= 0 || parcelas < 2) {
+      return null;
+    }
+    const taxaNum = Math.max(0, parsePercentualBR(taxaRendimentoMensalPct) ?? 0);
+    const parcelasExatas = distribuirParcelas(valorC, parcelas);
+    return calcularAVistaVsParcelado(
+      ofertaAVistaC,
+      parcelasExatas[0] ?? 0,
+      parcelas,
+      Math.round(taxaNum * 100),
+      primeiraNoAto,
+      {
+        encargosNoAtoCentavos: Math.max(0, encargosParteC ?? 0),
+        parcelasExatasCentavos: parcelasExatas,
+      },
+    );
+  }, [meio, valorC, ofertaAVistaC, encargosParteC, parcelas, taxaRendimentoMensalPct, primeiraNoAto]);
+
+  const alertasSimulacaoVisiveis = useMemo(
+    () =>
+      analiseAVistaVsParcelado
+        ? alertasSimulacao.filter((al) => al.regra !== 'avista_ou_parcelado')
+        : alertasSimulacao,
+    [alertasSimulacao, analiseAVistaVsParcelado],
+  );
+
+  const gatilhoImpulsoCentavos = estado.perfilFinanceiro?.valorGatilhoImpulsoCentavos ?? 15000;
+  const mostrarRegraPausaImpulso =
+    valorC !== null && valorC >= gatilhoImpulsoCentavos && !simulacao?.cabeSemNegativar;
 
   const mesesOpcoes = useMemo(
     () => [0, 1, 2, 3, 4].map((d) => adicionarMeses(competenciaSelecionada, d)),
@@ -296,6 +331,33 @@ export const SimularCompraPage: React.FC = () => {
                   }}
                 />
               </div>
+
+              {ofertaAVistaC !== null && ofertaAVistaC > 0 && parcelas >= 2 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
+                  <div>
+                    <label htmlFor="cc-rend" className="block text-[11px] font-semibold mb-1">
+                      Seu rendimento líquido (% a.m.)
+                    </label>
+                    <input
+                      id="cc-rend"
+                      type="text"
+                      inputMode="decimal"
+                      value={taxaRendimentoMensalPct}
+                      onChange={(e) => setTaxaRendimentoMensalPct(e.target.value)}
+                      className="input-field min-h-[40px] text-xs tabular-nums"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-xs cursor-pointer pt-1 sm:pt-5">
+                    <input
+                      type="checkbox"
+                      checked={primeiraNoAto}
+                      onChange={(e) => setPrimeiraNoAto(e.target.checked)}
+                      className="w-4 h-4 accent-[var(--color-primary)]"
+                    />
+                    <span>1ª parcela paga no ato</span>
+                  </label>
+                </div>
+              )}
             </div>
           )}
 
@@ -349,7 +411,110 @@ export const SimularCompraPage: React.FC = () => {
                 />
               )}
 
-              {alertasSimulacao.map((al) => (
+              {mostrarRegraPausaImpulso && (
+                <div
+                  className="rounded-2xl p-3.5 border flex items-start gap-2.5 text-xs leading-relaxed"
+                  style={{
+                    backgroundColor: 'var(--color-warning-bg)',
+                    borderColor: 'var(--color-warning-border)',
+                    color: 'var(--color-text)',
+                  }}
+                >
+                  <Clock className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--color-warning)' }} />
+                  <span>
+                    <strong>Regra anti-impulso (Guia p. 11):</strong> esta compra passa de{' '}
+                    {formatBRL(gatilhoImpulsoCentavos, { privacidade })} e aperta o planejamento.
+                    Se não for essencial, experimente esperar 24 horas (ou 7 dias) antes de decidir.
+                  </span>
+                </div>
+              )}
+
+              {analiseAVistaVsParcelado && (
+                <Card padding="md" className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-display font-bold text-sm">
+                      <Scale className="w-4 h-4" style={{ color: 'var(--color-primary)' }} />
+                      Desconto à vista ou parcelamento? (Valor Presente — p. 57)
+                    </span>
+                    <Badge
+                      variant={
+                        analiseAVistaVsParcelado.melhorEscolha === 'a_vista'
+                          ? 'positivo'
+                          : analiseAVistaVsParcelado.melhorEscolha === 'parcelado'
+                            ? 'info'
+                            : 'neutro'
+                      }
+                    >
+                      {analiseAVistaVsParcelado.melhorEscolha === 'a_vista'
+                        ? 'À vista compensa mais'
+                        : analiseAVistaVsParcelado.melhorEscolha === 'parcelado'
+                          ? 'Parcelado compensa mais'
+                          : 'Empate econômico'}
+                    </Badge>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+                    <div className="surface-subtle p-2.5">
+                      <span className="block" style={{ color: 'var(--color-text-muted)' }}>
+                        Preço à vista
+                      </span>
+                      <strong className="text-sm tabular-nums">
+                        <MoneyText value={analiseAVistaVsParcelado.precoAVistaCentavos} />
+                      </strong>
+                    </div>
+                    <div className="surface-subtle p-2.5">
+                      <span className="block" style={{ color: 'var(--color-text-muted)' }}>
+                        Valor hoje das {parcelas}x
+                      </span>
+                      <strong className="text-sm tabular-nums">
+                        <MoneyText value={analiseAVistaVsParcelado.valorPresenteParcelasCentavos} />
+                      </strong>
+                    </div>
+                    <div className="surface-subtle p-2.5">
+                      <span className="block" style={{ color: 'var(--color-text-muted)' }}>
+                        Taxa de equilíbrio
+                      </span>
+                      <strong className="text-sm tabular-nums" style={{ color: 'var(--color-primary)' }}>
+                        {analiseAVistaVsParcelado.taxaEquilibrioMensalPct !== null
+                          ? `${analiseAVistaVsParcelado.taxaEquilibrioMensalPct.toLocaleString('pt-BR')}% a.m.`
+                          : 'Imbatível à vista'}
+                      </strong>
+                    </div>
+                  </div>
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                    Diferença econômica a valor presente:{' '}
+                    <strong>
+                      <MoneyText value={analiseAVistaVsParcelado.economiaValorPresenteCentavos} />
+                    </strong>
+                    {analiseAVistaVsParcelado.descontoNominalCentavos <= 0 ? (
+                      <>
+                        . Como não há desconto real no preço à vista, parcelar sem juros tende a ser mais vantajoso — desde que as parcelas caibam no orçamento dos próximos meses.
+                      </>
+                    ) : analiseAVistaVsParcelado.taxaEquilibrioMensalPct === null ? (
+                      <>
+                        . O desconto à vista supera o valor já devido no ato: nenhuma aplicação financeira empata com esse desconto (desde que pagar à vista não te jogue no cheque especial).
+                      </>
+                    ) : analiseAVistaVsParcelado.melhorEscolha === 'parcelado' ? (
+                      <>
+                        . Com o rendimento informado, parcelar vence porque seu dinheiro rende acima da taxa de equilíbrio de{' '}
+                        <strong>
+                          {analiseAVistaVsParcelado.taxaEquilibrioMensalPct.toLocaleString('pt-BR')}% líquidos ao mês
+                        </strong>{' '}
+                        (mantenha o valor reservado para quitar as parcelas).
+                      </>
+                    ) : (
+                      <>
+                        . O parcelamento só venceria o desconto se o seu dinheiro rendesse mais de{' '}
+                        <strong>
+                          {analiseAVistaVsParcelado.taxaEquilibrioMensalPct.toLocaleString('pt-BR')}% líquidos ao mês
+                        </strong>{' '}
+                        (e desde que pagar à vista não te jogue no cheque especial).
+                      </>
+                    )}
+                  </p>
+                </Card>
+              )}
+
+              {alertasSimulacaoVisiveis.map((al) => (
                 <Card key={al.chave} padding="md" className="space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
@@ -366,7 +531,7 @@ export const SimularCompraPage: React.FC = () => {
                       >
                         Simulação
                       </Badge>
-                      <strong className="text-sm">{al.titulo}</strong>
+                      <strong className="text-sm">{mask(al.titulo)}</strong>
                     </div>
                   </div>
                   <p className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
@@ -420,21 +585,21 @@ export const SimularCompraPage: React.FC = () => {
                         </span>
                       </div>
                       <div className="grid grid-cols-3 gap-2 pt-1.5 border-t" style={{ borderColor: 'var(--color-border)' }}>
-                        <div>
+                        <div className="min-w-0">
                           <span className="block" style={{ color: 'var(--color-text-muted)' }}>Antes</span>
-                          <strong className="tabular-nums">
+                          <strong className="tabular-nums block truncate">
                             <MoneyText value={m.resultadoAntesCentavos} showSign colorize />
                           </strong>
                         </div>
-                        <div>
+                        <div className="min-w-0">
                           <span className="block" style={{ color: 'var(--color-text-muted)' }}>Depois</span>
-                          <strong className="tabular-nums">
+                          <strong className="tabular-nums block truncate">
                             <MoneyText value={m.resultadoDepoisCentavos} showSign colorize />
                           </strong>
                         </div>
-                        <div className="text-right">
+                        <div className="min-w-0 text-right">
                           <span className="block" style={{ color: 'var(--color-text-muted)' }}>Acumulado</span>
-                          <strong className="tabular-nums">
+                          <strong className="tabular-nums block truncate">
                             <MoneyText value={m.acumuladoDepoisCentavos} colorize />
                           </strong>
                         </div>

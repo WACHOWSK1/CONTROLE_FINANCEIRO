@@ -7,6 +7,7 @@ import type {
   CompraCartao,
   Conta,
   DataCivil,
+  DividaInventario,
   EmprestimoConsignado,
   EstadoAlertaPersistido,
   EstadoApp,
@@ -16,6 +17,7 @@ import type {
   MovimentoCaixa,
   PagamentoFatura,
   ParcelaCompra,
+  PerfilFinanceiroUsuario,
   PosicaoReserva,
   PropostaEmprestimo,
   ProvisaoAnual,
@@ -26,7 +28,7 @@ import type {
   TipoMeioPagamento,
   TipoRecorrencia,
 } from './types';
-import { adicionarMeses, extrairCompetencia, formatarDataBR } from './date';
+import { adicionarMeses, extrairCompetencia, formatarDataBR, hojeSaoPaulo } from './date';
 import { distribuirParcelas, formatBRL } from './money';
 import { calcularRendaExtra } from './cashflow';
 
@@ -531,11 +533,14 @@ export function atualizarReferenciaFatura(
     dataConferencia: DataCivil;
     recorrenciasIncluidasIds?: string[];
     parcelamentosIncluidos?: Array<{ parcelamentoId: string; numeroParcela: number; dataLancamento?: DataCivil | null }>;
+    parcelamentosDesmarcados?: Array<{ parcelamentoId: string; numeroParcela: number }>;
     comprasIncluidasIds?: string[];
+    comprasDesmarcadasIds?: string[];
   },
 ): EstadoApp {
   const recSet = new Set(params.recorrenciasIncluidasIds ?? []);
   const compraSet = new Set(params.comprasIncluidasIds ?? []);
+  const compraDesmarcadaSet = new Set(params.comprasDesmarcadasIds ?? []);
 
   return avancarRevisao({
     ...estado,
@@ -580,46 +585,59 @@ export function atualizarReferenciaFatura(
         );
       }
 
-      // Mark selected observed installments as 'incluida' for this month
+      // Mark selected observed installments as 'incluida' and explicitly unchecked ones as 'nao_incluida' for this month
       const parcelamentosObservados = c.parcelamentosObservados.map((p) => {
-        const match = (params.parcelamentosIncluidos ?? []).find(
+        const matchInc = (params.parcelamentosIncluidos ?? []).find(
           (pi) => pi.parcelamentoId === p.id,
         );
-        if (!match) return p;
+        const matchDes = (params.parcelamentosDesmarcados ?? []).find(
+          (pd) => pd.parcelamentoId === p.id,
+        );
+        if (!matchInc && !matchDes) return p;
+
+        const targetNum = matchInc ? matchInc.numeroParcela : matchDes!.numeroParcela;
+        const novoEstado: 'incluida' | 'nao_incluida' = matchInc ? 'incluida' : 'nao_incluida';
+        const novaData = matchInc ? (matchInc.dataLancamento ?? params.dataConferencia) : null;
 
         const existeConf = p.conferencias.some(
           (cf) =>
-            cf.numeroParcela === match.numeroParcela &&
+            cf.numeroParcela === targetNum &&
             cf.mesVencimento === params.mesVencimento,
         );
         const conferencias = existeConf
           ? p.conferencias.map((cf) =>
-              cf.numeroParcela === match.numeroParcela &&
+              cf.numeroParcela === targetNum &&
               cf.mesVencimento === params.mesVencimento
-                ? { ...cf, estado: 'incluida' as const, dataLancamento: match.dataLancamento ?? cf.dataLancamento }
+                ? {
+                    ...cf,
+                    estado: novoEstado,
+                    dataLancamento: matchInc ? (matchInc.dataLancamento ?? cf.dataLancamento) : null,
+                  }
                 : cf,
             )
           : [
               ...p.conferencias,
               {
-                numeroParcela: match.numeroParcela,
+                numeroParcela: targetNum,
                 mesVencimento: params.mesVencimento,
-                estado: 'incluida' as const,
-                dataLancamento: match.dataLancamento ?? params.dataConferencia,
+                estado: novoEstado,
+                dataLancamento: novaData,
               },
             ];
 
         return { ...p, conferencias, editadoManual: true };
       });
 
-      // Mark selected purchases as incluidaNaReferencia for this month
+      // Mark selected purchases as incluidaNaReferencia (and unset explicitly unchecked ones) for this month
       const compras = c.compras.map((comp) => {
-        if (!compraSet.has(comp.id)) return comp;
+        const marcada = compraSet.has(comp.id);
+        const desmarcada = compraDesmarcadaSet.has(comp.id);
+        if (!marcada && !desmarcada) return comp;
         return {
           ...comp,
           parcelas: comp.parcelas.map((parc) =>
             parc.mesVencimento === params.mesVencimento
-              ? { ...parc, incluidaNaReferencia: true }
+              ? { ...parc, incluidaNaReferencia: marcada }
               : parc,
           ),
         };
@@ -1397,7 +1415,7 @@ export function editarMovimentoCaixa(
   if (!mov || dados.valorCentavos < 0) return estado;
 
   let cartoes = estado.cartoes;
-  if (mov.faturaVinculo && dados.data) {
+  if (mov.faturaVinculo) {
     const { cartaoId, pagamentoId } = mov.faturaVinculo;
     cartoes = estado.cartoes.map((c) =>
       c.id === cartaoId
@@ -1405,7 +1423,11 @@ export function editarMovimentoCaixa(
             ...c,
             pagamentos: c.pagamentos.map((p) =>
               p.id === pagamentoId
-                ? { ...p, dataPagamento: dados.data!, valorCentavos: dados.valorCentavos }
+                ? {
+                    ...p,
+                    dataPagamento: dados.data ?? p.dataPagamento,
+                    valorCentavos: dados.valorCentavos,
+                  }
                 : p,
             ),
           }
@@ -1832,6 +1854,186 @@ export function atualizarEstadoAlerta(
 }
 
 // ============================================================================
+// Financial Reality Profile, Multi-Debt Inventory & 90-Day Plan Progress
+// ============================================================================
+
+export function criarPerfilFinanceiroPadrao(): PerfilFinanceiroUsuario {
+  return {
+    focoPrincipal: 'fechar_mes',
+    estabilidadeRenda: 'estavel',
+    rendaMesFracoCentavos: null,
+    possuiDependentes: false,
+    possuiSegundaRendaCasa: false,
+    valorSegundaRendaCentavos: null,
+    habitoDesafio: 'sem_destino',
+    temGarantiaEmRisco: false,
+    usaChequeEspecialOuRotativo: false,
+    parcelasNaoCabemNaRenda: false,
+    pisoCaixaDesejadoCentavos: 30000,
+    valorGatilhoImpulsoCentavos: 15000,
+    possuiInvestimentos: false,
+    patrimonioInvestidoCentavos: null,
+    toleranciaQuedaPct: null,
+    preenchidoEm: null,
+  };
+}
+
+export function atualizarPerfilFinanceiro(
+  estado: EstadoApp,
+  patch: Partial<PerfilFinanceiroUsuario>,
+  opcoes: { marcarPreenchido?: boolean } = {},
+): EstadoApp {
+  const base = criarPerfilFinanceiroPadrao();
+  const atual = { ...base, ...(estado.perfilFinanceiro ?? {}) };
+  const mesclado: PerfilFinanceiroUsuario = { ...atual, ...patch };
+
+  const pisoLimpo =
+    typeof mesclado.pisoCaixaDesejadoCentavos === 'number' &&
+    Number.isFinite(mesclado.pisoCaixaDesejadoCentavos)
+      ? Math.max(0, Math.round(mesclado.pisoCaixaDesejadoCentavos))
+      : base.pisoCaixaDesejadoCentavos;
+  const gatilhoLimpo =
+    typeof mesclado.valorGatilhoImpulsoCentavos === 'number' &&
+    Number.isFinite(mesclado.valorGatilhoImpulsoCentavos)
+      ? Math.max(0, Math.round(mesclado.valorGatilhoImpulsoCentavos))
+      : base.valorGatilhoImpulsoCentavos;
+
+  const limparPositivoOuNull = (val: number | null | undefined): number | null =>
+    typeof val === 'number' && Number.isFinite(val) && Math.round(val) > 0
+      ? Math.round(val)
+      : null;
+
+  const estabilidade = mesclado.estabilidadeRenda;
+  const possuiSegunda = Boolean(mesclado.possuiSegundaRendaCasa);
+  const possuiInv = Boolean(mesclado.possuiInvestimentos);
+  const marcarPreenchido = opcoes.marcarPreenchido !== false;
+
+  const preenchidoEmFinal =
+    patch.preenchidoEm !== undefined
+      ? patch.preenchidoEm
+      : marcarPreenchido
+        ? new Date().toISOString()
+        : atual.preenchidoEm;
+
+  return avancarRevisao({
+    ...estado,
+    perfilFinanceiro: {
+      ...mesclado,
+      pisoCaixaDesejadoCentavos: pisoLimpo,
+      valorGatilhoImpulsoCentavos: gatilhoLimpo,
+      rendaMesFracoCentavos:
+        estabilidade === 'estavel' ? null : limparPositivoOuNull(mesclado.rendaMesFracoCentavos),
+      possuiSegundaRendaCasa: possuiSegunda,
+      valorSegundaRendaCentavos: possuiSegunda
+        ? limparPositivoOuNull(mesclado.valorSegundaRendaCentavos)
+        : null,
+      possuiInvestimentos: possuiInv,
+      patrimonioInvestidoCentavos: possuiInv
+        ? limparPositivoOuNull(mesclado.patrimonioInvestidoCentavos)
+        : null,
+      toleranciaQuedaPct:
+        typeof mesclado.toleranciaQuedaPct === 'number' && Number.isFinite(mesclado.toleranciaQuedaPct)
+          ? Math.max(0, Math.min(100, Math.round(mesclado.toleranciaQuedaPct)))
+          : null,
+      preenchidoEm: preenchidoEmFinal,
+    },
+  });
+}
+
+const IDS_DIVIDA_RESERVADOS = new Set(['consignado-contrato-principal']);
+
+export function adicionarOuEditarDividaInventario(
+  estado: EstadoApp,
+  dados: Omit<DividaInventario, 'id'> & { id?: string },
+): EstadoApp {
+  const credorLimpo = dados.credor.trim();
+  const saldoLimpo = Number.isFinite(dados.saldoQuitacaoCentavos)
+    ? Math.round(dados.saldoQuitacaoCentavos)
+    : 0;
+  if (!credorLimpo || saldoLimpo <= 0) return estado;
+
+  const taxaLimpa = Number.isFinite(dados.taxaMensalBp)
+    ? Math.max(0, Math.min(10000, Math.round(dados.taxaMensalBp)))
+    : 0;
+  const minimoLimpo = Number.isFinite(dados.pagamentoMinimoCentavos)
+    ? Math.max(0, Math.round(dados.pagamentoMinimoCentavos))
+    : 0;
+  const cetLimpo =
+    dados.cetAnualBp !== null && Number.isFinite(dados.cetAnualBp)
+      ? Math.max(0, Math.min(1000000, Math.round(dados.cetAnualBp)))
+      : null;
+  const mesesLimpos =
+    dados.mesesRestantes !== null &&
+    Number.isFinite(dados.mesesRestantes) &&
+    Math.round(dados.mesesRestantes) > 0
+      ? Math.round(dados.mesesRestantes)
+      : null;
+  const diaLimpo =
+    dados.diaVencimento !== null &&
+    Number.isInteger(dados.diaVencimento) &&
+    dados.diaVencimento >= 1 &&
+    dados.diaVencimento <= 31
+      ? dados.diaVencimento
+      : null;
+
+  const lista = estado.dividasInventario ?? [];
+  const rawId = dados.id?.trim() ?? '';
+  const idSeguro =
+    rawId && !IDS_DIVIDA_RESERVADOS.has(rawId) && !rawId.startsWith('rotativo-')
+      ? rawId
+      : gerarId('div');
+
+  const normalizada: DividaInventario = {
+    ...dados,
+    id: idSeguro,
+    credor: credorLimpo,
+    saldoQuitacaoCentavos: saldoLimpo,
+    taxaMensalBp: taxaLimpa,
+    cetAnualBp: cetLimpo,
+    pagamentoMinimoCentavos: minimoLimpo,
+    mesesRestantes: mesesLimpos,
+    diaVencimento: diaLimpo,
+    proximaAcao: dados.proximaAcao?.trim() || null,
+  };
+
+  if (rawId && lista.some((d) => d.id === rawId)) {
+    return avancarRevisao({
+      ...estado,
+      dividasInventario: lista.map((d) => (d.id === rawId ? normalizada : d)),
+    });
+  }
+  return avancarRevisao({
+    ...estado,
+    dividasInventario: [normalizada, ...lista],
+  });
+}
+
+export function excluirDividaInventario(estado: EstadoApp, dividaId: string): EstadoApp {
+  const lista = estado.dividasInventario ?? [];
+  const filtrada = lista.filter((d) => d.id !== dividaId);
+  if (filtrada.length === lista.length) return estado;
+  return avancarRevisao({
+    ...estado,
+    dividasInventario: filtrada,
+  });
+}
+
+export function alternarMarcoPlano90Dias(
+  estado: EstadoApp,
+  marcoId: string,
+  concluido?: boolean,
+): EstadoApp {
+  const chave = marcoId.trim();
+  if (!chave) return estado;
+  const mapa = { ...(estado.plano90Dias ?? {}) };
+  mapa[chave] = concluido !== undefined ? concluido : !mapa[chave];
+  return avancarRevisao({
+    ...estado,
+    plano90Dias: mapa,
+  });
+}
+
+// ============================================================================
 // Exports: CSV Movements (read-only) & Local .ics Weekly Reminder
 // ============================================================================
 
@@ -1882,10 +2084,7 @@ export function gerarICSRevisaoSemanal(diaSemana: number, hora: string): string 
   const byDay = diasRRULE[Math.max(0, Math.min(6, diaSemana))] ?? 'SU';
   const [hh, mm] = (hora || '09:30').split(':').map((n) => String(Number(n) || 0).padStart(2, '0'));
 
-  const agora = new Date();
-  const y = agora.getFullYear();
-  const m = String(agora.getMonth() + 1).padStart(2, '0');
-  const d = String(agora.getDate()).padStart(2, '0');
+  const [y, m, d] = hojeSaoPaulo().split('-');
   const dtStart = `${y}${m}${d}T${hh}${mm}00`;
   const uid = `prumo-revisao-semanal-${y}${m}${d}@local`;
 

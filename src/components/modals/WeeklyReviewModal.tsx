@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarPlus, CheckCircle2, CreditCard, Scale, Utensils } from 'lucide-react';
 import { useApp } from '../../state/AppContext';
 import { Modal, MoneyInput, MoneyText, Badge } from '../ui/Primitives';
@@ -47,15 +47,25 @@ export const WeeklyReviewModal: React.FC = () => {
   const [acaoSemana, setAcaoSemana] = useState(
     'Conferir vencimentos dos próximos 7 dias e manter gastos dentro do planejado',
   );
+  const [salvando, setSalvando] = useState(false);
 
-  // Always synchronize bank balance input with latest real balance when modal opens
+  // Reset wizard ONLY when transitioning closed -> open (never wipe step/checklist on balance updates!)
+  const abertoAntesRef = useRef(false);
   useEffect(() => {
-    if (!modalRevisaoAberto) return;
-    setPasso(1);
-    setSaldoBancoStr(centavosParaInput(saldos.saldoOperacionalRealCentavos));
-    setSaldoBancoCentavos(saldos.saldoOperacionalRealCentavos);
-    setMotivoAjuste('');
-    setFaturasConferidas(false);
+    if (!modalRevisaoAberto) {
+      abertoAntesRef.current = false;
+      return;
+    }
+    if (!abertoAntesRef.current) {
+      abertoAntesRef.current = true;
+      setPasso(1);
+      setSaldoBancoStr(centavosParaInput(saldos.saldoOperacionalRealCentavos));
+      setSaldoBancoCentavos(saldos.saldoOperacionalRealCentavos);
+      setMotivoAjuste('');
+      setFaturasConferidas(false);
+      setAcaoSemana('Conferir vencimentos dos próximos 7 dias e manter gastos dentro do planejado');
+      setSalvando(false);
+    }
   }, [modalRevisaoAberto, saldos.saldoOperacionalRealCentavos]);
 
   const diferenca =
@@ -120,50 +130,66 @@ export const WeeklyReviewModal: React.FC = () => {
   };
 
   const handleConciliarAjuste = async () => {
-    if (diferenca === 0) return;
+    if (diferenca === 0 || salvando) return;
     const contaPrincipal =
-      estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ?? 'principal';
-    await atualizarEstado(
-      (atual) =>
-        registrarAjusteConciliacaoBancaria(
-          atual,
-          contaPrincipal,
-          diferenca,
-          atual.dataReferenciaHoje,
-          motivoAjuste || 'Conferência na revisão semanal',
-        ),
-      {
-        permitirDesfazer: true,
-        toast: {
-          tipo: 'sucesso',
-          titulo: 'Ajuste de conciliação registrado',
-          descricao: `Diferença de ${formatBRL(diferenca, { mostrarSinal: true })} registrada preservando o histórico anterior.`,
+      estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ??
+      estado.contas[0]?.id ??
+      'principal';
+    setSalvando(true);
+    try {
+      const ok = await atualizarEstado(
+        (atual) =>
+          registrarAjusteConciliacaoBancaria(
+            atual,
+            contaPrincipal,
+            diferenca,
+            atual.dataReferenciaHoje,
+            motivoAjuste || 'Conferência na revisão semanal',
+          ),
+        {
+          permitirDesfazer: true,
+          toast: {
+            tipo: 'sucesso',
+            titulo: 'Ajuste de conciliação registrado',
+            descricao: `Diferença de ${formatBRL(diferenca, { mostrarSinal: true })} registrada preservando o histórico anterior.`,
+          },
         },
-      },
-    );
+      );
+      if (ok) setMotivoAjuste('');
+    } finally {
+      setSalvando(false);
+    }
   };
 
   const handleFinalizar = async () => {
-    await atualizarEstado(
-      (atual) =>
-        concluirRevisaoSemanal(atual, {
-          data: atual.dataReferenciaHoje,
-          saldoBancoConferidoCentavos: saldoBancoCentavos ?? saldos.saldoOperacionalRealCentavos,
-          divergenciaCentavos: diferenca,
-          faturasConferidas,
-          acaoEscolhida: acaoSemana,
-          concluida: true,
-        }),
-      {
-        toast: {
-          tipo: 'sucesso',
-          titulo: 'Revisão semanal concluída',
-          descricao: `Foco escolhido para a semana: "${acaoSemana}".`,
+    if (salvando) return;
+    setSalvando(true);
+    try {
+      const ok = await atualizarEstado(
+        (atual) =>
+          concluirRevisaoSemanal(atual, {
+            data: atual.dataReferenciaHoje,
+            saldoBancoConferidoCentavos: saldoBancoCentavos ?? saldos.saldoOperacionalRealCentavos,
+            divergenciaCentavos: diferenca,
+            faturasConferidas,
+            acaoEscolhida: acaoSemana,
+            concluida: true,
+          }),
+        {
+          toast: {
+            tipo: 'sucesso',
+            titulo: 'Revisão semanal concluída',
+            descricao: `Foco escolhido para a semana: "${acaoSemana}".`,
+          },
         },
-      },
-    );
-    setPasso(1);
-    setModalRevisaoAberto(false);
+      );
+      if (ok) {
+        setPasso(1);
+        setModalRevisaoAberto(false);
+      }
+    } finally {
+      setSalvando(false);
+    }
   };
 
   return (
@@ -193,9 +219,14 @@ export const WeeklyReviewModal: React.FC = () => {
               Continuar
             </button>
           ) : (
-            <button type="button" onClick={() => void handleFinalizar()} className="btn-base btn-primary">
+            <button
+              type="button"
+              disabled={salvando}
+              onClick={() => void handleFinalizar()}
+              className="btn-base btn-primary"
+            >
               <CheckCircle2 className="w-4 h-4" />
-              Concluir revisão
+              {salvando ? 'Salvando...' : 'Concluir revisão'}
             </button>
           )}
         </div>
@@ -289,6 +320,7 @@ export const WeeklyReviewModal: React.FC = () => {
                 </p>
                 <input
                   type="text"
+                  aria-label="Motivo do ajuste de conciliação bancária"
                   value={motivoAjuste}
                   onChange={(e) => setMotivoAjuste(e.target.value)}
                   placeholder="Motivo (ex.: tarifas bancárias ou compras pequenas não lançadas)"
@@ -296,10 +328,13 @@ export const WeeklyReviewModal: React.FC = () => {
                 />
                 <button
                   type="button"
+                  disabled={salvando}
                   onClick={() => void handleConciliarAjuste()}
                   className="btn-base btn-sm btn-secondary"
                 >
-                  Registrar ajuste identificado ({formatBRL(diferenca, { privacidade, mostrarSinal: true })})
+                  {salvando
+                    ? 'Registrando...'
+                    : `Registrar ajuste identificado (${formatBRL(diferenca, { privacidade, mostrarSinal: true })})`}
                 </button>
               </div>
             )}

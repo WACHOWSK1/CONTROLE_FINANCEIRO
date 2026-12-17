@@ -24,11 +24,14 @@ import { compararPropostasConsignado } from './loans';
 import {
   adicionarDias,
   adicionarMeses,
+  compararCompetencias,
   compararDatas,
   diferencaDias,
   extrairCompetencia,
   formatarCompetenciaBR,
   formatarDataBR,
+  isoParaDataCivilSaoPaulo,
+  resolverDiaNoMes,
 } from './date';
 import { formatBRL } from './money';
 import type { SeveridadeAlerta } from './assistant';
@@ -371,7 +374,16 @@ export function calcularValorQueCabeReservarAgora(
   }
 
   const dataLimiteCheck = adicionarDias(dataCivil, 30);
-  const comps30Check = Array.from(new Set([extrairCompetencia(dataCivil), extrairCompetencia(dataLimiteCheck)]));
+  const comps30Check: Competencia[] = [];
+  {
+    let cur = extrairCompetencia(dataCivil);
+    const fimC = extrairCompetencia(dataLimiteCheck);
+    for (let i = 0; i < 4; i++) {
+      comps30Check.push(cur);
+      if (compararCompetencias(cur, fimC) >= 0) break;
+      cur = adicionarMeses(cur, 1);
+    }
+  }
   for (const card of estado.cartoes) {
     if (card.diaVencimento === null) {
       motivosBloqueio.push(`o vencimento do ${card.nome}`);
@@ -380,7 +392,10 @@ export function calcularValorQueCabeReservarAgora(
       const fat = calcularFaturaMes(card, comp, {
         hipotese: estado.planejamento.hipoteseFaturaNoCalendario,
       });
-      if (fat.incompleta) {
+      // Only block on incomplete invoices actually due inside the 30-day window (or with unknown due date)
+      const venceDentroJanela =
+        !fat.dataVencimento || compararDatas(fat.dataVencimento, dataLimiteCheck) <= 0;
+      if (fat.incompleta && venceDentroJanela) {
         motivosBloqueio.push(fat.mensagemIncompleta ?? `o valor da fatura do ${card.nome}`);
       }
     }
@@ -420,13 +435,19 @@ export function calcularValorQueCabeReservarAgora(
     const d = m.dataVencimento ?? m.dataOcorrencia;
     if (!d) continue;
     if (m.tipo === 'saida') {
-      pushEv(d, { tipo: 'saida', valor: m.valorPrevistoCentavos, contaId: m.contaId });
+      const provVinc = m.provisaoId
+        ? estado.provisoes.find((p) => p.id === m.provisaoId && p.ativa && !p.liquidada)
+        : null;
+      const valorLiq = Math.max(0, m.valorPrevistoCentavos - (provVinc?.reservadoCentavos ?? 0));
+      if (valorLiq > 0) {
+        pushEv(d, { tipo: 'saida', valor: valorLiq, contaId: m.contaId });
+      }
     } else if (m.tipo === 'entrada' && m.origem !== 'estimativa') {
       pushEv(d, { tipo: 'entrada', valor: m.valorPrevistoCentavos, contaId: m.contaId });
     }
   }
 
-  const comps30 = Array.from(new Set([extrairCompetencia(dataCivil), extrairCompetencia(dataLimite)]));
+  const comps30: Competencia[] = [adicionarMeses(extrairCompetencia(dataCivil), -1), ...comps30Check];
   for (const card of estado.cartoes) {
     for (const comp of comps30) {
       const fat = calcularFaturaMes(card, comp, {
@@ -587,10 +608,20 @@ export function avaliarAlertasFinanceiros(
     });
   }
 
-  // Open card invoices in current / adjacent competences
-  const compsCartao = Array.from(
-    new Set([adicionarMeses(compAtual, -1), compAtual, adicionarMeses(compAtual, 1)]),
-  );
+  // Open card invoices in adjacent competences PLUS any older unpaid/revolving invoice
+  const compsCartaoSet = new Set<Competencia>([
+    adicionarMeses(compAtual, -1),
+    compAtual,
+    adicionarMeses(compAtual, 1),
+  ]);
+  for (const card of estado.cartoes) {
+    for (const f of card.faturas) {
+      if (f.rotativoAtivo || f.status !== 'paga') {
+        compsCartaoSet.add(f.mesVencimento);
+      }
+    }
+  }
+  const compsCartao = Array.from(compsCartaoSet);
   for (const card of estado.cartoes) {
     for (const comp of compsCartao) {
       const fatObj = card.faturas.find((f) => f.mesVencimento === comp);
@@ -602,7 +633,7 @@ export function avaliarAlertasFinanceiros(
           ? Math.max(0, fatObj.totalAtualizadoCredorCentavos - fat.totalPagoCentavos)
           : fat.saldoPendenteCentavos;
 
-      if (fatObj?.rotativoAtivo || (fat.dataVencimento && valorAberto > 0)) {
+      if (valorAberto > 0 && (fatObj?.rotativoAtivo || fat.dataVencimento)) {
         const venc = fat.dataVencimento ?? dataCivil;
         obrigacoes.push({
           id: `${card.id}:${comp}`,
@@ -610,7 +641,7 @@ export function avaliarAlertasFinanceiros(
           titulo: `Fatura ${card.nome}`,
           contaId: contaPadraoId,
           dataVencimento: venc,
-          valorEmAbertoCentavos: Math.max(0, valorAberto),
+          valorEmAbertoCentavos: valorAberto,
           essencial: false,
           ehFatura: true,
           cartaoId: card.id,
@@ -625,10 +656,13 @@ export function avaliarAlertasFinanceiros(
   }
 
   // Run per-account simulation sorted by date (overdue first -> essential -> largest)
+  const provisoesPorConta = new Map<string, Centavos>(
+    porConta.map((c) => [c.contaId, c.provisoesProtegidasCentavos]),
+  );
   const saldoSimConta = new Map<string, Centavos>(
     porConta.map((c) => [c.contaId, c.saldoUtilizavelCentavos]),
   );
-  // Track negative account balances separately so credits to a negative account offset it first!
+  // Track real account balances explicitly so usable balance is always exact: max(0, real - provisoes)
   const saldoRealSimConta = new Map<string, Centavos>(
     porConta.map((c) => [c.contaId, c.saldoRealCentavos]),
   );
@@ -668,10 +702,11 @@ export function avaliarAlertasFinanceiros(
       const jaVencida = compararDatas(ob.dataVencimento, dataCivil) < 0;
       const saldoDisp = saldoSimConta.get(ob.contaId) ?? 0;
       const faltaObr = Math.max(0, ob.valorEmAbertoCentavos - Math.max(0, saldoDisp));
-      saldoSimConta.set(ob.contaId, saldoDisp - ob.valorEmAbertoCentavos);
-      saldoRealSimConta.set(
+      const realAposDebito = (saldoRealSimConta.get(ob.contaId) ?? 0) - ob.valorEmAbertoCentavos;
+      saldoRealSimConta.set(ob.contaId, realAposDebito);
+      saldoSimConta.set(
         ob.contaId,
-        (saldoRealSimConta.get(ob.contaId) ?? 0) - ob.valorEmAbertoCentavos,
+        Math.max(0, realAposDebito - (provisoesPorConta.get(ob.contaId) ?? 0)),
       );
 
       if (faltaObr > 0) {
@@ -797,9 +832,10 @@ export function avaliarAlertasFinanceiros(
       const realAntes = saldoRealSimConta.get(ent.contaId) ?? 0;
       const realDepois = realAntes + ent.valorPrevistoCentavos;
       saldoRealSimConta.set(ent.contaId, realDepois);
-      // Only positive excess after covering any negative balance adds to usable balance
-      const creditoLivre = Math.max(0, realDepois) - Math.max(0, realAntes);
-      saldoSimConta.set(ent.contaId, (saldoSimConta.get(ent.contaId) ?? 0) + creditoLivre);
+      saldoSimConta.set(
+        ent.contaId,
+        Math.max(0, realDepois - (provisoesPorConta.get(ent.contaId) ?? 0)),
+      );
     }
   }
 
@@ -1497,14 +1533,36 @@ export function avaliarAlertasFinanceiros(
     }
   }
 
+  // Helper: count expected salary credits between today and a target date (combining firm movements + folha schedule)
+  const contarEntradasAte = (dataAlvo: DataCivil): number => {
+    const datasSet = new Set<DataCivil>(
+      entradasFirmesFuturas
+        .filter((e) => compararDatas(e.dataVencimento!, dataAlvo) < 0)
+        .map((e) => e.dataVencimento!),
+    );
+    if (estado.folha && estado.folha.diaHabitualCredito !== null) {
+      let cur = compAtual;
+      for (let i = 0; i < 60; i++) {
+        const dtSal = resolverDiaNoMes(cur, estado.folha.diaHabitualCredito);
+        if (compararDatas(dtSal, dataAlvo) >= 0) break;
+        if (
+          compararDatas(dtSal, dataCivil) >= 0 &&
+          compararCompetencias(cur, estado.folha.primeiroMesFinanciado) >= 0
+        ) {
+          datasSet.add(dtSal);
+        }
+        cur = adicionarMeses(cur, 1);
+      }
+    }
+    return datasSet.size;
+  };
+
   // RULES: Metas financeiras (prazo impossível / investimento incompatível com data da meta)
   for (const meta of estado.metasFinanceiras ?? []) {
     if (!meta.dataAlvo) continue;
     const faltaMeta = Math.max(0, meta.valorAlvoCentavos - meta.valorAtualCentavos);
     if (faltaMeta > 0) {
-      const entradasAntes = entradasFirmesFuturas.filter(
-        (e) => compararDatas(e.dataVencimento!, meta.dataAlvo!) < 0,
-      ).length;
+      const entradasAntes = contarEntradasAte(meta.dataAlvo);
       const calcMeta = calcularAportePorPrazo(
         meta.valorAlvoCentavos,
         meta.valorAtualCentavos,
@@ -1549,9 +1607,16 @@ export function avaliarAlertasFinanceiros(
     if (meta.posicaoVinculadaId) {
       const pos = (estado.posicoesReserva ?? []).find((p) => p.id === meta.posicaoVinculadaId);
       if (pos) {
+        const dataCarenciaAtiva =
+          pos.carenciaAte && compararDatas(pos.carenciaAte, dataCivil) > 0 ? pos.carenciaAte : null;
+        const dataPrazoResgate =
+          pos.prazoResgateDias > 0 ? adicionarDias(dataCivil, pos.prazoResgateDias) : null;
         const dataLiberacao =
-          pos.carenciaAte ??
-          (pos.prazoResgateDias > 0 ? adicionarDias(dataCivil, pos.prazoResgateDias) : null);
+          dataCarenciaAtiva && dataPrazoResgate
+            ? compararDatas(dataCarenciaAtiva, dataPrazoResgate) >= 0
+              ? dataCarenciaAtiva
+              : dataPrazoResgate
+            : dataCarenciaAtiva ?? dataPrazoResgate;
         if (dataLiberacao && compararDatas(dataLiberacao, meta.dataAlvo) > 0) {
           candidatos.push({
             chave: `investimento_fora_prazo_meta:${meta.id}-${pos.id}:${meta.dataAlvo}`,
@@ -1630,16 +1695,24 @@ export function avaliarAlertasFinanceiros(
 
   candidatos.sort(ordenar);
 
-  // Deduplicate by key and group identical-day cash shortages keeping highest priority
+  // Deduplicate by key; collapse generic falta_antes_da_entrada only when a specific same-day shortage exists
   const vistosPorChave = new Set<string>();
-  const vistosGrupoDia = new Set<string>();
+  const diasComAlertaEspecifico = new Set<string>();
   const deduplicados: AlertaAvaliado[] = [];
 
   for (const al of candidatos) {
     if (vistosPorChave.has(al.chave)) continue;
-    if (al.grupoFaltaDia && vistosGrupoDia.has(al.grupoFaltaDia)) continue;
+    if (
+      al.regra === 'falta_antes_da_entrada' &&
+      al.grupoFaltaDia &&
+      diasComAlertaEspecifico.has(al.grupoFaltaDia)
+    ) {
+      continue;
+    }
     vistosPorChave.add(al.chave);
-    if (al.grupoFaltaDia) vistosGrupoDia.add(al.grupoFaltaDia);
+    if (al.grupoFaltaDia && al.regra !== 'falta_antes_da_entrada') {
+      diasComAlertaEspecifico.add(al.grupoFaltaDia);
+    }
     deduplicados.push(al);
   }
 
@@ -1661,10 +1734,11 @@ export function avaliarAlertasFinanceiros(
       al.dataCritica !== null &&
       salvo.ultimaDataCritica !== null &&
       compararDatas(al.dataCritica, salvo.ultimaDataCritica) < 0;
+    const dataVistoCivil = isoParaDataCivilSaoPaulo(salvo.vistoEm);
     const venceuAgora =
       al.dataCritica !== null &&
       compararDatas(al.dataCritica, dataCivil) < 0 &&
-      (salvo.ultimaDataCritica === null || compararDatas(salvo.ultimaDataCritica, dataCivil) >= 0);
+      (dataVistoCivil === null || compararDatas(dataVistoCivil, al.dataCritica) <= 0);
 
     const reativarPorMudancaRelevante = agravouGravidade || adiantouData || venceuAgora;
 
@@ -1846,7 +1920,15 @@ export function avaliarAlertasSimulacaoDivida(
             : economiaTotalNominal < 0
               ? `sobe ${formatBRL(Math.abs(economiaTotalNominal))}`
               : 'permanece igual';
-      const prazoAtual = contrato.prazoRestanteMeses ?? contrato.prazoOriginalMeses ?? 0;
+      const ultimoDDCAlerta =
+        contrato.ddcs.length > 0
+          ? [...contrato.ddcs].sort((a, b) => b.dataBase.localeCompare(a.dataBase))[0]
+          : null;
+      const prazoAtual =
+        ultimoDDCAlerta?.prazoRestanteMeses ??
+        contrato.prazoRestanteMeses ??
+        contrato.prazoOriginalMeses ??
+        0;
 
       alertas.push({
         chave: `proposta_muda_custo_prazo:${opcoes.propostaEmFoco.id}:${opcoes.propostaEmFoco.dataBase}`,
@@ -1994,11 +2076,20 @@ export function avaliarAlertasSimulacaoAporte(
   }
 
   if (meta?.dataAlvo && posicao) {
-    const dataLib =
-      posicao.carenciaAte ??
-      (posicao.prazoResgateDias > 0
+    const dataCarenciaAtiva =
+      posicao.carenciaAte && compararDatas(posicao.carenciaAte, estado.dataReferenciaHoje) > 0
+        ? posicao.carenciaAte
+        : null;
+    const dataPrazoResgate =
+      posicao.prazoResgateDias > 0
         ? adicionarDias(estado.dataReferenciaHoje, posicao.prazoResgateDias)
-        : null);
+        : null;
+    const dataLib =
+      dataCarenciaAtiva && dataPrazoResgate
+        ? compararDatas(dataCarenciaAtiva, dataPrazoResgate) >= 0
+          ? dataCarenciaAtiva
+          : dataPrazoResgate
+        : dataCarenciaAtiva ?? dataPrazoResgate;
     if (dataLib && compararDatas(dataLib, meta.dataAlvo) > 0) {
       alertas.push({
         chave: `investimento_fora_prazo_meta:${meta.id}:${posicao.id}`,

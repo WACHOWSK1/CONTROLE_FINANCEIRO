@@ -52,6 +52,7 @@ import {
   aplicarRespostaDatasRenda,
   aplicarRespostaEncargosConta,
   aplicarRespostaParcelamentos,
+  aplicarRespostaPerfilRealidade,
   aplicarRespostaRecorrenciaSituacao,
   contarPendenciasEntrevista,
   gerarPassosEntrevista,
@@ -1675,7 +1676,8 @@ describe('Suíte completa dos 27 testes de aceitação (Briefing)', () => {
     expect(tipos).toContain('consignado');
     // Demo c1 has coberturaPadraoRecorrencias = 'incluida', so cobertura_fatura is NOT needlessly asked
     expect(tipos).not.toContain('cobertura_fatura');
-    expect(tipos[tipos.length - 2]).toBe('estilo_painel');
+    expect(tipos[tipos.length - 3]).toBe('estilo_painel');
+    expect(tipos[tipos.length - 2]).toBe('perfil_realidade');
     expect(tipos[tipos.length - 1]).toBe('resumo_final');
 
     // When a card DOES have 'a_conferir' on an open reference invoice, cobertura_fatura IS asked and resolvable
@@ -1746,10 +1748,12 @@ describe('Suíte completa dos 27 testes de aceitação (Briefing)', () => {
     });
     expect(st.consignado!.ddcs).toHaveLength(1);
 
-    // Choose Simple Dashboard + Cut Targets active
+    // Choose Simple Dashboard + Cut Targets active + Reality profile
     st = aplicarPreferenciasPainel(st, { modoSimples: true, metasDeCorteAtivas: true });
+    st = aplicarRespostaPerfilRealidade(st, { focoPrincipal: 'quitar_dividas', habitoDesafio: 'sem_destino' });
     expect(st.planejamento.modoRecuperacaoAtivo).toBe(true);
     expect(st.planejamento.metasDeCorteAtivas).toBe(true);
+    expect(st.perfilFinanceiro?.focoPrincipal).toBe('quitar_dividas');
 
     // All answered pendencies disappear cleanly (0 pending left!)
     expect(contarPendenciasEntrevista(st)).toBe(0);

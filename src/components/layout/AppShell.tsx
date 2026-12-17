@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Compass,
   CreditCard,
   Download,
   Eye,
@@ -35,7 +36,9 @@ import {
 } from 'lucide-react';
 import { useApp, type RotaApp } from '../../state/AppContext';
 import { adicionarMeses, formatarCompetenciaBR } from '../../domain/date';
+import { mascararTextoSePrivado } from '../../domain/money';
 import { calcularQuantoCabeGastarHoje } from '../../domain/cashflow';
+import { interpretarRealidadeFinanceira } from '../../domain/advisor';
 import { AlertBanner, Badge, Modal } from '../ui/Primitives';
 
 interface NavItem {
@@ -151,6 +154,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     estado,
     rota,
     setRota,
+    navegarPara,
     competenciaSelecionada,
     setCompetenciaSelecionada,
     buscaGlobal,
@@ -188,7 +192,26 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
     document.body.scrollTop = 0;
   }, [rota]);
 
+  // Escape key & scroll lock for Mobile Secondary Drawer
+  useEffect(() => {
+    if (!menuMobileAberto) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuMobileAberto(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuMobileAberto]);
+
   const hojeCalc = useMemo(() => calcularQuantoCabeGastarHoje(estado), [estado]);
+  const realidade = useMemo(
+    () => interpretarRealidadeFinanceira(estado, competenciaSelecionada),
+    [estado, competenciaSelecionada],
+  );
   const pendenciasCount = hojeCalc.pendenciasBloqueantes.length;
   const itemAtivo = NAV_ITEMS.find((i) => i.id === rota) ?? NAV_ITEMS[0];
   const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
@@ -301,12 +324,13 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     onClick={() => setRota(item.id)}
                     aria-current={ativo ? 'page' : undefined}
                     title={sidebarRecolhida ? rotulo : undefined}
-                    className={`w-full min-h-[44px] rounded-xl flex items-center gap-3 px-3 py-1.5 text-left text-sm font-medium transition-colors ${
+                    className={`w-full min-h-[44px] rounded-xl flex items-center gap-3 px-3 py-1.5 text-left text-sm font-medium transition-all ${
                       sidebarRecolhida ? 'justify-center px-0' : ''
-                    }`}
+                    } ${!ativo ? 'hover:bg-white/8' : ''}`}
                     style={{
                       backgroundColor: ativo ? 'var(--color-primary)' : 'transparent',
                       color: ativo ? 'var(--color-on-primary)' : 'var(--color-sidebar-text)',
+                      boxShadow: ativo ? '0 4px 12px rgba(13, 122, 111, 0.35)' : 'none',
                     }}
                   >
                     <Icon className="w-[18px] h-[18px] shrink-0" aria-hidden="true" />
@@ -317,7 +341,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                           <span
                             className="block truncate text-[11px] font-normal mt-0.5 leading-tight"
                             style={{
-                              color: ativo ? 'rgba(255,255,255,0.85)' : 'var(--color-sidebar-muted)',
+                              color: ativo ? 'var(--color-on-primary)' : 'var(--color-sidebar-muted)',
+                              opacity: ativo ? 0.85 : 1,
                             }}
                           >
                             {item.simpleHint}
@@ -333,6 +358,37 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
         </nav>
 
         <div className="p-3 border-t border-white/10 space-y-2">
+          {!sidebarRecolhida && (
+            <button
+              type="button"
+              onClick={() => navegarPara('assistente', 'plano90')}
+              className="w-full px-3 py-2.5 rounded-xl text-left text-xs transition-colors hover:bg-white/10 space-y-1.5"
+              style={{
+                backgroundColor: 'var(--color-sidebar-surface)',
+                border: '1px solid rgba(255,255,255,0.08)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: '#5EEAD4' }}>
+                  <Compass className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">Plano 90 dias</span>
+                </span>
+                <span className="tabular-nums font-bold text-[11px]">
+                  {realidade.progresso90DiasPct}%
+                </span>
+              </div>
+              <div className="w-full h-1.5 rounded-full overflow-hidden bg-white/10">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.max(6, realidade.progresso90DiasPct)}%`,
+                    backgroundColor: '#2DD4BF',
+                  }}
+                />
+              </div>
+              <p className="text-[10px] truncate opacity-80">{realidade.situacaoSelo}</p>
+            </button>
+          )}
           {!sidebarRecolhida && (
             <button
               type="button"
@@ -358,7 +414,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               </Badge>
             </button>
           )}
-          {!sidebarRecolhida && (
+          {!sidebarRecolhida && !estado.modoDemo && (
             <button
               type="button"
               onClick={() => void salvarNoArquivoLocal(false)}
@@ -404,43 +460,15 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
       {/* Main Column */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Demo Mode Isolation Strip */}
-        {estado.modoDemo && (
-          <div
-            className="px-3 sm:px-4 pb-2 pt-safe-top flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
-            style={{
-              backgroundColor: 'var(--color-info-bg)',
-              color: 'var(--color-info)',
-              borderBottom: '1px solid var(--color-info-border)',
-            }}
-          >
-            <span className="inline-flex items-center gap-2 min-w-0 pt-2">
-              <FlaskConical className="w-4 h-4 shrink-0" />
-              <span className="truncate">
-                <strong>Modo Demonstração</strong> — dados fictícios isolados.
-              </span>
-            </span>
-            <button
-              type="button"
-              onClick={() => void sairModoDemo()}
-              className="px-3 py-1.5 mt-2 rounded-lg font-semibold shrink-0"
-              style={{
-                backgroundColor: 'var(--color-surface)',
-                color: 'var(--color-text)',
-                border: '1px solid var(--color-border-strong)',
-              }}
-            >
-              Sair da demonstração
-            </button>
-          </div>
-        )}
-
-        {/* Top App Bar — Adapts automatically to Android MD3 vs iOS HIG (translucent + safe-area top) */}
+        {/* Top App Bar — Translucent frosted header on desktop & adaptive Android MD3 / iOS HIG on mobile */}
         <header
-          className={`sticky top-0 z-20 ${!estado.modoDemo ? 'pt-safe-top' : ''} ${
-            plataforma.ehIOS ? 'ios-bar-surface' : ''
+          className={`sticky top-0 z-20 pt-safe-top ${
+            plataforma.ehIOS ? 'ios-bar-surface' : 'backdrop-blur-md'
           }`}
           style={{
-            backgroundColor: plataforma.ehIOS ? undefined : 'var(--color-surface)',
+            backgroundColor: plataforma.ehIOS
+              ? undefined
+              : 'color-mix(in srgb, var(--color-surface) 92%, transparent)',
             borderBottom: '1px solid var(--color-border)',
           }}
         >
@@ -518,6 +546,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 type="search"
                 value={buscaGlobal}
                 onChange={(e) => setBuscaGlobal(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && buscaGlobal.trim()) {
+                    navegarPara('calendario', 'extrato');
+                  }
+                }}
                 placeholder="Buscar lançamentos..."
                 aria-label="Buscar lançamentos, cartões ou assinaturas"
                 className="input-field pl-9 min-h-[38px] text-sm"
@@ -561,7 +594,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               {pendenciasCount > 0 && (
                 <span
                   className="absolute top-1.5 right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-bold flex items-center justify-center"
-                  style={{ backgroundColor: 'var(--color-warning)', color: '#FFFFFF' }}
+                  style={{ backgroundColor: 'var(--color-warning)', color: 'var(--color-on-warning)' }}
                 >
                   {pendenciasCount}
                 </span>
@@ -625,6 +658,36 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           </div>
           </div>
         </header>
+
+        {estado.modoDemo && (
+          <div
+            className="no-print px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-medium"
+            style={{
+              backgroundColor: 'var(--color-info-bg)',
+              color: 'var(--color-info)',
+              borderBottom: '1px solid var(--color-info-border)',
+            }}
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <FlaskConical className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                <strong>Modo Demonstração</strong> — dados fictícios isolados.
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void sairModoDemo()}
+              className="px-3 py-1.5 rounded-lg font-semibold shrink-0"
+              style={{
+                backgroundColor: 'var(--color-surface)',
+                color: 'var(--color-text)',
+                border: '1px solid var(--color-border-strong)',
+              }}
+            >
+              Sair da demonstração
+            </button>
+          </div>
+        )}
 
         {/* Mobile Compact Context Bar (< md): Month Selector + Single Recovery Mode Pill */}
         <div
@@ -734,10 +797,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
           )}
         </div>
 
-        {/* Main Content Area — generous bottom clearance above MD3 bottom bar */}
+        {/* Main Content Area — balanced editorial container on desktop, generous bottom clearance on mobile */}
         <main
           id="conteudo-principal"
-          className="flex-1 w-full max-w-[1400px] mx-auto px-3 sm:px-6 py-3.5 sm:py-6 pb-28 lg:pb-10"
+          className="flex-1 w-full max-w-[1360px] mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 lg:py-7 pb-28 lg:pb-12 animate-enter"
         >
           {children}
         </main>
@@ -767,10 +830,11 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               aria-label="Registrar"
               className={`w-12 h-12 ${
                 plataforma.ehIOS ? 'rounded-full' : 'rounded-2xl'
-              } flex items-center justify-center shadow-md active:scale-95 transition-transform`}
+              } flex items-center justify-center active:scale-95 transition-transform`}
               style={{
                 backgroundColor: 'var(--color-primary)',
                 color: 'var(--color-on-primary)',
+                boxShadow: '0 4px 14px rgba(13, 122, 111, 0.38)',
               }}
             >
               <Plus className="w-6 h-6 stroke-[2.5]" />
@@ -826,7 +890,7 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                   }}
                 >
                   <span className="text-sm leading-snug min-w-0" style={{ color: 'var(--color-text)' }}>
-                    {p}
+                    {mascararTextoSePrivado(p, privacidade)}
                   </span>
                   <button
                     type="button"
@@ -884,6 +948,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               className="flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 pb-safe space-y-1"
               style={{ WebkitOverflowScrolling: 'touch' }}
             >
+              {/* Mobile Quick Reality & 90-Day Banner inside Drawer */}
+              <button
+                type="button"
+                onClick={() => {
+                  navegarPara('assistente', 'plano90');
+                  setMenuMobileAberto(false);
+                }}
+                className="w-full mb-2 p-3 rounded-xl text-left text-xs space-y-1.5"
+                style={{
+                  backgroundColor: 'var(--color-sidebar-surface)',
+                  border: '1px solid rgba(94, 234, 212, 0.25)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: '#5EEAD4' }}>
+                    <Compass className="w-3.5 h-3.5" />
+                    Seu direcionamento
+                  </span>
+                  <span className="tabular-nums font-bold">{realidade.progresso90DiasPct}%</span>
+                </div>
+                <p className="text-[11px] opacity-85 truncate">{realidade.situacaoSelo}</p>
+              </button>
+
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const ativo = rota === item.id;
@@ -909,7 +996,8 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                         <span
                           className="block truncate text-[11px] font-normal mt-0.5 leading-tight"
                           style={{
-                            color: ativo ? 'rgba(255,255,255,0.85)' : 'var(--color-sidebar-muted)',
+                            color: ativo ? 'var(--color-on-primary)' : 'var(--color-sidebar-muted)',
+                            opacity: ativo ? 0.85 : 1,
                           }}
                         >
                           {item.simpleHint}
@@ -921,27 +1009,29 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
               })}
 
               <div className="pt-4 mt-4 border-t border-white/10 space-y-2 px-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuMobileAberto(false);
-                    void salvarNoArquivoLocal(false);
-                  }}
-                  className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center justify-between text-xs font-semibold"
-                  style={{
-                    backgroundColor: 'var(--color-sidebar-surface)',
-                    color: '#5EEAD4',
-                    border: '1px solid rgba(94, 234, 212, 0.28)',
-                  }}
-                >
-                  <span className="inline-flex items-center gap-2 truncate">
-                    <Save className="w-4 h-4 shrink-0" />
-                    <span className="truncate">
-                      {arquivoVinculadoNome ? `Salvar (${arquivoVinculadoNome})` : 'Salvar arquivo (Backup)'}
+                {!estado.modoDemo && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuMobileAberto(false);
+                      void salvarNoArquivoLocal(false);
+                    }}
+                    className="w-full min-h-[48px] px-3.5 rounded-xl flex items-center justify-between text-xs font-semibold"
+                    style={{
+                      backgroundColor: 'var(--color-sidebar-surface)',
+                      color: '#5EEAD4',
+                      border: '1px solid rgba(94, 234, 212, 0.28)',
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2 truncate">
+                      <Save className="w-4 h-4 shrink-0" />
+                      <span className="truncate">
+                        {arquivoVinculadoNome ? `Salvar (${arquivoVinculadoNome})` : 'Salvar arquivo (Backup)'}
+                      </span>
                     </span>
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 opacity-80 shrink-0" />
-                </button>
+                    <ArrowRight className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {

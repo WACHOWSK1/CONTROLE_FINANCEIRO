@@ -6,7 +6,7 @@ import {
 } from './cashflow';
 import { formatBRL } from './money';
 import { formatarCompetenciaBR, formatarDataBR } from './date';
-import { contarPendenciasEntrevista } from './interview';
+import { contarPendenciasEntrevista, listarParcelamentosPendentes } from './interview';
 
 export type SeveridadeAlerta = 'critico' | 'atencao' | 'info' | 'positivo';
 
@@ -76,26 +76,36 @@ export function gerarDiagnosticoFinanceiro(
 
   let pontuacao = 100;
 
-  // 1. Operational cash balance check
-  if (saldos.saldoOperacionalRealCentavos < 0) {
+  // 1. Operational cash balance & per-account overdraft check
+  const temContaNegativa = estado.contas.some(
+    (c) => c.incluirNoCaixaOperacional && (saldos.porConta[c.id] ?? 0) < 0,
+  );
+  const temRotativo = estado.cartoes.some((c) => c.faturas.some((f) => f.rotativoAtivo));
+  if (saldos.saldoOperacionalRealCentavos < 0 || temContaNegativa) {
     pontuacao -= 35;
     fatores.push({
       criterio: 'Saldo real em conta',
       situacao: 'critico',
-      detalhe: `Conta principal negativa em ${formatBRL(Math.abs(saldos.saldoOperacionalRealCentavos))} sem limite.`,
+      detalhe:
+        saldos.saldoOperacionalRealCentavos < 0
+          ? `Conta principal negativa em ${formatBRL(Math.abs(saldos.saldoOperacionalRealCentavos))} sem limite.`
+          : 'Há ao menos uma conta operacional negativa usando cheque especial.',
     });
     orientacoes.push({
       id: 'ori-saldo-negativo',
       categoria: 'caixa',
       severidade: 'critico',
-      oQueEstaAcontecendo: `Sua conta operacional está em ${formatBRL(saldos.saldoOperacionalRealCentavos)} (sem considerar cheque especial).`,
+      oQueEstaAcontecendo:
+        saldos.saldoOperacionalRealCentavos < 0
+          ? `Sua conta operacional está em ${formatBRL(saldos.saldoOperacionalRealCentavos)} (sem considerar cheque especial).`
+          : 'Uma de suas contas operacionais está negativa (sem considerar cheque especial).',
       porQueAcontece:
         'As saídas acumuladas antes dos próximos créditos mantiveram o saldo abaixo de zero, com risco de juros e IOF.',
       impactoFinanceiro:
-        'Enquanto o saldo real estiver negativo, a disponibilidade para gastos extras hoje é R$ 0,00.',
+        'Enquanto houver saldo real negativo, priorize cobrir o limite antes de novos gastos extras.',
       acoesSugeridas: [
         'Conferir no banco os juros e IOF pendentes da conta.',
-        'Reservar a entrada do 13º ou próximo crédito para zerar o saldo negativo antes de novos gastos.',
+        'Reservar o próximo crédito para zerar o saldo negativo antes de novos gastos.',
       ],
       acaoDiretaRotulo: 'Conferir calendário da virada',
       acaoDiretaDestino: 'calendario',
@@ -108,14 +118,25 @@ export function gerarDiagnosticoFinanceiro(
     });
   }
 
+  if (temRotativo) {
+    pontuacao -= 25;
+  } else if (hojeCalc.menorSaldoProjetadoCentavos < 0) {
+    pontuacao -= 20;
+    fatores.push({
+      criterio: 'Caixa até o próximo pagamento',
+      situacao: 'critico',
+      detalhe: `Menor saldo previsto de ${formatBRL(hojeCalc.menorSaldoProjetadoCentavos)} antes da próxima entrada.`,
+    });
+  }
+
   // 2. Monthly projected result & cards weight
   if (mesRef && mesRef.resultadoMesCentavos < 0) {
     pontuacao -= 20;
     const deficitAbs = Math.abs(mesRef.resultadoMesCentavos);
-    const faturasOrd = [...mesRef.faturasDetalhe].sort(
-      (a, b) => b.totalSelecionadoCentavos - a.totalSelecionadoCentavos,
-    );
-    const topCards = faturasOrd
+    const faturasComValor = [...mesRef.faturasDetalhe]
+      .filter((f) => f.totalSelecionadoCentavos > 0)
+      .sort((a, b) => b.totalSelecionadoCentavos - a.totalSelecionadoCentavos);
+    const topCards = faturasComValor
       .slice(0, 2)
       .map((f) => `${f.cartaoNome} (${formatBRL(f.totalSelecionadoCentavos)})`)
       .join(' e ');
@@ -131,25 +152,29 @@ export function gerarDiagnosticoFinanceiro(
       categoria: 'orcamento',
       severidade: 'atencao',
       oQueEstaAcontecendo: `Faltam ${formatBRL(deficitAbs)} para fechar ${formatarCompetenciaBR(mesRef.competencia)} no cenário atual.`,
-      porQueAcontece: `As faturas somam ${formatBRL(mesRef.faturasCartoesPrevistasCentavos)}, puxadas principalmente por ${topCards || 'cartões cadastrados'}.`,
+      porQueAcontece:
+        mesRef.faturasCartoesPrevistasCentavos > 0
+          ? `As faturas somam ${formatBRL(mesRef.faturasCartoesPrevistasCentavos)}, puxadas principalmente por ${topCards || 'cartões cadastrados'}.`
+          : 'As despesas mensais previstas fora dos cartões superam a renda projetada do mês.',
       impactoFinanceiro:
         'Sem ajuste ou reserva de transição, o déficit reduz o caixa acumulado dos meses seguintes.',
       acoesSugeridas: [
         'Testar as metas de corte no Plano para medir o alívio no mês.',
-        'Evitar novas compras parceladas até as parcelas antigas encerrarem.',
+        'Evitar novas compras parceladas até o orçamento voltar ao azul.',
       ],
-      acaoDiretaRotulo: 'Ver faturas que mais pesam',
-      acaoDiretaDestino: 'cartoes',
+      acaoDiretaRotulo:
+        mesRef.faturasCartoesPrevistasCentavos > 0 ? 'Ver faturas que mais pesam' : 'Ajustar metas no Plano',
+      acaoDiretaDestino: mesRef.faturasCartoesPrevistasCentavos > 0 ? 'cartoes' : 'plano',
     });
 
     acoesCandidatas.push({
       id: 'acao-deficit-mes',
       titulo: `Fechar a diferença de ${formatarCompetenciaBR(mesRef.competencia, true)}`,
-      explicacao: `Faltam ${formatBRL(deficitAbs)} na previsão do mês. Veja as faturas que mais pesam ou teste ajustes no orçamento.`,
+      explicacao: `Faltam ${formatBRL(deficitAbs)} na previsão do mês. Revise os gastos que mais pesam ou teste ajustes no orçamento.`,
       impactoTexto: `Impacto: ${formatBRL(deficitAbs)} no mês`,
       severidade: 'atencao',
-      acaoRotulo: 'Revisar faturas',
-      destino: 'cartoes',
+      acaoRotulo: mesRef.faturasCartoesPrevistasCentavos > 0 ? 'Revisar faturas' : 'Ajustar Plano',
+      destino: mesRef.faturasCartoesPrevistasCentavos > 0 ? 'cartoes' : 'plano',
     });
   } else if (mesRef) {
     fatores.push({
@@ -161,17 +186,15 @@ export function gerarDiagnosticoFinanceiro(
 
   // 3. Pending data / incomplete dates / review queues
   const totalParcelasRevisao = estado.cartoes.reduce(
-    (acc, c) =>
-      acc +
-      c.parcelamentosObservados.filter(
-        (p) =>
-          p.primeiroMesVencimento === null &&
-          (p.proximaParcelaNumero === null || p.proximoMesVencimento === null),
-      ).length,
+    (acc, c) => acc + listarParcelamentosPendentes(c).length,
     0,
   );
   const totalCandidatas = estado.cartoes.reduce(
-    (acc, c) => acc + c.recorrenciasMensais.filter((r) => r.situacao === 'a_confirmar').length,
+    (acc, c) =>
+      acc +
+      c.recorrenciasMensais.filter(
+        (r) => r.situacao === 'a_confirmar' && !r.substituidaPorDetalhes && !r.pausadaAPartirDe,
+      ).length,
     0,
   );
 
@@ -512,6 +535,78 @@ export const GLOSSARIO_FINANCEIRO: TermoEducativo[] = [
     comoAplicarAqui:
       'Antes de parcelar, rode "Cabe comprar?" para enxergar o efeito em todos os meses futuros.',
   },
+  {
+    id: 'cdi-selic',
+    termo: 'Selic e CDI',
+    resumoCurto: 'Taxa básica de juros da economia (Selic) e referência das aplicações pós-fixadas (CDI).',
+    explicacaoPratica:
+      'Uma oferta de "100% do CDI" acompanha a taxa interbancária anualizada — não significa 100% de ganho. Sempre desconte Imposto de Renda, taxas e inflação para saber o ganho líquido real.',
+    comoAplicarAqui:
+      'Use o comparador CDB vs LCI/LCA na aba Plano para medir quanto realmente sobra líquido no seu prazo.',
+  },
+  {
+    id: 'fgc',
+    termo: 'FGC (Fundo Garantidor de Créditos)',
+    resumoCurto: 'Proteção ordinária de até R$ 250 mil por CPF e por conglomerado financeiro (teto de R$ 1 milhão a cada 4 anos).',
+    explicacaoPratica:
+      'Cobre CDB, LCI, LCA e poupança de bancos associados (principal + rendimentos elegíveis), mas não garante acesso instantâneo em caso de intervenção. Fundos e debêntures não têm FGC; Tesouro Direto tem garantia da União.',
+    comoAplicarAqui:
+      'Some posições do mesmo grupo financeiro mesmo quando compradas em corretoras diferentes.',
+  },
+  {
+    id: 'liquidez-d0-d1',
+    termo: 'Liquidez, Cotização e D+0 / D+1',
+    resumoCurto: 'Velocidade com que um investimento vira dinheiro disponível em conta sem perda relevante.',
+    explicacaoPratica:
+      'Cotização é o dia em que o valor da cota é definido; liquidação (D+0 ou D+1) é quando o dinheiro cai na conta. Pedidos após o horário de corte (ex.: 13h no Tesouro Selic) ou em feriados empurram o recebimento.',
+    comoAplicarAqui:
+      'Estruture sua reserva em duas camadas: uma parte imediata para urgências fora do expediente e outra com liquidez diária testada.',
+  },
+  {
+    id: 'ipca-retorno-real',
+    termo: 'IPCA e ganho real',
+    resumoCurto: 'Medida oficial da inflação no Brasil e o rendimento que sobra acima dela em poder de compra.',
+    explicacaoPratica:
+      'Se uma aplicação rende 9,90% líquidos e a inflação é 4,50%, o ganho real é (1,099 ÷ 1,045) − 1 = 5,17%, e não a subtração simples. Metas longas devem sempre ser calculadas em reais de hoje.',
+    comoAplicarAqui:
+      'O simulador de investimentos e aposentadoria no Plano calcula projeções em poder de compra de hoje.',
+  },
+  {
+    id: 'marcacao-a-mercado',
+    termo: 'Marcação a mercado',
+    resumoCurto: 'Atualização diária do preço de venda de títulos de renda fixa conforme os juros de mercado sobem ou caem.',
+    explicacaoPratica:
+      'Se os juros sobem, o preço de títulos prefixados ou IPCA+ longos cai antes do vencimento — quanto mais longo o prazo, maior a oscilação. Para gastos com data marcada, alinhe o vencimento do título à data da meta.',
+    comoAplicarAqui:
+      'Nunca coloque reserva de emergência ou dinheiro de curto prazo em títulos longos sujeitos a marcação a mercado.',
+  },
+  {
+    id: 'ponto-percentual',
+    termo: 'Ponto percentual (p.p.)',
+    resumoCurto: 'Diferença direta entre duas taxas percentuais.',
+    explicacaoPratica:
+      'Passar de 8% para 10% é subir 2 pontos percentuais (ou 25% em termos relativos). Em 25 anos, 1 ponto percentual a mais de taxa ou custo faz dezenas de milhares de reais de diferença.',
+    comoAplicarAqui:
+      'Compare sempre taxas administrativas, custódia e CET anual antes de trocar de produto ou portar uma dívida.',
+  },
+  {
+    id: 'risco-volatilidade',
+    termo: 'Risco de crédito e Volatilidade',
+    resumoCurto: 'Chance de o emissor não pagar (crédito) e intensidade das oscilações de preço (volatilidade).',
+    explicacaoPratica:
+      'Taxa maior quase sempre remunera prazo mais longo, dificuldade de revenda ou emissor mais frágil. Separe tolerância emocional de capacidade financeira: prevalece a restrição mais severa.',
+    comoAplicarAqui:
+      'Antes de escolher um ativo, teste quanto você aceita perder em reais sem comprometer sua meta.',
+  },
+  {
+    id: 'tir-vpl',
+    termo: 'VPL e TIR (Valor Presente)',
+    resumoCurto: 'Formas de trazer pagamentos futuros para o dinheiro de hoje e descobrir a taxa real de uma operação.',
+    explicacaoPratica:
+      'Permitem saber se vale mais pagar à vista com desconto ou parcelar, e se taxas retidas no início de um empréstimo estão escondendo juros bem maiores do que o anunciado.',
+    comoAplicarAqui:
+      'Na aba "Posso Comprar?", o comparador calcula o valor presente das parcelas e a taxa mensal de equilíbrio.',
+  },
 ];
 
 export function calcularEtapaRecuperacao(estado: EstadoApp): {
@@ -528,10 +623,16 @@ export function calcularEtapaRecuperacao(estado: EstadoApp): {
     proj.meses[0].resultadoMesCentavos >= 0 &&
     proj.meses[1].resultadoMesCentavos >= 0;
 
+  const temContaNegativa = estado.contas.some(
+    (c) => c.incluirNoCaixaOperacional && (saldos.porConta[c.id] ?? 0) < 0,
+  );
   let etapaAtual: 1 | 2 | 3 | 4 = 1;
-  if (saldos.saldoOperacionalRealCentavos < 0) {
+  if (saldos.saldoOperacionalRealCentavos < 0 || temContaNegativa) {
     etapaAtual = 1;
-  } else if (metaReserva > 0 && saldos.saldoReservaSeparadaCentavos < metaReserva) {
+  } else if (
+    (metaReserva > 0 && saldos.saldoReservaSeparadaCentavos < metaReserva) ||
+    (metaReserva === 0 && saldos.saldoReservaSeparadaCentavos <= 0)
+  ) {
     etapaAtual = 2;
   } else if (!doisMesesPositivos) {
     etapaAtual = 3;

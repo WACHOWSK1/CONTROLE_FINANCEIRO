@@ -5,11 +5,16 @@ import type {
   EstadoApp,
   EstadoCobertura,
   ParcelamentoObservado,
+  PerfilFinanceiroUsuario,
   RecorrenciaCartao,
   SituacaoRecorrencia,
 } from './types';
 import { gerarCronogramaParcelamentoObservado, obterCoberturaRecorrencia } from './cards';
-import { definirCoberturaRecorrenciaMes, registrarDDC } from './actions';
+import {
+  atualizarPerfilFinanceiro,
+  definirCoberturaRecorrenciaMes,
+  registrarDDC,
+} from './actions';
 import { adicionarMeses } from './date';
 
 export type TipoPassoEntrevista =
@@ -23,6 +28,7 @@ export type TipoPassoEntrevista =
   | 'parcelas_revisao'
   | 'consignado'
   | 'estilo_painel'
+  | 'perfil_realidade'
   | 'resumo_final';
 
 export interface PassoEntrevista {
@@ -31,6 +37,7 @@ export interface PassoEntrevista {
   tituloCurto: string;
   /** True when this step represents an unanswered question from the imported JSON */
   ehPendencia: boolean;
+  contaId?: string;
   cartaoId?: string;
   mesReferenciaFatura?: Competencia;
 }
@@ -98,16 +105,23 @@ export function gerarPassosEntrevista(estado: EstadoApp): PassoEntrevista[] {
     },
   ];
 
-  // 1. Pending bank charges (overdraft interest / IOF)
-  const temEncargosPendentes = estado.contas.some(
+  // 1. Pending bank charges (overdraft interest / IOF) — per operational account with null charges
+  const contasComEncargosPendentes = estado.contas.filter(
     (c) => c.incluirNoCaixaOperacional && c.encargosPendentesCentavos === null,
   );
-  if (temEncargosPendentes) {
+  for (const conta of contasComEncargosPendentes) {
     passos.push({
-      id: 'encargos_conta',
+      id:
+        contasComEncargosPendentes.length === 1
+          ? 'encargos_conta'
+          : `encargos_conta:${conta.id}`,
       tipo: 'encargos_conta',
-      tituloCurto: 'Juros da conta',
+      tituloCurto:
+        contasComEncargosPendentes.length === 1
+          ? 'Juros da conta'
+          : `Juros — ${conta.nome}`,
       ehPendencia: true,
+      contaId: conta.id,
     });
   }
 
@@ -216,11 +230,21 @@ export function gerarPassosEntrevista(estado: EstadoApp): PassoEntrevista[] {
     ehPendencia: false,
   });
 
-  // 7. Always close with a reassuring summary before revealing the dashboard
+  // 7. Capture reality, habits, protection & safety floor (PDF Guide) for tailored diagnosis
+  if (!estado.perfilFinanceiro?.preenchidoEm) {
+    passos.push({
+      id: 'perfil_realidade',
+      tipo: 'perfil_realidade',
+      tituloCurto: 'Sua realidade',
+      ehPendencia: false,
+    });
+  }
+
+  // 8. Always close with a personalized diagnosis & roadmap before revealing the dashboard
   passos.push({
     id: 'resumo_final',
     tipo: 'resumo_final',
-    tituloCurto: 'Tudo pronto',
+    tituloCurto: 'Seu diagnóstico',
     ehPendencia: false,
   });
 
@@ -241,14 +265,15 @@ export function contarPendenciasEntrevista(estado: EstadoApp): number {
 export function aplicarRespostaEncargosConta(
   estado: EstadoApp,
   encargosCentavos: Centavos | null,
+  contaId?: string,
 ): EstadoApp {
   return {
     ...estado,
-    contas: estado.contas.map((c) =>
-      c.incluirNoCaixaOperacional
-        ? { ...c, encargosPendentesCentavos: encargosCentavos }
-        : c,
-    ),
+    contas: estado.contas.map((c) => {
+      if (!c.incluirNoCaixaOperacional) return c;
+      if (contaId && c.id !== contaId) return c;
+      return { ...c, encargosPendentesCentavos: encargosCentavos };
+    }),
   };
 }
 
@@ -387,6 +412,11 @@ export interface DecisaoParcelamentoEntrevista {
   proximaParcelaNumero?: number;
   quantidadeOriginal?: number;
   proximoMesVencimento?: Competencia;
+  original?: {
+    proximaParcelaNumero: number | null;
+    quantidadeOriginal: number | null;
+    proximoMesVencimento: Competencia | null;
+  };
 }
 
 export function aplicarRespostaParcelamentos(
@@ -405,7 +435,17 @@ export function aplicarRespostaParcelamentos(
           const dec = decisoes[p.id];
           if (!dec) return p;
           if (dec.acao === 'depois') {
-            return { ...p, canceladoAPartirDe: null };
+            return {
+              ...p,
+              canceladoAPartirDe: null,
+              ...(dec.original
+                ? {
+                    proximaParcelaNumero: dec.original.proximaParcelaNumero,
+                    quantidadeOriginal: dec.original.quantidadeOriginal,
+                    proximoMesVencimento: dec.original.proximoMesVencimento,
+                  }
+                : {}),
+            };
           }
           if (dec.acao === 'encerrado') {
             return { ...p, canceladoAPartirDe: mesReferenciaPadrao, editadoManual: true };
@@ -453,23 +493,38 @@ export function aplicarRespostaConsignado(
     };
   }
 
-  if (dados.ddc && dados.ddc.saldoQuitacaoCentavos > 0 && dados.ddc.prazoRestanteMeses > 0) {
-    const ultimoDdc = prox.consignado?.ddcs[0];
-    const mesmoDdc =
-      ultimoDdc &&
-      ultimoDdc.saldoQuitacaoCentavos === dados.ddc.saldoQuitacaoCentavos &&
-      ultimoDdc.prazoRestanteMeses === dados.ddc.prazoRestanteMeses &&
-      ultimoDdc.dataBase === dados.ddc.dataBase;
-
-    if (!mesmoDdc) {
-      prox = registrarDDC(prox, {
-        dataBase: dados.ddc.dataBase,
-        saldoQuitacaoCentavos: dados.ddc.saldoQuitacaoCentavos,
-        prazoRestanteMeses: dados.ddc.prazoRestanteMeses,
-        sistemaAmortizacao: prox.consignado?.sistemaAmortizacao ?? 'price',
-        observacao: 'Informado durante a entrevista guiada.',
-      });
+  const OBS_ENTREVISTA = 'Informado durante a entrevista guiada.';
+  if (dados.ddc === null && prox.consignado) {
+    // Reversible Back-nav: remove DDC added during this interview if user switched back to "Ainda não pedi"
+    const ddcsRestantes = prox.consignado.ddcs.filter((d) => d.observacao !== OBS_ENTREVISTA);
+    if (ddcsRestantes.length !== prox.consignado.ddcs.length) {
+      const ultimoValido = ddcsRestantes[0] ?? null;
+      prox = {
+        ...prox,
+        consignado: {
+          ...prox.consignado,
+          ddcs: ddcsRestantes,
+          saldoQuitacaoCentavos: ultimoValido?.saldoQuitacaoCentavos ?? null,
+          prazoRestanteMeses: ultimoValido?.prazoRestanteMeses ?? null,
+          dataBaseDDC: ultimoValido?.dataBase ?? null,
+        },
+      };
     }
+  } else if (dados.ddc && dados.ddc.saldoQuitacaoCentavos > 0 && dados.ddc.prazoRestanteMeses > 0) {
+    const semAntigoEntrevista: EstadoApp = {
+      ...prox,
+      consignado: {
+        ...prox.consignado!,
+        ddcs: prox.consignado!.ddcs.filter((d) => d.observacao !== OBS_ENTREVISTA),
+      },
+    };
+    prox = registrarDDC(semAntigoEntrevista, {
+      dataBase: dados.ddc.dataBase,
+      saldoQuitacaoCentavos: dados.ddc.saldoQuitacaoCentavos,
+      prazoRestanteMeses: dados.ddc.prazoRestanteMeses,
+      sistemaAmortizacao: prox.consignado?.sistemaAmortizacao ?? 'price',
+      observacao: OBS_ENTREVISTA,
+    });
   }
 
   return prox;
@@ -490,6 +545,13 @@ export function aplicarPreferenciasPainel(
       metasDeCorteAtivas: opcoes.metasDeCorteAtivas,
     },
   };
+}
+
+export function aplicarRespostaPerfilRealidade(
+  estado: EstadoApp,
+  perfil: Partial<PerfilFinanceiroUsuario>,
+): EstadoApp {
+  return atualizarPerfilFinanceiro(estado, perfil);
 }
 
 /**

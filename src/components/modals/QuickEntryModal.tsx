@@ -17,6 +17,7 @@ import {
   extrairCompetencia,
   formatarCompetenciaBR,
   sugerirPrimeiraFaturaCompra,
+  validarDataCivil,
 } from '../../domain/date';
 
 const MEIOS: Array<{
@@ -67,12 +68,18 @@ export const QuickEntryModal: React.FC = () => {
   const [jaIncluidaNaRef, setJaIncluidaNaRef] = useState(false);
   const [extraordinaria, setExtraordinaria] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const idempotencyKeyRef = useRef<string>('');
 
   const abertoAntesRef = useRef(false);
   useEffect(() => {
     if (!modalRegistroAberto) {
       abertoAntesRef.current = false;
       return;
+    }
+    if (!abertoAntesRef.current) {
+      idempotencyKeyRef.current = `qe-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+      setSalvando(false);
     }
     if (abertoAntesRef.current) return;
     abertoAntesRef.current = true;
@@ -121,9 +128,10 @@ export const QuickEntryModal: React.FC = () => {
 
   const cartaoSelecionado = estado.cartoes.find((c) => c.id === cartaoId) ?? null;
 
-  // Suggest first invoice month automatically when closing day is known
+  // Suggest first invoice month automatically when closing day is known and date is valid
   useEffect(() => {
     if (meio !== 'credito' || !cartaoSelecionado) return;
+    if (!validarDataCivil(data)) return;
     const sugerido = sugerirPrimeiraFaturaCompra(
       data,
       cartaoSelecionado.diaFechamento,
@@ -132,9 +140,9 @@ export const QuickEntryModal: React.FC = () => {
     if (sugerido) {
       setPrimeiroMesFatura(sugerido);
     } else {
-      setPrimeiroMesFatura(competenciaSelecionada);
+      setPrimeiroMesFatura(extrairCompetencia(data));
     }
-  }, [meio, cartaoSelecionado, data, competenciaSelecionada]);
+  }, [meio, cartaoSelecionado, data]);
 
   const previewParcelas = useMemo(() => {
     if (meio !== 'credito' || !valorCentavos || valorCentavos <= 0 || parcelas < 2) return null;
@@ -142,10 +150,15 @@ export const QuickEntryModal: React.FC = () => {
   }, [meio, valorCentavos, parcelas]);
 
   const mesesOpcoes = useMemo(() => {
-    const dataSegura = /^\d{4}-\d{2}-\d{2}$/.test(data) ? data : estado.dataReferenciaHoje;
+    const dataSegura = validarDataCivil(data) ? data : estado.dataReferenciaHoje;
     const base = extrairCompetencia(dataSegura);
-    return [-1, 0, 1, 2, 3].map((d) => adicionarMeses(base, d));
-  }, [data, estado.dataReferenciaHoje]);
+    const lista = [-1, 0, 1, 2, 3].map((d) => adicionarMeses(base, d));
+    if (primeiroMesFatura && !lista.includes(primeiroMesFatura)) {
+      lista.push(primeiroMesFatura);
+      lista.sort();
+    }
+    return lista;
+  }, [data, estado.dataReferenciaHoje, primeiroMesFatura]);
 
   const sugestoesRecentes = useMemo(() => {
     const descricoes = new Set<string>();
@@ -160,8 +173,13 @@ export const QuickEntryModal: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (salvando) return;
     if (!valorCentavos || valorCentavos <= 0) {
       setErro('Informe um valor maior que zero.');
+      return;
+    }
+    if (!validarDataCivil(data)) {
+      setErro('Informe uma data válida.');
       return;
     }
     if (tipo === 'saida' && meio === 'credito' && !cartaoId) {
@@ -170,60 +188,67 @@ export const QuickEntryModal: React.FC = () => {
     }
 
     const catNome = estado.categorias.find((c) => c.id === categoriaId)?.nome ?? 'Movimentação';
-    const descFinal = descricao.trim() || catNome;
+    const descFinal = descricao.trim() || (tipo === 'entrada' ? 'Receita' : catNome);
+    const idemp = idempotencyKeyRef.current || `qe-${Date.now().toString(36)}`;
+    setSalvando(true);
+    try {
+      if (tipo === 'saida' && meio === 'credito') {
+        const ok = await atualizarEstado(
+          (atual) =>
+            registrarCompraCartao(atual, {
+              cartaoId,
+              descricao: descFinal,
+              categoriaId: categoriaId || null,
+              dataCompra: data,
+              valorTotalCentavos: valorCentavos,
+              quantidadeParcelas: parcelas,
+              primeiroMesVencimento: primeiroMesFatura,
+              incluidaNaReferencia: jaIncluidaNaRef,
+              idempotencyKey: idemp,
+            }).estado,
+          {
+            permitirDesfazer: true,
+            toast: {
+              tipo: 'sucesso',
+              titulo: `Compra registrada no ${cartaoSelecionado?.nome ?? 'cartão'}`,
+              descricao: `${formatBRL(valorCentavos)} em ${parcelas}x (1ª fatura ${formatarCompetenciaBR(primeiroMesFatura, true)}). O saldo da conta só muda no pagamento da fatura.`,
+            },
+          },
+        );
+        if (ok) fecharRegistroRapido();
+        return;
+      }
 
-    if (tipo === 'saida' && meio === 'credito') {
+      const meioCaixa: Exclude<TipoMeioPagamento, 'credito' | 'transferencia'> =
+        meio === 'credito' ? 'pix' : meio;
+
       const ok = await atualizarEstado(
         (atual) =>
-          registrarCompraCartao(atual, {
-            cartaoId,
+          registrarMovimentoCaixa(atual, {
+            tipo,
             descricao: descFinal,
-            categoriaId: categoriaId || null,
-            dataCompra: data,
-            valorTotalCentavos: valorCentavos,
-            quantidadeParcelas: parcelas,
-            primeiroMesVencimento: primeiroMesFatura,
-            incluidaNaReferencia: jaIncluidaNaRef,
+            valorCentavos,
+            contaId,
+            categoriaId: tipo === 'saida' ? categoriaId || null : null,
+            meioPagamento: meioCaixa,
+            data,
+            mesFinanciado: extrairCompetencia(data),
+            extraordinaria: tipo === 'entrada' ? extraordinaria : false,
+            idempotencyKey: idemp,
           }).estado,
         {
           permitirDesfazer: true,
           toast: {
             tipo: 'sucesso',
-            titulo: `Compra registrada no ${cartaoSelecionado?.nome ?? 'cartão'}`,
-            descricao: `${formatBRL(valorCentavos)} em ${parcelas}x (1ª fatura ${formatarCompetenciaBR(primeiroMesFatura, true)}). O saldo da conta só muda no pagamento da fatura.`,
+            titulo: tipo === 'saida' ? 'Despesa registrada' : 'Entrada registrada',
+            descricao: `${descFinal} — ${formatBRL(valorCentavos)} via ${meioCaixa.toUpperCase()}.`,
           },
         },
       );
       if (ok) fecharRegistroRapido();
-      return;
+    } finally {
+      setSalvando(false);
     }
-
-    const meioCaixa: Exclude<TipoMeioPagamento, 'credito' | 'transferencia'> =
-      meio === 'credito' ? 'pix' : meio;
-
-    const ok = await atualizarEstado(
-      (atual) =>
-        registrarMovimentoCaixa(atual, {
-          tipo,
-          descricao: descFinal,
-          valorCentavos,
-          contaId,
-          categoriaId: tipo === 'saida' ? categoriaId || null : null,
-          meioPagamento: meioCaixa,
-          data,
-          mesFinanciado: extrairCompetencia(data),
-          extraordinaria: tipo === 'entrada' ? extraordinaria : false,
-        }).estado,
-      {
-        permitirDesfazer: true,
-        toast: {
-          tipo: 'sucesso',
-          titulo: tipo === 'saida' ? 'Despesa registrada' : 'Entrada registrada',
-          descricao: `${descFinal} — ${formatBRL(valorCentavos)} via ${meioCaixa.toUpperCase()}.`,
-        },
-      },
-    );
-    if (ok) fecharRegistroRapido();
   };
 
   return (
@@ -235,11 +260,21 @@ export const QuickEntryModal: React.FC = () => {
       maxWidth="md"
       footer={
         <div className="grid grid-cols-2 sm:flex sm:items-center sm:justify-end gap-2">
-          <button type="button" onClick={fecharRegistroRapido} className="btn-base btn-secondary">
+          <button
+            type="button"
+            disabled={salvando}
+            onClick={fecharRegistroRapido}
+            className="btn-base btn-secondary"
+          >
             Cancelar
           </button>
-          <button type="submit" form="quick-entry-form" className="btn-base btn-primary">
-            Salvar lançamento
+          <button
+            type="submit"
+            disabled={salvando}
+            form="quick-entry-form"
+            className="btn-base btn-primary"
+          >
+            {salvando ? 'Salvando...' : 'Salvar lançamento'}
           </button>
         </div>
       }
@@ -250,6 +285,7 @@ export const QuickEntryModal: React.FC = () => {
           className="grid grid-cols-2 p-1 rounded-xl"
           style={{ backgroundColor: 'var(--color-surface-muted)' }}
           role="tablist"
+          aria-label="Tipo de lançamento"
         >
           <button
             type="button"

@@ -10,7 +10,7 @@ import {
 import type { ArquivoInicialPlano, BackupCompleto } from '../../domain/types';
 import { AlertBanner, Badge, Modal } from '../ui/Primitives';
 import { formatBRL } from '../../domain/money';
-import { formatarDataBR } from '../../domain/date';
+import { formatarDataBR, isoParaDataCivilSaoPaulo } from '../../domain/date';
 import { criarEstadoVazio } from '../../domain/demoData';
 import { carregarEstado } from '../../storage/db';
 
@@ -23,6 +23,7 @@ type PreviaArquivo =
   | {
       kind: 'backup';
       dados: BackupCompleto;
+      substituiraBasePessoal: boolean;
     };
 
 export const ImportPlanModal: React.FC = () => {
@@ -32,7 +33,7 @@ export const ImportPlanModal: React.FC = () => {
     setModalImportacaoAberto,
     importarPlanoInicial,
     restaurarBackup,
-    exportarBackupJSON,
+    exportarBackupPessoalAtual,
     privacidade,
   } = useApp();
 
@@ -75,7 +76,10 @@ export const ImportPlanModal: React.FC = () => {
           setErros(val.erros.map((er) => `${er.campo}: ${er.mensagem}`));
           return;
         }
-        setPrevia({ kind: 'backup', dados: val.dados });
+        const temBasePessoal = estado.modoDemo
+          ? Boolean((await carregarEstado(false))?.inicializado)
+          : estado.inicializado;
+        setPrevia({ kind: 'backup', dados: val.dados, substituiraBasePessoal: temBasePessoal });
         return;
       }
 
@@ -121,13 +125,15 @@ export const ImportPlanModal: React.FC = () => {
           setErros([res.mensagem]);
         }
       }
+    } catch {
+      setErros(['Falha inesperada ao processar o arquivo selecionado. Seus dados anteriores permanecem intactos.']);
     } finally {
       setImportando(false);
     }
   };
 
   const exigeConfirmacaoSubstituicao =
-    (previa?.kind === 'backup' && estado.inicializado && !estado.modoDemo) ||
+    (previa?.kind === 'backup' && previa.substituiraBasePessoal) ||
     (previa?.kind === 'inicial' &&
       (previa.analise.tipo === 'outro_plano' || previa.analise.tipo === 'conflito_conteudo'));
 
@@ -263,7 +269,8 @@ export const ImportPlanModal: React.FC = () => {
                       style={{ borderColor: 'var(--color-border)' }}
                     >
                       <span>{d.descricao}</span>
-                      {d.conflitoComEdicaoManual && (
+                      {d.conflitoComEdicaoManual &&
+                        previa.analise.tipo === 'revisao_posterior' && (
                         <select
                           aria-label={`Resolver conflito em ${d.descricao}`}
                           value={resolucaoConflitos[d.id] ?? 'manter_local'}
@@ -314,7 +321,7 @@ export const ImportPlanModal: React.FC = () => {
             <AlertBanner
               severity="info"
               title="Backup completo validado"
-              description={`Exportado em ${formatarDataBR(previa.dados.exportadoEm.slice(0, 10))} • ${previa.dados.estado.movimentos.length} movimentações • ${previa.dados.estado.cartoes.length} cartões • ${previa.dados.estado.provisoes.length} provisões.`}
+              description={`Exportado em ${formatarDataBR(isoParaDataCivilSaoPaulo(previa.dados.exportadoEm))} • ${previa.dados.estado.movimentos?.length ?? 0} movimentações • ${previa.dados.estado.cartoes?.length ?? 0} cartões • ${previa.dados.estado.provisoes?.length ?? 0} provisões.`}
             />
           </div>
         )}
@@ -334,11 +341,11 @@ export const ImportPlanModal: React.FC = () => {
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={exportarBackupJSON}
+                onClick={() => void exportarBackupPessoalAtual()}
                 className="btn-base btn-sm btn-secondary"
               >
                 <Download className="w-4 h-4" />
-                Baixar backup atual antes
+                Baixar backup pessoal antes
               </button>
               <label className="inline-flex items-center gap-2 text-xs font-medium cursor-pointer">
                 <input

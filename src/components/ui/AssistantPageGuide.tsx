@@ -79,7 +79,7 @@ export const AssistantPageGuide: React.FC<AssistantPageGuideProps> = ({
   return (
     <section
       aria-label={selo}
-      className="rounded-2xl p-4 sm:p-5 space-y-3 border"
+      className="no-print rounded-2xl p-4 sm:p-5 space-y-3 border"
       style={{
         backgroundColor: 'var(--color-surface)',
         borderColor: cores.border,

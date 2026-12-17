@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -33,10 +33,15 @@ import {
   type RascunhoEntrevistaCompleta,
 } from '../domain/fullInterview';
 import { criarBackupCompleto } from '../domain/importer';
-import { hojeSaoPaulo } from '../domain/date';
-import { centavosParaInput, formatBRL, parseBRLParaCentavos } from '../domain/money';
+import { formatarDataBR, hojeSaoPaulo } from '../domain/date';
+import { centavosParaInput, formatBRL, parseBRLParaCentavos, parsePercentualBR } from '../domain/money';
 import type { EstadoCobertura } from '../domain/types';
-import { Badge, Card, IntegerInput, MoneyInput, MoneyText } from '../components/ui/Primitives';
+import { Badge, Card, IntegerInput, Modal, MoneyInput, MoneyText } from '../components/ui/Primitives';
+import {
+  RealityProfileStep,
+  type RealityProfileDraft,
+} from '../components/interview/RealityProfileStep';
+import { InterviewDiagnosisSummary } from '../components/interview/InterviewDiagnosisSummary';
 
 interface FullSetupInterviewPageProps {
   onCancelar: () => void;
@@ -50,6 +55,7 @@ type PassoId =
   | 'cartoes'
   | 'emprestimo'
   | 'reserva'
+  | 'perfil_realidade'
   | 'estilo_painel'
   | 'resumo_final';
 
@@ -61,8 +67,9 @@ const PASSOS: Array<{ id: PassoId; tituloCurto: string }> = [
   { id: 'cartoes', tituloCurto: 'Cartões' },
   { id: 'emprestimo', tituloCurto: 'Empréstimos' },
   { id: 'reserva', tituloCurto: 'Reserva e anuais' },
+  { id: 'perfil_realidade', tituloCurto: 'Sua realidade' },
   { id: 'estilo_painel', tituloCurto: 'Seu painel' },
-  { id: 'resumo_final', tituloCurto: 'Tudo pronto' },
+  { id: 'resumo_final', tituloCurto: 'Seu diagnóstico' },
 ];
 
 const GASTOS_ANUAIS_SUGERIDOS = [
@@ -96,7 +103,7 @@ const ChoiceCard: React.FC<{
       style={{
         backgroundColor: selected ? 'var(--color-primary)' : 'transparent',
         borderColor: selected ? 'var(--color-primary)' : 'var(--color-border-strong)',
-        color: '#FFFFFF',
+        color: 'var(--color-on-primary)',
       }}
       aria-hidden="true"
     >
@@ -143,6 +150,16 @@ const FlexibleDayPicker: React.FC<{
     valor !== null && !sugestoes.includes(valor) ? String(valor) : '',
   );
 
+  useEffect(() => {
+    if (valor !== null && !sugestoes.includes(valor)) {
+      setModoOutro(true);
+      setOutroStr(String(valor));
+    }
+  }, [valor, sugestoes]);
+
+  const outroInvalido =
+    outroStr !== '' && (!Number.isInteger(Number(outroStr)) || Number(outroStr) < 1 || Number(outroStr) > 31);
+
   return (
     <div className="space-y-2">
       <div>
@@ -184,8 +201,10 @@ const FlexibleDayPicker: React.FC<{
           onClick={() => {
             setModoOutro(true);
             const parsed = Number(outroStr);
-            if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 31) {
+            if (outroStr !== '' && Number.isInteger(parsed) && parsed >= 1 && parsed <= 31) {
               onChange(parsed);
+            } else {
+              onChange(null);
             }
           }}
           className="min-h-[44px] px-2 rounded-xl text-sm font-semibold border-2 transition-colors"
@@ -200,31 +219,40 @@ const FlexibleDayPicker: React.FC<{
       </div>
 
       {modoOutro && (
-        <div className="surface-subtle p-3 flex items-center gap-3">
-          <label htmlFor={`${idPrefix}-outro`} className="text-xs font-semibold shrink-0">
-            Digite o dia (1 a 31):
-          </label>
-          <input
-            id={`${idPrefix}-outro`}
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            enterKeyHint="done"
-            autoComplete="off"
-            value={outroStr}
-            onChange={(e) => {
-              const dig = e.target.value.replace(/\D/g, '').slice(0, 2);
-              setOutroStr(dig);
-              const n = Number(dig);
-              if (dig !== '' && Number.isInteger(n) && n >= 1 && n <= 31) {
-                onChange(n);
-              } else {
-                onChange(null);
-              }
-            }}
-            placeholder="Ex.: 7"
-            className="input-field max-w-[110px] tabular-nums"
-          />
+        <div className="surface-subtle p-3 space-y-1.5">
+          <div className="flex items-center gap-3">
+            <label htmlFor={`${idPrefix}-outro`} className="text-xs font-semibold shrink-0">
+              Digite o dia (1 a 31):
+            </label>
+            <input
+              id={`${idPrefix}-outro`}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              enterKeyHint="done"
+              autoComplete="off"
+              value={outroStr}
+              aria-invalid={outroInvalido}
+              onChange={(e) => {
+                const dig = e.target.value.replace(/\D/g, '').slice(0, 2);
+                setOutroStr(dig);
+                const n = Number(dig);
+                if (dig !== '' && Number.isInteger(n) && n >= 1 && n <= 31) {
+                  onChange(n);
+                } else {
+                  onChange(null);
+                }
+              }}
+              placeholder="Ex.: 7"
+              className="input-field max-w-[110px] tabular-nums"
+              style={outroInvalido ? { borderColor: 'var(--color-danger)' } : undefined}
+            />
+          </div>
+          {outroInvalido && (
+            <p className="text-xs" style={{ color: 'var(--color-danger)' }}>
+              Informe um dia entre 1 e 31.
+            </p>
+          )}
         </div>
       )}
 
@@ -266,6 +294,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
     temaEfetivo,
     alternarTemaRapido,
     notificar,
+    privacidade,
   } = useApp();
 
   const [rascunho, setRascunho] = useState<RascunhoEntrevistaCompleta>(() =>
@@ -273,6 +302,15 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
   );
   const [indice, setIndice] = useState(0);
   const [salvando, setSalvando] = useState(false);
+  const [modalConfirmarSair, setModalConfirmarSair] = useState(false);
+  const stepperRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  useEffect(() => {
+    const el = stepperRefs.current[indice];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+    }
+  }, [indice]);
 
   // String maps for smooth BRL typing without cursor jumps
   const [contasSaldoStr, setContasSaldoStr] = useState<Record<string, string>>({
@@ -323,6 +361,25 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
   const passoAtual = PASSOS[indice] ?? PASSOS[0];
   const progressoPct = Math.round(((indice + 1) / PASSOS.length) * 100);
   const resumo = useMemo(() => resumirRascunhoEntrevista(rascunho), [rascunho]);
+  const estadoPreview = useMemo(
+    () =>
+      passoAtual.id === 'resumo_final'
+        ? construirEstadoDaEntrevistaCompleta(rascunho, {
+            preferenciasAtuais: estado.preferencias,
+          })
+        : null,
+    [passoAtual.id, rascunho, estado.preferencias],
+  );
+
+  const atualizarPerfil = (patch: Partial<RealityProfileDraft>) => {
+    setRascunho((prev) => ({
+      ...prev,
+      perfil: {
+        ...prev.perfil,
+        ...patch,
+      },
+    }));
+  };
 
   useEffect(() => {
     document.documentElement.scrollTop = 0;
@@ -477,7 +534,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
             </button>
             <button
               type="button"
-              onClick={onCancelar}
+              onClick={() => (indice > 0 ? setModalConfirmarSair(true) : onCancelar())}
               className="text-xs font-semibold px-2.5 py-2 rounded-lg min-h-[40px]"
               style={{ color: 'var(--color-text-secondary)' }}
             >
@@ -503,6 +560,61 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
             }}
           />
         </div>
+
+        {/* Desktop Visual Stepper Trail (justify-start prevents left-edge clipping when overflowing!) */}
+        <nav
+          aria-label="Etapas da entrevista completa"
+          className="hidden md:flex items-center justify-start gap-1.5 max-w-4xl mx-auto px-4 py-2 overflow-x-auto no-scrollbar"
+        >
+          {PASSOS.map((st, idx) => {
+            const ativo = idx === indice;
+            const concluido = idx < indice;
+            return (
+              <button
+                key={st.id}
+                ref={(el) => {
+                  stepperRefs.current[idx] = el;
+                }}
+                type="button"
+                aria-current={ativo ? 'step' : undefined}
+                onClick={() => idx <= indice && setIndice(idx)}
+                disabled={idx > indice}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors shrink-0 disabled:opacity-55"
+                style={{
+                  backgroundColor: ativo
+                    ? 'var(--color-primary-subtle)'
+                    : concluido
+                      ? 'var(--color-success-bg)'
+                      : 'transparent',
+                  color: ativo
+                    ? 'var(--color-primary)'
+                    : concluido
+                      ? 'var(--color-success)'
+                      : 'var(--color-text-muted)',
+                }}
+              >
+                <span
+                  className="w-4 h-4 rounded-full text-[10px] inline-flex items-center justify-center font-bold"
+                  style={{
+                    backgroundColor: ativo
+                      ? 'var(--color-primary)'
+                      : concluido
+                        ? 'var(--color-success)'
+                        : 'var(--color-surface-muted)',
+                    color: ativo
+                      ? 'var(--color-on-primary)'
+                      : concluido
+                        ? 'var(--color-on-success)'
+                        : 'var(--color-text-muted)',
+                  }}
+                >
+                  {concluido ? '✓' : idx + 1}
+                </span>
+                <span>{st.tituloCurto}</span>
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
       {/* Main Content */}
@@ -666,13 +778,22 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                           type="button"
                           role="radio"
                           aria-checked={ativo}
-                          onClick={() =>
-                            atualizarConta(conta.id, {
-                              situacaoSaldo: opt.id,
-                              valorSaldoAbsolutoCentavos:
-                                opt.id === 'zerado' ? 0 : conta.valorSaldoAbsolutoCentavos,
-                            })
-                          }
+                          onClick={() => {
+                            if (opt.id === 'zerado') {
+                              setContasSaldoStr((prev) => ({ ...prev, [conta.id]: '' }));
+                              atualizarConta(conta.id, {
+                                situacaoSaldo: opt.id,
+                                valorSaldoAbsolutoCentavos: 0,
+                              });
+                            } else {
+                              const parsed = parseBRLParaCentavos(contasSaldoStr[conta.id] ?? '');
+                              atualizarConta(conta.id, {
+                                situacaoSaldo: opt.id,
+                                valorSaldoAbsolutoCentavos:
+                                  parsed !== null ? Math.abs(parsed) : conta.valorSaldoAbsolutoCentavos,
+                              });
+                            }
+                          }}
                           className="p-3 rounded-xl text-left border-2 transition-colors min-h-[60px]"
                           style={{
                             backgroundColor: ativo
@@ -751,7 +872,9 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                           value={contasEncStr[conta.id] ?? ''}
                           onChange={(raw, c) => {
                             setContasEncStr((prev) => ({ ...prev, [conta.id]: raw }));
-                            atualizarConta(conta.id, { encargosValorCentavos: c ?? 0 });
+                            atualizarConta(conta.id, {
+                              encargosValorCentavos: raw.trim() === '' ? null : c,
+                            });
                           }}
                           placeholder="Ex.: 95,00"
                         />
@@ -799,26 +922,59 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
             <div className="space-y-2.5" role="radiogroup" aria-label="Tipo de renda principal">
               <ChoiceCard
                 selected={rascunho.tipoRenda === 'fixa'}
-                onClick={() => setRascunho((p) => ({ ...p, tipoRenda: 'fixa' }))}
+                onClick={() => {
+                  const parsed = parseBRLParaCentavos(salarioStr);
+                  setRascunho((p) => ({
+                    ...p,
+                    tipoRenda: 'fixa',
+                    salarioLiquidoCentavos:
+                      parsed !== null && parsed > 0 ? parsed : p.salarioLiquidoCentavos,
+                    perfil: {
+                      ...p.perfil,
+                      estabilidadeRenda:
+                        p.perfil.estabilidadeRenda === 'mista' ||
+                        p.perfil.estabilidadeRenda === 'negocio_proprio'
+                          ? p.perfil.estabilidadeRenda
+                          : 'estavel',
+                    },
+                  }));
+                }}
                 title="Recebo salário ou renda fixa todo mês"
                 description="CLT, servidor público, aposentadoria, pró-labore ou valor previsível."
               />
               <ChoiceCard
                 selected={rascunho.tipoRenda === 'variavel'}
-                onClick={() => setRascunho((p) => ({ ...p, tipoRenda: 'variavel' }))}
+                onClick={() => {
+                  const parsed = parseBRLParaCentavos(salarioStr);
+                  setRascunho((p) => ({
+                    ...p,
+                    tipoRenda: 'variavel',
+                    salarioLiquidoCentavos:
+                      parsed !== null && parsed > 0 ? parsed : p.salarioLiquidoCentavos,
+                    perfil: {
+                      ...p.perfil,
+                      estabilidadeRenda:
+                        p.perfil.estabilidadeRenda === 'negocio_proprio' ||
+                        p.perfil.estabilidadeRenda === 'mista'
+                          ? p.perfil.estabilidadeRenda
+                          : 'variavel',
+                    },
+                  }));
+                }}
                 title="Renda variável / autônomo"
                 description="O valor muda de um mês para o outro — vou usar uma média conservadora."
               />
               <ChoiceCard
                 selected={rascunho.tipoRenda === 'nenhuma'}
-                onClick={() =>
+                onClick={() => {
+                  setSalarioStr('');
                   setRascunho((p) => ({
                     ...p,
                     tipoRenda: 'nenhuma',
                     salarioLiquidoCentavos: 0,
                     diaCreditoSalario: null,
-                  }))
-                }
+                  }));
+                }}
                 title="Sem renda fixa no momento"
                 description="Quero organizar meu saldo atual, contas e gastos primeiro."
               />
@@ -1005,12 +1161,21 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                   Total mensal fora dos cartões
                 </p>
                 <p className="font-display font-bold text-xl tabular-nums">
-                  <MoneyText value={resumo.gastosForaCartoesMensaisCentavos} />
+                  <MoneyText
+                    value={
+                      rascunho.modoGastosRapido
+                        ? Math.max(0, rascunho.totalGastosRapidoCentavos)
+                        : rascunho.categorias
+                            .filter((c) => c.ativa)
+                            .reduce((acc, c) => acc + Math.max(0, c.valorMensalCentavos), 0)
+                    }
+                  />
                 </p>
               </div>
               <div className="flex gap-1.5">
                 <button
                   type="button"
+                  aria-pressed={!rascunho.modoGastosRapido}
                   onClick={() => setRascunho((p) => ({ ...p, modoGastosRapido: false }))}
                   className="btn-base btn-sm"
                   style={{
@@ -1024,6 +1189,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                 </button>
                 <button
                   type="button"
+                  aria-pressed={rascunho.modoGastosRapido}
                   onClick={() => setRascunho((p) => ({ ...p, modoGastosRapido: true }))}
                   className="btn-base btn-sm"
                   style={{
@@ -1443,8 +1609,10 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                                   style={{ backgroundColor: 'var(--color-surface)' }}
                                 >
                                   <span className="truncate font-medium">{a.nome}</span>
-                                  <div className="flex items-center gap-2 shrink-0">
-                                    <strong className="tabular-nums">{formatBRL(a.valorCentavos)}</strong>
+                                  <div className="flex items-center gap-1 shrink-0">
+                                    <strong className="tabular-nums">
+                                      {formatBRL(a.valorCentavos, { privacidade })}
+                                    </strong>
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1453,6 +1621,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                                         })
                                       }
                                       aria-label={`Remover assinatura ${a.nome}`}
+                                      className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg"
                                       style={{ color: 'var(--color-danger)' }}
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
@@ -1535,6 +1704,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                                         <button
                                           key={op.id}
                                           type="button"
+                                          aria-pressed={card.coberturaAssinaturas === op.id}
                                           onClick={() =>
                                             atualizarCartao(card.id, {
                                               coberturaAssinaturas: op.id,
@@ -1576,9 +1746,9 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                                       : 'qtd. a conferir'}
                                     )
                                   </span>
-                                  <div className="flex items-center gap-2 shrink-0">
+                                  <div className="flex items-center gap-1 shrink-0">
                                     <strong className="tabular-nums">
-                                      {formatBRL(p.valorParcelaCentavos)}/mês
+                                      {formatBRL(p.valorParcelaCentavos, { privacidade })}/mês
                                     </strong>
                                     <button
                                       type="button"
@@ -1590,6 +1760,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                                         })
                                       }
                                       aria-label={`Remover parcelamento ${p.estabelecimento}`}
+                                      className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg"
                                       style={{ color: 'var(--color-danger)' }}
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
@@ -1958,13 +2129,11 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                           value={empJurosStr}
                           onChange={(e) => {
                             setEmpJurosStr(e.target.value);
-                            const n = Number(e.target.value.replace(',', '.'));
+                            const n = parsePercentualBR(e.target.value);
                             setRascunho((p) => ({
                               ...p,
                               emprestimoJurosMensaisBp:
-                                e.target.value.trim() && Number.isFinite(n) && n >= 0
-                                  ? Math.round(n * 100)
-                                  : null,
+                                n !== null && n >= 0 ? Math.min(10000, Math.round(n * 100)) : null,
                             }));
                           }}
                           placeholder="Ex.: 1,80"
@@ -1982,13 +2151,11 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                           value={empCetStr}
                           onChange={(e) => {
                             setEmpCetStr(e.target.value);
-                            const n = Number(e.target.value.replace(',', '.'));
+                            const n = parsePercentualBR(e.target.value);
                             setRascunho((p) => ({
                               ...p,
                               emprestimoCetAnualBp:
-                                e.target.value.trim() && Number.isFinite(n) && n >= 0
-                                  ? Math.round(n * 100)
-                                  : null,
+                                n !== null && n >= 0 ? Math.min(1000000, Math.round(n * 100)) : null,
                             }));
                           }}
                           placeholder="Ex.: 24,00"
@@ -2032,19 +2199,28 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" role="radiogroup" aria-label="Reserva separada">
                 <ChoiceCard
                   selected={!rascunho.temReservaSeparada}
-                  onClick={() =>
+                  onClick={() => {
+                    setReservaStr('');
                     setRascunho((p) => ({
                       ...p,
                       temReservaSeparada: false,
                       valorReservaSeparadaCentavos: 0,
-                    }))
-                  }
+                    }));
+                  }}
                   title="Ainda não tenho reserva (R$ 0)"
                   description="Quero começar a montar minha reserva aos poucos."
                 />
                 <ChoiceCard
                   selected={rascunho.temReservaSeparada}
-                  onClick={() => setRascunho((p) => ({ ...p, temReservaSeparada: true }))}
+                  onClick={() => {
+                    const parsed = parseBRLParaCentavos(reservaStr);
+                    setRascunho((p) => ({
+                      ...p,
+                      temReservaSeparada: true,
+                      valorReservaSeparadaCentavos:
+                        parsed !== null && parsed > 0 ? parsed : p.valorReservaSeparadaCentavos,
+                    }));
+                  }}
                   title="Sim, já tenho valor guardado"
                   description="Poupança, CDB, caixinha ou Tesouro Selic."
                 />
@@ -2077,6 +2253,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                         <button
                           key={liq.id}
                           type="button"
+                          aria-pressed={rascunho.liquidezReserva === liq.id}
                           onClick={() =>
                             setRascunho((p) => ({
                               ...p,
@@ -2118,8 +2295,10 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                     <button
                       key={opt.id}
                       type="button"
+                      aria-pressed={metaReservaModo === opt.id}
                       onClick={() => {
                         setMetaReservaModo(opt.id);
+                        const parsedOutro = parseBRLParaCentavos(metaReservaStr);
                         setRascunho((p) => ({
                           ...p,
                           metaInicialReservaCentavos:
@@ -2129,7 +2308,9 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                                 ? 300000
                                 : opt.id === 'auto'
                                   ? null
-                                  : p.metaInicialReservaCentavos,
+                                  : parsedOutro !== null && parsedOutro > 0
+                                    ? parsedOutro
+                                    : p.metaInicialReservaCentavos,
                         }));
                       }}
                       className="min-h-[40px] px-2 rounded-xl text-xs font-semibold border"
@@ -2304,8 +2485,10 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                       className="surface-subtle px-3 py-2 flex items-center justify-between gap-2 text-xs"
                     >
                       <span>
-                        <strong>{pr.nome}</strong> • {formatBRL(pr.custoEsperadoCentavos)}
-                        {pr.dataVencimento ? ` • Vence ${pr.dataVencimento}` : ' • Data a informar'}
+                        <strong>{pr.nome}</strong> • {formatBRL(pr.custoEsperadoCentavos, { privacidade })}
+                        {pr.dataVencimento
+                          ? ` • Vence ${formatarDataBR(pr.dataVencimento)}`
+                          : ' • Data a informar'}
                       </span>
                       <button
                         type="button"
@@ -2316,6 +2499,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                           }))
                         }
                         aria-label={`Remover ${pr.nome}`}
+                        className="min-w-[36px] min-h-[36px] inline-flex items-center justify-center rounded-lg shrink-0"
                         style={{ color: 'var(--color-danger)' }}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -2328,7 +2512,16 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
           </div>
         )}
 
-        {/* ================= STEP 8: ESTILO DO PAINEL ================= */}
+        {/* ================= STEP 8: REALIDADE, HÁBITOS E OBJETIVOS ================= */}
+        {passoAtual.id === 'perfil_realidade' && (
+          <RealityProfileStep
+            value={rascunho.perfil}
+            onChange={atualizarPerfil}
+            mostrarEstabilidade={true}
+          />
+        )}
+
+        {/* ================= STEP 9: ESTILO DO PAINEL ================= */}
         {passoAtual.id === 'estilo_painel' && (
           <div className="space-y-5">
             <div className="space-y-2">
@@ -2390,7 +2583,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
           </div>
         )}
 
-        {/* ================= STEP 9: RESUMO FINAL ================= */}
+        {/* ================= STEP 10: DIAGNÓSTICO E RESUMO FINAL ================= */}
         {passoAtual.id === 'resumo_final' && (
           <div className="space-y-5">
             <div className="space-y-2">
@@ -2407,25 +2600,21 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                 Tudo pronto! Montamos o seu painel.
               </h1>
               <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-                Confira abaixo o resumo do que você informou. Você poderá editar, adicionar ou
-                excluir qualquer valor depois com liberdade total.
+                Interpretamos a sua realidade financeira com base nas suas respostas. Veja abaixo
+                seu diagnóstico imediato, o método recomendado e os primeiros passos para melhorar.
               </p>
             </div>
 
-            <Card padding="md" className="grid grid-cols-2 gap-3">
-              <div className="surface-subtle p-3">
-                <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                  Saldo real em conta
-                </p>
-                <p className="font-display font-bold text-lg mt-0.5 tabular-nums">
-                  <MoneyText value={resumo.saldoOperacionalTotalCentavos} colorize />
-                </p>
-              </div>
+            {estadoPreview && (
+              <InterviewDiagnosisSummary estado={estadoPreview} privacidade={privacidade} />
+            )}
+
+            <Card padding="md" className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               <div className="surface-subtle p-3">
                 <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
                   Renda mensal informada
                 </p>
-                <p className="font-display font-bold text-lg mt-0.5 tabular-nums">
+                <p className="font-display font-bold text-base mt-0.5 tabular-nums">
                   <MoneyText value={resumo.rendaMensalTotalCentavos} />
                 </p>
               </div>
@@ -2433,20 +2622,17 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                 <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
                   Gastos fora dos cartões
                 </p>
-                <p className="font-display font-bold text-lg mt-0.5 tabular-nums">
+                <p className="font-display font-bold text-base mt-0.5 tabular-nums">
                   <MoneyText value={resumo.gastosForaCartoesMensaisCentavos} />
                 </p>
               </div>
-              <div className="surface-subtle p-3">
+              <div className="surface-subtle p-3 col-span-2 sm:col-span-1">
                 <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                  Cartões, reserva e dívidas
+                  Cartões e empréstimo
                 </p>
-                <p className="font-display font-bold text-sm mt-1">
+                <p className="font-display font-bold text-sm mt-0.5">
                   {resumo.quantidadeCartoes} cartão(ões) •{' '}
                   {resumo.temEmprestimo ? '1 empréstimo' : 'Sem empréstimo'}
-                </p>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
-                  Reserva: {formatBRL(resumo.reservaSeparadaCentavos)}
                 </p>
               </div>
             </Card>
@@ -2508,6 +2694,39 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
           </button>
         </div>
       </footer>
+
+      <Modal
+        open={modalConfirmarSair}
+        onClose={() => setModalConfirmarSair(false)}
+        title="Sair da entrevista agora?"
+        subtitle="As respostas desta entrevista ainda não foram salvas no painel."
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+            Se você sair agora, os dados preenchidos até o passo {indice + 1} serão descartados.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setModalConfirmarSair(false)}
+              className="btn-base btn-secondary"
+            >
+              Continuar entrevista
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setModalConfirmarSair(false);
+                onCancelar();
+              }}
+              className="btn-base btn-danger"
+            >
+              Sair e descartar
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 };

@@ -28,7 +28,7 @@ import { useApp } from '../state/AppContext';
 import { exportarMovimentosCSV, gerarICSRevisaoSemanal } from '../domain/actions';
 import { obterParametrosAlertas } from '../domain/alerts';
 import { solicitarPersistenciaArmazenamento } from '../storage/db';
-import { formatarDataBR, hojeSaoPaulo } from '../domain/date';
+import { formatarDataBR, hojeSaoPaulo, isoParaDataCivilSaoPaulo } from '../domain/date';
 import { centavosParaInput, parseBRLParaCentavos } from '../domain/money';
 import { AlertBanner, Badge, Card, Modal } from '../components/ui/Primitives';
 import type { TemaPreferido } from '../domain/types';
@@ -43,6 +43,7 @@ export const ConfiguracoesPage: React.FC = () => {
     exportarBackupJSON,
     salvarNoArquivoLocal,
     arquivoVinculadoNome,
+    desvincularArquivoLocal,
     suportaSalvarDiretoArquivo,
     alternarNotificacoesNavegador,
     setModalImportacaoAberto,
@@ -215,24 +216,36 @@ export const ConfiguracoesPage: React.FC = () => {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
+            disabled={estado.modoDemo}
             onClick={() => void salvarNoArquivoLocal(false)}
             className="btn-base btn-primary"
           >
             <Save className="w-4 h-4" />
-            {arquivoVinculadoNome
-              ? `Salvar em ${arquivoVinculadoNome}`
-              : suportaSalvarDiretoArquivo
-                ? 'Salvar arquivo agora (OneDrive / PC)'
-                : 'Baixar arquivo atualizado (.json)'}
+            {estado.modoDemo
+              ? 'Indisponível na demonstração'
+              : arquivoVinculadoNome
+                ? `Salvar em ${arquivoVinculadoNome}`
+                : suportaSalvarDiretoArquivo
+                  ? 'Salvar arquivo agora (OneDrive / PC)'
+                  : 'Baixar arquivo atualizado (.json)'}
           </button>
-          {arquivoVinculadoNome && suportaSalvarDiretoArquivo && (
-            <button
-              type="button"
-              onClick={() => void salvarNoArquivoLocal(true)}
-              className="btn-base btn-secondary"
-            >
-              Escolher outro arquivo
-            </button>
+          {!estado.modoDemo && arquivoVinculadoNome && suportaSalvarDiretoArquivo && (
+            <>
+              <button
+                type="button"
+                onClick={() => void salvarNoArquivoLocal(true)}
+                className="btn-base btn-secondary"
+              >
+                Escolher outro arquivo
+              </button>
+              <button
+                type="button"
+                onClick={desvincularArquivoLocal}
+                className="btn-base btn-ghost"
+              >
+                Desvincular arquivo
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -280,7 +293,7 @@ export const ConfiguracoesPage: React.FC = () => {
                   Último backup registrado:{' '}
                   <strong>
                     {estado.ultimoBackupEm
-                      ? formatarDataBR(estado.ultimoBackupEm.slice(0, 10))
+                      ? formatarDataBR(isoParaDataCivilSaoPaulo(estado.ultimoBackupEm))
                       : 'Nenhum backup realizado ainda'}
                   </strong>
                 </p>
@@ -544,7 +557,7 @@ export const ConfiguracoesPage: React.FC = () => {
                 onSubmit={async (e) => {
                   e.preventDefault();
                   const piso = parseBRLParaCentavos(pPisoHora) ?? paramsAtuais.pisoHoraRendaExtraCentavos;
-                  await atualizarEstado(
+                  const ok = await atualizarEstado(
                     (atual) => ({
                       ...atual,
                       planejamento: {
@@ -561,7 +574,7 @@ export const ConfiguracoesPage: React.FC = () => {
                     }),
                     { toast: { tipo: 'sucesso', titulo: 'Parâmetros dos alertas salvos' } },
                   );
-                  setMostrarParams(false);
+                  if (ok) setMostrarParams(false);
                 }}
                 className="space-y-3 pt-2 border-t"
                 style={{ borderColor: 'var(--color-border)' }}
@@ -708,23 +721,38 @@ export const ConfiguracoesPage: React.FC = () => {
           >
             <div>
               <p className="font-semibold text-sm" style={{ color: 'var(--color-danger)' }}>
-                Apagar base local deste aparelho
+                {estado.modoDemo
+                  ? 'Limpar e sair da demonstração'
+                  : 'Apagar base local deste aparelho'}
               </p>
               <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
-                Remove {estado.movimentos.length} movimentações, {estado.cartoes.length} cartões e configurações locais.
+                {estado.modoDemo
+                  ? 'A demonstração é isolada: seus dados pessoais reais permanecem intactos.'
+                  : `Remove ${estado.movimentos.length} movimentações, ${estado.cartoes.length} cartões e configurações locais.`}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setConfirmacaoTexto('');
-                setModalApagar(true);
-              }}
-              className="btn-base btn-sm btn-danger"
-            >
-              <Trash2 className="w-4 h-4" />
-              Apagar dados
-            </button>
+            {estado.modoDemo ? (
+              <button
+                type="button"
+                onClick={() => void sairModoDemo()}
+                className="btn-base btn-sm btn-secondary"
+              >
+                <FlaskConical className="w-4 h-4" />
+                Limpar demonstração
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmacaoTexto('');
+                  setModalApagar(true);
+                }}
+                className="btn-base btn-sm btn-danger"
+              >
+                <Trash2 className="w-4 h-4" />
+                Apagar dados
+              </button>
+            )}
           </div>
         </Card>
       </div>

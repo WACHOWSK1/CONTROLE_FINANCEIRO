@@ -76,6 +76,9 @@ interface AppContextValue {
   estado: EstadoApp;
   rota: RotaApp;
   setRota: (rota: RotaApp) => void;
+  subAbaAlvo: string | null;
+  navegarPara: (rota: RotaApp, subAba?: string) => void;
+  consumirSubAbaAlvo: () => string | null;
   competenciaSelecionada: Competencia;
   setCompetenciaSelecionada: (comp: Competencia) => void;
   buscaGlobal: string;
@@ -119,6 +122,7 @@ interface AppContextValue {
   restaurarBackup: (estadoRestaurado: EstadoApp) => Promise<boolean>;
   registrarBackupRealizado: () => Promise<void>;
   exportarBackupJSON: () => void;
+  exportarBackupPessoalAtual: () => Promise<boolean>;
   salvarNoArquivoLocal: (escolherNovo?: boolean) => Promise<boolean>;
   arquivoVinculadoNome: string | null;
   suportaSalvarDiretoArquivo: boolean;
@@ -194,6 +198,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [rota, setRota] = useState<RotaApp>('hoje');
+  const [subAbaAlvo, setSubAbaAlvo] = useState<string | null>(null);
+  const subAbaAlvoRef = useRef<string | null>(null);
+  const navegarPara = useCallback((proximaRota: RotaApp, subAba?: string) => {
+    const alvo = subAba ?? null;
+    subAbaAlvoRef.current = alvo;
+    setSubAbaAlvo(alvo);
+    setRota(proximaRota);
+  }, []);
+  const consumirSubAbaAlvo = useCallback(() => {
+    const atual = subAbaAlvoRef.current;
+    subAbaAlvoRef.current = null;
+    setSubAbaAlvo(null);
+    return atual;
+  }, []);
   const [competenciaSelecionada, setCompetenciaSelecionada] = useState<Competencia>(() =>
     extrairCompetencia(estado.dataReferenciaHoje),
   );
@@ -226,12 +244,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const estadoRef = useRef<EstadoApp>(estado);
   estadoRef.current = estado;
   const writeQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const sessaoIdRef = useRef<number>(0);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
   const fileHandleRef = useRef<FileSystemFileHandleLike | null>(null);
   const notificandoChavesRef = useRef<Set<string>>(new Set());
   const [arquivoVinculadoNome, setArquivoVinculadoNome] = useState<string | null>(null);
   const suportaSalvarDiretoArquivo =
     typeof window !== 'undefined' &&
     typeof (window as WindowWithFS).showSaveFilePicker === 'function';
+
+  const enfileirarOperacao = useCallback(<T,>(fn: () => Promise<T>): Promise<T> => {
+    const tarefa = writeQueueRef.current.then(fn, fn);
+    writeQueueRef.current = tarefa.catch(() => undefined);
+    return tarefa;
+  }, []);
+
+  const resetarEstadosTransitorios = useCallback(() => {
+    undoStackRef.current = [];
+    setTemDesfazer(false);
+    notificandoChavesRef.current.clear();
+    fileHandleRef.current = null;
+    setArquivoVinculadoNome(null);
+    setBuscaGlobal('');
+    setErroEspacoDisco(null);
+    setModalRegistroAberto(false);
+    setModalRevisaoAberto(false);
+  }, []);
 
   // Platform detection (Android vs iOS vs Desktop)
   const plataforma = useMemo<InfoPlataforma>(() => detectarPlataforma(), []);
@@ -259,13 +297,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const notificar = useCallback((toast: Omit<ToastMensagem, 'id'>) => {
     const id = `toast-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     setToasts((prev) => [...prev.slice(-2), { ...toast, id }]);
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      toastTimersRef.current.delete(id);
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, toast.podeDesfazer ? 7000 : 4200);
+    toastTimersRef.current.set(id, timer);
   }, []);
 
   const dispensarToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
     setToasts((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+      timers.clear();
+    };
   }, []);
 
   const atualizarInfoArmazenamento = useCallback(async () => {
@@ -312,20 +365,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Cross-tab BroadcastChannel synchronization
   useEffect(() => {
-    return escutarSincronizacaoAbas(async (ev) => {
-      if (ev.modoDemo !== estado.modoDemo) return;
+    let ativo = true;
+    const cancelar = escutarSincronizacaoAbas(async (ev) => {
+      if (!ativo || ev.modoDemo !== estadoRef.current.modoDemo) return;
       if (ev.revisaoLocal === -1) {
-        const vazio = criarEstadoVazio(estado.modoDemo);
+        const vazio = criarEstadoVazio(estadoRef.current.modoDemo);
+        vazio.preferencias.tema = estadoRef.current.preferencias.tema;
+        vazio.preferencias.modoPrivacidade = estadoRef.current.preferencias.modoPrivacidade;
+        sessaoIdRef.current += 1;
         revisaoDiscoRef.current = 0;
         estadoRef.current = vazio;
+        resetarEstadosTransitorios();
         setEstado(vazio);
+        setCompetenciaSelecionada(extrairCompetencia(vazio.dataReferenciaHoje));
         return;
       }
-      if (ev.revisaoLocal > revisaoDiscoRef.current) {
-        const atualizado = await carregarEstado(estado.modoDemo);
+      if (ev.forcarRecarga || ev.revisaoLocal > revisaoDiscoRef.current) {
+        const modoAtual = estadoRef.current.modoDemo;
+        const atualizado = await carregarEstado(modoAtual);
+        if (!ativo || estadoRef.current.modoDemo !== modoAtual) return;
         if (atualizado) {
           revisaoDiscoRef.current = atualizado.revisaoLocal;
           estadoRef.current = atualizado;
+          undoStackRef.current = [];
+          setTemDesfazer(false);
           setEstado(atualizado);
           notificar({
             tipo: 'info',
@@ -335,7 +398,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     });
-  }, [estado.modoDemo, notificar]);
+    return () => {
+      ativo = false;
+      cancelar();
+    };
+  }, [estado.modoDemo, notificar, resetarEstadosTransitorios]);
 
   // Online / Offline listeners
   useEffect(() => {
@@ -432,7 +499,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     document.documentElement.dataset.theme = temaEfetivo === 'escuro' ? 'dark' : 'light';
     document.documentElement.dataset.platform = plataforma.so;
     document.documentElement.dataset.standalone = appInstaladoStandalone ? '1' : '0';
-    const corTema = temaEfetivo === 'escuro' ? '#0B1220' : '#14283F';
+    const corTema = temaEfetivo === 'escuro' ? '#0A1320' : '#0E2235';
     document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
       meta.setAttribute('content', corTema);
     });
@@ -443,14 +510,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       mutador: (atual: EstadoApp) => EstadoApp,
       opcoes?: { toast?: Omit<ToastMensagem, 'id'>; permitirDesfazer?: boolean },
     ): Promise<boolean> => {
-      // Serialize writes through a promise chain using estadoRef to prevent rapid-click stale closures
-      const tarefa = writeQueueRef.current.then(async (): Promise<boolean> => {
+      const sessaoOrigem = sessaoIdRef.current;
+      const modoOrigem = estadoRef.current.modoDemo;
+
+      // Serialize writes through a single queue using estadoRef & session guard (prevents demo/real leaks)
+      return enfileirarOperacao(async (): Promise<boolean> => {
+        if (sessaoIdRef.current !== sessaoOrigem || estadoRef.current.modoDemo !== modoOrigem) {
+          return false;
+        }
         const anterior = estadoRef.current;
         const proximo = mutador(anterior);
         if (proximo === anterior) return true;
 
         const comRevisao: EstadoApp = {
           ...proximo,
+          modoDemo: modoOrigem,
           revisaoLocal: Math.max(anterior.revisaoLocal + 1, proximo.revisaoLocal),
           atualizadoEm: new Date().toISOString(),
         };
@@ -459,6 +533,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           modoDemo: comRevisao.modoDemo,
           revisaoEsperadaNoDisco: revisaoDiscoRef.current,
         });
+
+        if (sessaoIdRef.current !== sessaoOrigem || estadoRef.current.modoDemo !== modoOrigem) {
+          return false;
+        }
 
         if (!res.ok) {
           if (res.motivo === 'sem_espaco') {
@@ -472,9 +550,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
           if (res.motivo === 'conflito_concorrencia') {
             const recente = await carregarEstado(comRevisao.modoDemo);
-            if (recente) {
+            if (recente && sessaoIdRef.current === sessaoOrigem) {
               revisaoDiscoRef.current = recente.revisaoLocal;
               estadoRef.current = recente;
+              undoStackRef.current = [];
+              setTemDesfazer(false);
               setEstado(recente);
             }
             notificar({
@@ -504,12 +584,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         }
         return true;
-      });
-
-      writeQueueRef.current = tarefa.catch(() => false);
-      return tarefa;
+      }).catch(() => false);
     },
-    [notificar, plataforma],
+    [enfileirarOperacao, notificar, plataforma],
   );
 
   // Post-save neutral urgent browser notification & automatic alert closure (Alertas v1.0)
@@ -568,7 +645,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         notificadoEm: agoraIso,
       });
     }).then((gravadoComSucesso) => {
-      if (gravadoComSucesso && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      if (!gravadoComSucesso) {
+        notificandoChavesRef.current.delete(urgente.chave);
+        return;
+      }
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
         try {
           new Notification('Prumo', {
             body: 'Você tem uma revisão financeira pendente',
@@ -590,11 +671,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ]);
 
   const desfazerUltimaAcao = useCallback(async () => {
-    const ultimo = undoStackRef.current.pop();
-    setTemDesfazer(undoStackRef.current.length > 0);
-    if (!ultimo) return;
+    const sessaoOrigem = sessaoIdRef.current;
+    await enfileirarOperacao(async () => {
+      if (sessaoIdRef.current !== sessaoOrigem) return;
+      const ultimo = undoStackRef.current[undoStackRef.current.length - 1];
+      if (!ultimo) return;
 
-    await writeQueueRef.current.then(async () => {
       const restaurado: EstadoApp = {
         ...ultimo,
         revisaoLocal: Math.max(estadoRef.current.revisaoLocal, revisaoDiscoRef.current) + 1,
@@ -604,7 +686,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         modoDemo: restaurado.modoDemo,
         forcarSobrescrita: true,
       });
-      if (res.ok) {
+      if (res.ok && sessaoIdRef.current === sessaoOrigem) {
+        undoStackRef.current.pop();
+        setTemDesfazer(undoStackRef.current.length > 0);
         revisaoDiscoRef.current = restaurado.revisaoLocal;
         estadoRef.current = restaurado;
         setEstado(restaurado);
@@ -613,9 +697,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           titulo: 'Alteração desfeita',
           descricao: 'O estado anterior foi restaurado com segurança.',
         });
+      } else if (!res.ok) {
+        notificar({
+          tipo: 'erro',
+          titulo: 'Não foi possível desfazer',
+          descricao: res.mensagem,
+        });
       }
     });
-  }, [notificar]);
+  }, [enfileirarOperacao, notificar]);
 
   const setTema = useCallback(
     (tema: TemaPreferido) => {
@@ -625,15 +715,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // ignore
       }
       if (estadoRef.current.inicializado) {
+        const anterior = estadoRef.current;
         const otimista: EstadoApp = {
-          ...estadoRef.current,
-          preferencias: { ...estadoRef.current.preferencias, tema },
+          ...anterior,
+          preferencias: { ...anterior.preferencias, tema },
         };
         setEstado(otimista);
         void atualizarEstado((e) => ({
           ...e,
           preferencias: { ...e.preferencias, tema },
-        }));
+        })).then((ok) => {
+          if (!ok) setEstado(estadoRef.current);
+        });
       } else {
         setEstado((e) => {
           const next = { ...e, preferencias: { ...e.preferencias, tema } };
@@ -662,11 +755,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ...estadoRef.current,
         preferencias: { ...estadoRef.current.preferencias, modoPrivacidade: novoValor },
       };
+      // Sync ref preference field immediately so rapid clicks toggle reliably, while revisaoLocal waits for queue
+      estadoRef.current = otimista;
       setEstado(otimista);
       void atualizarEstado((e) => ({
         ...e,
         preferencias: { ...e.preferencias, modoPrivacidade: novoValor },
-      }));
+      })).then((ok) => {
+        if (!ok) setEstado(estadoRef.current);
+      });
     } else {
       setEstado((e) => {
         const next = { ...e, preferencias: { ...e.preferencias, modoPrivacidade: novoValor } };
@@ -677,27 +774,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [atualizarEstado]);
 
   const alternarModoRecuperacao = useCallback(() => {
-    void atualizarEstado(
-      (e) => ({
+    let proximoAtivo = !estadoRef.current.planejamento.modoRecuperacaoAtivo;
+    void atualizarEstado((e) => {
+      proximoAtivo = !e.planejamento.modoRecuperacaoAtivo;
+      return {
         ...e,
         planejamento: {
           ...e.planejamento,
-          modoRecuperacaoAtivo: !e.planejamento.modoRecuperacaoAtivo,
+          modoRecuperacaoAtivo: proximoAtivo,
         },
-      }),
-      {
-        toast: {
+      };
+    }).then((ok) => {
+      if (ok) {
+        notificar({
           tipo: 'info',
-          titulo: estado.planejamento.modoRecuperacaoAtivo
-            ? 'Painel Completo ativado'
-            : 'Modo Assistente ativado',
-          descricao: estado.planejamento.modoRecuperacaoAtivo
-            ? 'Exibindo todos os gráficos e detalhamentos técnicos.'
-            : 'Linguagem simples dizendo o que fazer, o que evitar e como ficam os próximos meses.',
-        },
-      },
-    );
-  }, [estado.planejamento.modoRecuperacaoAtivo, atualizarEstado]);
+          titulo: proximoAtivo ? 'Modo Assistente ativado' : 'Painel Completo ativado',
+          descricao: proximoAtivo
+            ? 'Linguagem simples dizendo o que fazer, o que evitar e como ficam os próximos meses.'
+            : 'Exibindo todos os gráficos e detalhamentos técnicos.',
+        });
+      }
+    });
+  }, [atualizarEstado, notificar]);
 
   const abrirEntrevistaGuiada = useCallback(async () => {
     await atualizarEstado((e) => ({
@@ -715,56 +813,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [atualizarEstado]);
 
   const entrarModoDemo = useCallback(async () => {
-    const { estado: estadoDemo } = aplicarImportacaoInicial(
-      criarEstadoVazio(true),
-      PLANO_DEMONSTRACAO_FICTICIO,
-      { modoDemo: true },
-    );
-    estadoDemo.preferencias.tema = estado.preferencias.tema;
-    estadoDemo.preferencias.modoPrivacidade = estado.preferencias.modoPrivacidade;
+    await enfileirarOperacao(async () => {
+      const { estado: estadoDemo } = aplicarImportacaoInicial(
+        criarEstadoVazio(true),
+        PLANO_DEMONSTRACAO_FICTICIO,
+        { modoDemo: true },
+      );
+      estadoDemo.preferencias.tema = estadoRef.current.preferencias.tema;
+      estadoDemo.preferencias.modoPrivacidade = estadoRef.current.preferencias.modoPrivacidade;
 
-    await salvarEstado(estadoDemo, { modoDemo: true, forcarSobrescrita: true });
-    revisaoDiscoRef.current = estadoDemo.revisaoLocal;
-    estadoRef.current = estadoDemo;
-    undoStackRef.current = [];
-    setTemDesfazer(false);
-    setEstado(estadoDemo);
-    setCompetenciaSelecionada(estadoDemo.folha?.primeiroMesFinanciado ?? '2031-01');
-    setRota('hoje');
-    notificar({
-      tipo: 'info',
-      titulo: 'Modo Demonstração aberto',
-      descricao: 'Área isolada com dados fictícios. Seus dados pessoais não são afetados.',
+      const res = await salvarEstado(estadoDemo, { modoDemo: true, forcarSobrescrita: true });
+      if (!res.ok) {
+        notificar({
+          tipo: 'erro',
+          titulo: 'Erro ao abrir demonstração',
+          descricao: res.mensagem,
+        });
+        return;
+      }
+      sessaoIdRef.current += 1;
+      revisaoDiscoRef.current = estadoDemo.revisaoLocal;
+      estadoRef.current = estadoDemo;
+      resetarEstadosTransitorios();
+      setEstado(estadoDemo);
+      setCompetenciaSelecionada(estadoDemo.folha?.primeiroMesFinanciado ?? '2031-01');
+      setRota('hoje');
+      notificar({
+        tipo: 'info',
+        titulo: 'Modo Demonstração aberto',
+        descricao: 'Área isolada com dados fictícios. Seus dados pessoais não são afetados.',
+      });
     });
-  }, [estado.preferencias.tema, estado.preferencias.modoPrivacidade, notificar]);
+  }, [enfileirarOperacao, notificar, resetarEstadosTransitorios]);
 
   const sairModoDemo = useCallback(async () => {
-    await apagarBase(true);
-    const pessoal = await carregarEstado(false);
-    undoStackRef.current = [];
-    setTemDesfazer(false);
-    if (pessoal) {
-      revisaoDiscoRef.current = pessoal.revisaoLocal;
-      estadoRef.current = pessoal;
-      setEstado(pessoal);
-      setCompetenciaSelecionada(
-        pessoal.folha?.primeiroMesFinanciado ?? extrairCompetencia(pessoal.dataReferenciaHoje),
-      );
-    } else {
-      const vazio = criarEstadoVazio(false);
-      vazio.preferencias.tema = estadoRef.current.preferencias.tema;
-      vazio.preferencias.modoPrivacidade = estadoRef.current.preferencias.modoPrivacidade;
-      revisaoDiscoRef.current = 0;
-      estadoRef.current = vazio;
-      setEstado(vazio);
-    }
-    setRota('hoje');
-    notificar({
-      tipo: 'sucesso',
-      titulo: 'Saiu da demonstração',
-      descricao: 'De volta à sua área pessoal isolada.',
+    await enfileirarOperacao(async () => {
+      const temaAtual = estadoRef.current.preferencias.tema;
+      const privAtual = estadoRef.current.preferencias.modoPrivacidade;
+      await apagarBase(true);
+      const pessoal = await carregarEstado(false);
+      sessaoIdRef.current += 1;
+      resetarEstadosTransitorios();
+      if (pessoal) {
+        const hojeReal = hojeSaoPaulo();
+        const dataBase = pessoal.importacao?.dataBase ?? pessoal.dataReferenciaHoje;
+        const ajustado =
+          compararDatas(hojeReal, dataBase) > 0 && pessoal.dataReferenciaHoje !== hojeReal
+            ? { ...pessoal, dataReferenciaHoje: hojeReal }
+            : pessoal;
+        revisaoDiscoRef.current = ajustado.revisaoLocal;
+        estadoRef.current = ajustado;
+        setEstado(ajustado);
+        setCompetenciaSelecionada(
+          ajustado.folha?.primeiroMesFinanciado ?? extrairCompetencia(ajustado.dataReferenciaHoje),
+        );
+      } else {
+        const vazio = criarEstadoVazio(false);
+        vazio.preferencias.tema = temaAtual;
+        vazio.preferencias.modoPrivacidade = privAtual;
+        revisaoDiscoRef.current = 0;
+        estadoRef.current = vazio;
+        setEstado(vazio);
+        setCompetenciaSelecionada(extrairCompetencia(vazio.dataReferenciaHoje));
+      }
+      setRota('hoje');
+      notificar({
+        tipo: 'sucesso',
+        titulo: 'Saiu da demonstração',
+        descricao: 'De volta à sua área pessoal isolada.',
+      });
     });
-  }, [estado.preferencias.tema, notificar]);
+  }, [enfileirarOperacao, notificar, resetarEstadosTransitorios]);
 
   const iniciarDoZero = useCallback(
     async (dados: {
@@ -777,207 +896,234 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       faturaAtualCartaoCentavos?: number | null;
       diaVencimentoCartao?: number | null;
     }) => {
-      const base = criarEstadoVazio(false);
-      const hoje = base.dataReferenciaHoje;
-      const compAtual = extrairCompetencia(hoje);
-      const agora = new Date().toISOString();
+      await enfileirarOperacao(async () => {
+        const pessoalDisco = await carregarEstado(false);
+        const revBase = Math.max(
+          pessoalDisco?.revisaoLocal ?? 0,
+          estadoRef.current.modoDemo ? 0 : estadoRef.current.revisaoLocal,
+        );
+        const base = criarEstadoVazio(false);
+        const hoje = base.dataReferenciaHoje;
+        const compAtual = extrairCompetencia(hoje);
+        const agora = new Date().toISOString();
+        const temDadosCartao =
+          Boolean(dados.nomeCartaoPrincipal?.trim()) ||
+          dados.faturaAtualCartaoCentavos != null ||
+          dados.diaVencimentoCartao != null;
 
-      const novoEstado: EstadoApp = {
-        ...base,
-        inicializado: true,
-        entrevistaConcluida: true,
-        revisaoLocal: 1,
-        atualizadoEm: agora,
-        preferencias: { ...estado.preferencias },
-        contas: [
-          {
-            id: 'principal',
-            nome: 'Conta principal',
-            tipo: 'corrente',
-            saldoInicialSemLimiteCentavos: dados.saldoSemLimiteCentavos,
-            dataBaseSaldo: hoje,
-            incluirNoCaixaOperacional: true,
-            encargosPendentesCentavos: dados.saldoSemLimiteCentavos < 0 ? null : 0,
-            encargosPendentesData: null,
+        const novoEstado: EstadoApp = {
+          ...base,
+          inicializado: true,
+          entrevistaConcluida: true,
+          revisaoLocal: revBase + 1,
+          atualizadoEm: agora,
+          preferencias: { ...estadoRef.current.preferencias },
+          contas: [
+            {
+              id: 'principal',
+              nome: 'Conta principal',
+              tipo: 'corrente',
+              saldoInicialSemLimiteCentavos: dados.saldoSemLimiteCentavos,
+              dataBaseSaldo: hoje,
+              incluirNoCaixaOperacional: true,
+              encargosPendentesCentavos: dados.saldoSemLimiteCentavos < 0 ? null : 0,
+              encargosPendentesData: null,
+            },
+            {
+              id: 'reserva',
+              nome: 'Reserva separada',
+              tipo: 'reserva',
+              saldoInicialSemLimiteCentavos: Math.max(0, dados.reservaSeparadaCentavos),
+              dataBaseSaldo: hoje,
+              incluirNoCaixaOperacional: false,
+              encargosPendentesCentavos: 0,
+              encargosPendentesData: null,
+            },
+          ],
+          folha:
+            dados.salarioLiquidoCentavos > 0
+              ? {
+                  competenciaReferencia: compAtual,
+                  liquidoCreditadoCentavos: dados.salarioLiquidoCentavos,
+                  liquidoAntesConsignadoCentavos: dados.salarioLiquidoCentavos,
+                  consignadoJaRetido: false,
+                  primeiroMesFinanciado: compAtual,
+                  dataPrimeiroCreditoPrevisto: null,
+                  diaHabitualCredito: dados.diaCreditoSalario,
+                }
+              : null,
+          categorias: [
+            {
+              id: 'contas',
+              nome: 'Contas da casa',
+              baseMensalCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.25),
+              metaTesteCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.23),
+              diaVencimento: null,
+              essencial: true,
+              flexivelSemanal: false,
+              icone: 'Zap',
+              ativa: true,
+            },
+            {
+              id: 'alimentacao',
+              nome: 'Alimentação',
+              baseMensalCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.45),
+              metaTesteCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.4),
+              diaVencimento: null,
+              essencial: true,
+              flexivelSemanal: false,
+              icone: 'ShoppingCart',
+              ativa: true,
+            },
+            {
+              id: 'transporte',
+              nome: 'Transporte',
+              baseMensalCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.2),
+              metaTesteCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.18),
+              diaVencimento: null,
+              essencial: true,
+              flexivelSemanal: true,
+              icone: 'Car',
+              ativa: true,
+            },
+            {
+              id: 'outros',
+              nome: 'Outros',
+              baseMensalCentavos:
+                dados.despesasForaCartoesCentavos -
+                Math.round(dados.despesasForaCartoesCentavos * 0.25) -
+                Math.round(dados.despesasForaCartoesCentavos * 0.45) -
+                Math.round(dados.despesasForaCartoesCentavos * 0.2),
+              metaTesteCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.08),
+              diaVencimento: null,
+              essencial: false,
+              flexivelSemanal: true,
+              icone: 'Package',
+              ativa: true,
+            },
+          ],
+          cartoes: temDadosCartao
+            ? [
+                {
+                  id: 'c1',
+                  nome: dados.nomeCartaoPrincipal?.trim() || 'Cartão Principal',
+                  diaFechamento: null,
+                  diaVencimento: dados.diaVencimentoCartao ?? null,
+                  limiteTotalCentavos: null,
+                  mediaMensalCentavos: null,
+                  mediaCobreApenasDemaisGastos: false,
+                  origemReferencia: null,
+                  primeiroMesVencimentoRecorrencias: compAtual,
+                  coberturaPadraoRecorrencias: 'a_conferir',
+                  coberturaPorFatura: [],
+                  recorrenciasMensais: [],
+                  parcelamentosObservados: [],
+                  faturas:
+                    dados.faturaAtualCartaoCentavos != null
+                      ? [
+                          {
+                            mesVencimento: compAtual,
+                            totalReferenciaCentavos: Math.max(0, dados.faturaAtualCartaoCentavos),
+                            dataConferenciaReferencia: hoje,
+                            status: 'aberta',
+                            totalFechadoCentavos: null,
+                            dataFechamentoEfetiva: null,
+                            dataVencimentoEfetiva: null,
+                            encargosParcialPendentes: false,
+                            divergenciaConciliada: false,
+                          },
+                        ]
+                      : [],
+                  compras: [],
+                  pagamentos: [],
+                },
+              ]
+            : [],
+          planejamento: {
+            ...base.planejamento,
+            metaInicialReservaCentavos: Math.max(100000, dados.despesasForaCartoesCentavos),
+            modoRecuperacaoAtivo: dados.saldoSemLimiteCentavos < 0,
           },
-          {
-            id: 'reserva',
-            nome: 'Reserva separada',
-            tipo: 'reserva',
-            saldoInicialSemLimiteCentavos: dados.reservaSeparadaCentavos,
-            dataBaseSaldo: hoje,
-            incluirNoCaixaOperacional: false,
-            encargosPendentesCentavos: 0,
-            encargosPendentesData: null,
-          },
-        ],
-        folha:
-          dados.salarioLiquidoCentavos > 0
-            ? {
-                competenciaReferencia: compAtual,
-                liquidoCreditadoCentavos: dados.salarioLiquidoCentavos,
-                liquidoAntesConsignadoCentavos: dados.salarioLiquidoCentavos,
-                consignadoJaRetido: false,
-                primeiroMesFinanciado: compAtual,
-                dataPrimeiroCreditoPrevisto: null,
-                diaHabitualCredito: dados.diaCreditoSalario,
-              }
-            : null,
-        categorias: [
-          {
-            id: 'contas',
-            nome: 'Contas da casa',
-            baseMensalCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.25),
-            metaTesteCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.23),
-            diaVencimento: null,
-            essencial: true,
-            flexivelSemanal: false,
-            icone: 'Zap',
-            ativa: true,
-          },
-          {
-            id: 'alimentacao',
-            nome: 'Alimentação',
-            baseMensalCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.45),
-            metaTesteCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.4),
-            diaVencimento: null,
-            essencial: true,
-            flexivelSemanal: false,
-            icone: 'ShoppingCart',
-            ativa: true,
-          },
-          {
-            id: 'transporte',
-            nome: 'Transporte',
-            baseMensalCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.2),
-            metaTesteCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.18),
-            diaVencimento: null,
-            essencial: true,
-            flexivelSemanal: true,
-            icone: 'Car',
-            ativa: true,
-          },
-          {
-            id: 'outros',
-            nome: 'Outros',
-            baseMensalCentavos:
-              dados.despesasForaCartoesCentavos -
-              Math.round(dados.despesasForaCartoesCentavos * 0.25) -
-              Math.round(dados.despesasForaCartoesCentavos * 0.45) -
-              Math.round(dados.despesasForaCartoesCentavos * 0.2),
-            metaTesteCentavos: Math.round(dados.despesasForaCartoesCentavos * 0.08),
-            diaVencimento: null,
-            essencial: false,
-            flexivelSemanal: true,
-            icone: 'Package',
-            ativa: true,
-          },
-        ],
-        cartoes: dados.nomeCartaoPrincipal?.trim()
-          ? [
-              {
-                id: 'c1',
-                nome: dados.nomeCartaoPrincipal.trim(),
-                diaFechamento: null,
-                diaVencimento: dados.diaVencimentoCartao ?? null,
-                limiteTotalCentavos: null,
-                mediaMensalCentavos: null,
-                mediaCobreApenasDemaisGastos: false,
-                origemReferencia: null,
-                primeiroMesVencimentoRecorrencias: compAtual,
-                coberturaPadraoRecorrencias: 'a_conferir',
-                coberturaPorFatura: [],
-                recorrenciasMensais: [],
-                parcelamentosObservados: [],
-                faturas:
-                  dados.faturaAtualCartaoCentavos != null
-                    ? [
-                        {
-                          mesVencimento: compAtual,
-                          totalReferenciaCentavos: dados.faturaAtualCartaoCentavos,
-                          dataConferenciaReferencia: hoje,
-                          status: 'aberta',
-                          totalFechadoCentavos: null,
-                          dataFechamentoEfetiva: null,
-                          dataVencimentoEfetiva: null,
-                          encargosParcialPendentes: false,
-                          divergenciaConciliada: false,
-                        },
-                      ]
-                    : [],
-                compras: [],
-                pagamentos: [],
-              },
-            ]
-          : [],
-        planejamento: {
-          ...base.planejamento,
-          metaInicialReservaCentavos: Math.max(100000, dados.despesasForaCartoesCentavos),
-          modoRecuperacaoAtivo: dados.saldoSemLimiteCentavos < 0,
-        },
-      };
+        };
 
-      await salvarEstado(novoEstado, { modoDemo: false, forcarSobrescrita: true });
-      revisaoDiscoRef.current = novoEstado.revisaoLocal;
-      estadoRef.current = novoEstado;
-      setEstado(novoEstado);
-      setCompetenciaSelecionada(compAtual);
-      setRota('hoje');
-      notificar({
-        tipo: 'sucesso',
-        titulo: 'Plano inicial criado',
-        descricao: 'Você já pode acompanhar o mês e completar datas quando desejar.',
+        const res = await salvarEstado(novoEstado, { modoDemo: false, forcarSobrescrita: true });
+        if (!res.ok) {
+          notificar({
+            tipo: 'erro',
+            titulo: 'Erro ao salvar plano inicial',
+            descricao: res.mensagem,
+          });
+          return;
+        }
+        sessaoIdRef.current += 1;
+        revisaoDiscoRef.current = novoEstado.revisaoLocal;
+        estadoRef.current = novoEstado;
+        resetarEstadosTransitorios();
+        setEstado(novoEstado);
+        setCompetenciaSelecionada(compAtual);
+        setRota('hoje');
+        notificar({
+          tipo: 'sucesso',
+          titulo: 'Plano inicial criado',
+          descricao: 'Você já pode acompanhar o mês e completar datas quando desejar.',
+        });
       });
     },
-    [estado.preferencias, notificar],
+    [enfileirarOperacao, notificar, resetarEstadosTransitorios],
   );
 
   const concluirEntrevistaCompleta = useCallback(
     async (novoEstado: EstadoApp): Promise<boolean> => {
-      const normalizado: EstadoApp = {
-        ...novoEstado,
-        inicializado: true,
-        entrevistaConcluida: true,
-        modoDemo: false,
-        revisaoLocal: Math.max(1, estadoRef.current.revisaoLocal + 1),
-        atualizadoEm: new Date().toISOString(),
-        preferencias: {
-          ...novoEstado.preferencias,
-          tema: estadoRef.current.preferencias.tema,
-          modoPrivacidade: estadoRef.current.preferencias.modoPrivacidade,
-        },
-      };
+      return enfileirarOperacao(async () => {
+        const pessoalDisco = await carregarEstado(false);
+        const revBase = Math.max(
+          pessoalDisco?.revisaoLocal ?? 0,
+          estadoRef.current.modoDemo ? 0 : estadoRef.current.revisaoLocal,
+        );
+        const normalizado: EstadoApp = {
+          ...novoEstado,
+          inicializado: true,
+          entrevistaConcluida: true,
+          modoDemo: false,
+          revisaoLocal: revBase + 1,
+          atualizadoEm: new Date().toISOString(),
+          preferencias: {
+            ...novoEstado.preferencias,
+            tema: estadoRef.current.preferencias.tema,
+            modoPrivacidade: estadoRef.current.preferencias.modoPrivacidade,
+          },
+        };
 
-      const res = await salvarEstado(normalizado, { modoDemo: false, forcarSobrescrita: true });
-      if (!res.ok) {
+        const res = await salvarEstado(normalizado, { modoDemo: false, forcarSobrescrita: true });
+        if (!res.ok) {
+          notificar({
+            tipo: 'erro',
+            titulo: 'Erro ao salvar entrevista',
+            descricao: res.mensagem,
+          });
+          return false;
+        }
+
+        sessaoIdRef.current += 1;
+        revisaoDiscoRef.current = normalizado.revisaoLocal;
+        estadoRef.current = normalizado;
+        resetarEstadosTransitorios();
+        setEstado(normalizado);
+        setCompetenciaSelecionada(
+          normalizado.folha?.primeiroMesFinanciado ??
+            extrairCompetencia(normalizado.dataReferenciaHoje),
+        );
+        setRota('hoje');
         notificar({
-          tipo: 'erro',
-          titulo: 'Erro ao salvar entrevista',
-          descricao: res.mensagem,
+          tipo: 'sucesso',
+          titulo: 'Seu painel foi montado!',
+          descricao:
+            'Todos os dados foram salvos neste aparelho. O que ficou para depois pode ser preenchido a qualquer momento.',
         });
-        return false;
-      }
-
-      revisaoDiscoRef.current = normalizado.revisaoLocal;
-      estadoRef.current = normalizado;
-      notificandoChavesRef.current.clear();
-      undoStackRef.current = [];
-      setTemDesfazer(false);
-      setEstado(normalizado);
-      setCompetenciaSelecionada(
-        normalizado.folha?.primeiroMesFinanciado ??
-          extrairCompetencia(normalizado.dataReferenciaHoje),
-      );
-      setRota('hoje');
-      notificar({
-        tipo: 'sucesso',
-        titulo: 'Seu painel foi montado!',
-        descricao:
-          'Todos os dados foram salvos neste aparelho. O que ficou para depois pode ser preenchido a qualquer momento.',
+        return true;
       });
-      return true;
     },
-    [notificar],
+    [enfileirarOperacao, notificar, resetarEstadosTransitorios],
   );
 
   const importarPlanoInicial = useCallback(
@@ -993,89 +1139,117 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         };
       }
 
-      // If currently in demo mode and importing a personal plan, switch cleanly to personal DB
-      const baseAlvo = estado.modoDemo
-        ? (await carregarEstado(false)) ?? criarEstadoVazio(false)
-        : estado;
+      return enfileirarOperacao(async () => {
+        const estavaEmDemo = estadoRef.current.modoDemo;
+        const temaAtual = estadoRef.current.preferencias.tema;
+        const privAtual = estadoRef.current.preferencias.modoPrivacidade;
 
-      const { estado: novoEstado, analise } = aplicarImportacaoInicial(
-        baseAlvo,
-        validacao.dados,
-        { ...opcoes, modoDemo: false },
-      );
+        // If currently in demo mode and importing a personal plan, switch cleanly to personal DB
+        const pessoalDisco = await carregarEstado(false);
+        const baseAlvo = estavaEmDemo
+          ? pessoalDisco ?? criarEstadoVazio(false)
+          : estadoRef.current;
 
-      novoEstado.preferencias = {
-        ...novoEstado.preferencias,
-        tema: estado.preferencias.tema,
-        modoPrivacidade: estado.preferencias.modoPrivacidade,
-      };
+        const { estado: gerado, analise } = aplicarImportacaoInicial(
+          baseAlvo,
+          validacao.dados,
+          { ...opcoes, modoDemo: false },
+        );
 
-      const res = await salvarEstado(novoEstado, {
-        modoDemo: false,
-        forcarSobrescrita: true,
+        const revBase = Math.max(pessoalDisco?.revisaoLocal ?? 0, baseAlvo.revisaoLocal, gerado.revisaoLocal);
+        const novoEstado: EstadoApp = {
+          ...gerado,
+          revisaoLocal:
+            analise.tipo === 'identica_idempotente' ? baseAlvo.revisaoLocal : revBase + 1,
+          preferencias: {
+            ...gerado.preferencias,
+            tema: temaAtual,
+            modoPrivacidade: privAtual,
+          },
+        };
+
+        if (analise.tipo !== 'identica_idempotente' || estavaEmDemo) {
+          const res = await salvarEstado(novoEstado, {
+            modoDemo: false,
+            forcarSobrescrita: true,
+          });
+          if (!res.ok) {
+            return { ok: false, mensagem: res.mensagem };
+          }
+        }
+
+        sessaoIdRef.current += 1;
+        revisaoDiscoRef.current = novoEstado.revisaoLocal;
+        estadoRef.current = novoEstado;
+        resetarEstadosTransitorios();
+        setEstado(novoEstado);
+        setCompetenciaSelecionada(
+          novoEstado.folha?.primeiroMesFinanciado ?? extrairCompetencia(novoEstado.dataReferenciaHoje),
+        );
+        setRota('hoje');
+
+        const msg =
+          analise.tipo === 'identica_idempotente'
+            ? 'Arquivo já importado anteriormente. Nenhuma duplicação foi criada.'
+            : analise.tipo === 'revisao_posterior'
+              ? `Revisão ${analise.revisaoNova} mesclada preservando seus lançamentos e edições.`
+              : 'Arquivo lido! Agora responda perguntas rápidas para montarmos seu painel.';
+
+        notificar({ tipo: 'sucesso', titulo: 'Arquivo importado', descricao: msg });
+        return { ok: true, mensagem: msg };
       });
-      if (!res.ok) {
-        return { ok: false, mensagem: res.mensagem };
-      }
-
-      revisaoDiscoRef.current = novoEstado.revisaoLocal;
-      estadoRef.current = novoEstado;
-      notificandoChavesRef.current.clear();
-      undoStackRef.current = [];
-      setTemDesfazer(false);
-      setEstado(novoEstado);
-      setCompetenciaSelecionada(
-        novoEstado.folha?.primeiroMesFinanciado ?? extrairCompetencia(novoEstado.dataReferenciaHoje),
-      );
-      setRota('hoje');
-
-      const msg =
-        analise.tipo === 'identica_idempotente'
-          ? 'Arquivo já importado anteriormente. Nenhuma duplicação foi criada.'
-          : analise.tipo === 'revisao_posterior'
-            ? `Revisão ${analise.revisaoNova} mesclada preservando seus lançamentos e edições.`
-            : 'Arquivo lido! Agora responda perguntas rápidas para montarmos seu painel.';
-
-      notificar({ tipo: 'sucesso', titulo: 'Arquivo importado', descricao: msg });
-      return { ok: true, mensagem: msg };
     },
-    [estado, notificar],
+    [enfileirarOperacao, notificar, resetarEstadosTransitorios],
   );
 
   const restaurarBackup = useCallback(
     async (estadoRestaurado: EstadoApp): Promise<boolean> => {
-      const migrado = migrarEstadoSeNecessario(estadoRestaurado, false);
-      const normalizado: EstadoApp = {
-        ...migrado,
-        modoDemo: false,
-        inicializado: true,
-        entrevistaConcluida: estadoRestaurado.entrevistaConcluida ?? true,
-        revisaoLocal: Math.max(estadoRef.current.revisaoLocal + 1, migrado.revisaoLocal + 1),
-        atualizadoEm: new Date().toISOString(),
-      };
-      const res = await salvarEstado(normalizado, { modoDemo: false, forcarSobrescrita: true });
-      if (!res.ok) {
-        notificar({ tipo: 'erro', titulo: 'Erro ao restaurar backup', descricao: res.mensagem });
-        return false;
-      }
-      revisaoDiscoRef.current = normalizado.revisaoLocal;
-      estadoRef.current = normalizado;
-      notificandoChavesRef.current.clear();
-      undoStackRef.current = [];
-      setTemDesfazer(false);
-      setEstado(normalizado);
-      setCompetenciaSelecionada(
-        normalizado.folha?.primeiroMesFinanciado ??
-          extrairCompetencia(normalizado.dataReferenciaHoje),
-      );
-      notificar({
-        tipo: 'sucesso',
-        titulo: 'Backup restaurado',
-        descricao: 'Histórico, faturas, pendências e vínculos recuperados integralmente.',
+      return enfileirarOperacao(async () => {
+        const pessoalDisco = await carregarEstado(false);
+        const migrado = migrarEstadoSeNecessario(estadoRestaurado, false);
+        const hojeReal = hojeSaoPaulo();
+        const dataBase = migrado.importacao?.dataBase ?? migrado.dataReferenciaHoje;
+        const dataRefAtualizada =
+          compararDatas(hojeReal, dataBase) > 0 ? hojeReal : migrado.dataReferenciaHoje;
+        const revMonotonica =
+          Math.max(
+            pessoalDisco?.revisaoLocal ?? 0,
+            estadoRef.current.modoDemo ? 0 : estadoRef.current.revisaoLocal,
+            migrado.revisaoLocal,
+          ) + 1;
+        const normalizado: EstadoApp = {
+          ...migrado,
+          modoDemo: false,
+          inicializado: true,
+          dataReferenciaHoje: dataRefAtualizada,
+          entrevistaConcluida: estadoRestaurado.entrevistaConcluida ?? true,
+          revisaoLocal: revMonotonica,
+          atualizadoEm: new Date().toISOString(),
+        };
+        const res = await salvarEstado(normalizado, { modoDemo: false, forcarSobrescrita: true });
+        if (!res.ok) {
+          notificar({ tipo: 'erro', titulo: 'Erro ao restaurar backup', descricao: res.mensagem });
+          return false;
+        }
+        sessaoIdRef.current += 1;
+        revisaoDiscoRef.current = normalizado.revisaoLocal;
+        estadoRef.current = normalizado;
+        resetarEstadosTransitorios();
+        setEstado(normalizado);
+        setCompetenciaSelecionada(
+          normalizado.folha?.primeiroMesFinanciado ??
+            extrairCompetencia(normalizado.dataReferenciaHoje),
+        );
+        setRota('hoje');
+        notificar({
+          tipo: 'sucesso',
+          titulo: 'Backup restaurado',
+          descricao: 'Histórico, faturas, pendências e vínculos recuperados integralmente.',
+        });
+        return true;
       });
-      return true;
     },
-    [notificar],
+    [enfileirarOperacao, notificar, resetarEstadosTransitorios],
   );
 
   const registrarBackupRealizado = useCallback(async () => {
@@ -1085,34 +1259,73 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }));
   }, [atualizarEstado]);
 
-  const exportarBackupJSON = useCallback(() => {
-    const atual = estadoRef.current;
-    const backup = criarBackupCompleto(atual);
+  const baixarBackupDeEstado = useCallback((alvo: EstadoApp, sufixoDemo: boolean) => {
+    const backup = criarBackupCompleto(alvo);
     const json = JSON.stringify(backup, null, 2);
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const dataTag = hojeSaoPaulo();
     a.href = url;
-    a.download = `prumo-backup-${atual.modoDemo ? 'demo-' : ''}${dataTag}.json`;
+    a.download = `prumo-backup-${sufixoDemo ? 'demo-' : ''}${dataTag}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  }, []);
+
+  const exportarBackupJSON = useCallback(() => {
+    const atual = estadoRef.current;
+    baixarBackupDeEstado(atual, atual.modoDemo);
 
     if (!atual.modoDemo) {
       void registrarBackupRealizado();
     }
     notificar({
       tipo: 'sucesso',
-      titulo: 'Backup exportado',
+      titulo: atual.modoDemo ? 'Backup da demonstração exportado' : 'Backup exportado',
       descricao:
         'Arquivo JSON salvo no seu aparelho. Como contém dados legíveis, guarde-o em local pessoal protegido.',
     });
-  }, [registrarBackupRealizado, notificar]);
+  }, [baixarBackupDeEstado, registrarBackupRealizado, notificar]);
+
+  const exportarBackupPessoalAtual = useCallback(async (): Promise<boolean> => {
+    const atual = estadoRef.current;
+    const alvo = atual.modoDemo ? await carregarEstado(false) : atual;
+    if (!alvo || !alvo.inicializado) {
+      notificar({
+        tipo: 'info',
+        titulo: 'Sem base pessoal para exportar',
+        descricao: 'Não há dados pessoais salvos neste aparelho ainda.',
+      });
+      return false;
+    }
+    baixarBackupDeEstado(alvo, false);
+    if (!atual.modoDemo) {
+      void registrarBackupRealizado();
+    }
+    notificar({
+      tipo: 'sucesso',
+      titulo: 'Backup pessoal exportado',
+      descricao: 'Seus dados pessoais reais foram salvos em JSON antes da substituição.',
+    });
+    return true;
+  }, [baixarBackupDeEstado, registrarBackupRealizado, notificar]);
 
   const salvarNoArquivoLocal = useCallback(
     async (escolherNovo = false): Promise<boolean> => {
+      const atual = estadoRef.current;
+      // NEVER overwrite a linked personal backup file while in Demo Mode!
+      if (atual.modoDemo) {
+        notificar({
+          tipo: 'atencao',
+          titulo: 'Modo Demonstração ativo',
+          descricao:
+            'Para proteger seus arquivos pessoais, o salvamento direto em arquivo vinculado fica bloqueado na demonstração. Use "Exportar JSON" se quiser baixar o exemplo.',
+        });
+        return false;
+      }
+
       const win = typeof window !== 'undefined' ? (window as WindowWithFS) : null;
       if (!win?.showSaveFilePicker) {
         exportarBackupJSON();
@@ -1141,9 +1354,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await writable.write(JSON.stringify(backup, null, 2));
         await writable.close();
 
-        if (!estadoRef.current.modoDemo) {
-          await registrarBackupRealizado();
-        }
+        await registrarBackupRealizado();
         notificar({
           tipo: 'sucesso',
           titulo: `Salvo em ${handle.name}`,
@@ -1221,26 +1432,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [atualizarEstado, notificar]);
 
   const apagarTodosOsDados = useCallback(async () => {
-    const atual = estadoRef.current;
-    await apagarBase(atual.modoDemo);
-    const vazio = criarEstadoVazio(false);
-    vazio.preferencias.tema = atual.preferencias.tema;
-    vazio.preferencias.modoPrivacidade = atual.preferencias.modoPrivacidade;
-    revisaoDiscoRef.current = 0;
-    estadoRef.current = vazio;
-    notificandoChavesRef.current.clear();
-    fileHandleRef.current = null;
-    setArquivoVinculadoNome(null);
-    undoStackRef.current = [];
-    setTemDesfazer(false);
-    setEstado(vazio);
-    setRota('hoje');
-    notificar({
-      tipo: 'info',
-      titulo: 'Base apagada neste aparelho',
-      descricao: 'Todos os dados locais foram removidos com segurança.',
+    if (estadoRef.current.modoDemo) {
+      // In Demo Mode, only clear Demo and return cleanly to personal area (never leave personal DB orphaned!)
+      await sairModoDemo();
+      return;
+    }
+    await enfileirarOperacao(async () => {
+      const atual = estadoRef.current;
+      await apagarBase(false);
+      const vazio = criarEstadoVazio(false);
+      vazio.preferencias.tema = atual.preferencias.tema;
+      vazio.preferencias.modoPrivacidade = atual.preferencias.modoPrivacidade;
+      sessaoIdRef.current += 1;
+      revisaoDiscoRef.current = 0;
+      estadoRef.current = vazio;
+      resetarEstadosTransitorios();
+      setEstado(vazio);
+      setCompetenciaSelecionada(extrairCompetencia(vazio.dataReferenciaHoje));
+      setRota('hoje');
+      notificar({
+        tipo: 'info',
+        titulo: 'Base apagada neste aparelho',
+        descricao: 'Todos os dados locais foram removidos com segurança.',
+      });
     });
-  }, [notificar]);
+  }, [enfileirarOperacao, notificar, resetarEstadosTransitorios, sairModoDemo]);
 
   const abrirRegistroRapido = useCallback((tipoInicial: 'saida' | 'entrada' = 'saida') => {
     setTipoRegistroInicial(tipoInicial);
@@ -1253,12 +1469,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const dispararInstalacaoPWA = useCallback(async () => {
     if (!installEvent) return 'indisponivel' as const;
-    await installEvent.prompt();
-    const { outcome } = await installEvent.userChoice;
-    if (outcome === 'accepted') {
-      setInstallEvent(null);
+    try {
+      await installEvent.prompt();
+      const { outcome } = await installEvent.userChoice;
+      if (outcome === 'accepted') {
+        setInstallEvent(null);
+      }
+      return outcome;
+    } catch {
+      return 'indisponivel' as const;
     }
-    return outcome;
   }, [installEvent]);
 
   const aplicarAtualizacaoPWA = useCallback(() => {
@@ -1277,63 +1497,124 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAtualizacaoDisponivel(false);
   }, [setAtualizacaoDisponivel]);
 
-  const value: AppContextValue = {
-    carregando,
-    estado,
-    rota,
-    setRota,
-    competenciaSelecionada,
-    setCompetenciaSelecionada,
-    buscaGlobal,
-    setBuscaGlobal,
-    online,
-    privacidade: estado.preferencias.modoPrivacidade,
-    alternarPrivacidade,
-    temaEfetivo,
-    setTema,
-    alternarTemaRapido,
-    alternarModoRecuperacao,
-    abrirEntrevistaGuiada,
-    concluirEntrevistaGuiada,
-    atualizarEstado,
-    desfazerUltimaAcao,
-    temDesfazer,
-    entrarModoDemo,
-    sairModoDemo,
-    iniciarDoZero,
-    concluirEntrevistaCompleta,
-    importarPlanoInicial,
-    restaurarBackup,
-    registrarBackupRealizado,
-    exportarBackupJSON,
-    salvarNoArquivoLocal,
-    arquivoVinculadoNome,
-    suportaSalvarDiretoArquivo,
-    desvincularArquivoLocal,
-    alternarNotificacoesNavegador,
-    apagarTodosOsDados,
-    modalRegistroAberto,
-    abrirRegistroRapido,
-    fecharRegistroRapido,
-    tipoRegistroInicial,
-    modalRevisaoAberto,
-    setModalRevisaoAberto,
-    modalImportacaoAberto,
-    setModalImportacaoAberto,
-    toasts,
-    notificar,
-    dispensarToast,
-    erroEspacoDisco,
-    plataforma,
-    podeInstalarPWA: installEvent !== null && !appInstaladoStandalone,
-    appInstaladoStandalone,
-    dispararInstalacaoPWA,
-    atualizacaoDisponivel,
-    aplicarAtualizacaoPWA,
-    dispensarAtualizacaoPWA,
-    infoArmazenamento,
-    atualizarInfoArmazenamento,
-  };
+  const value = useMemo<AppContextValue>(
+    () => ({
+      carregando,
+      estado,
+      rota,
+      setRota,
+      subAbaAlvo,
+      navegarPara,
+      consumirSubAbaAlvo,
+      competenciaSelecionada,
+      setCompetenciaSelecionada,
+      buscaGlobal,
+      setBuscaGlobal,
+      online,
+      privacidade: estado.preferencias.modoPrivacidade,
+      alternarPrivacidade,
+      temaEfetivo,
+      setTema,
+      alternarTemaRapido,
+      alternarModoRecuperacao,
+      abrirEntrevistaGuiada,
+      concluirEntrevistaGuiada,
+      atualizarEstado,
+      desfazerUltimaAcao,
+      temDesfazer,
+      entrarModoDemo,
+      sairModoDemo,
+      iniciarDoZero,
+      concluirEntrevistaCompleta,
+      importarPlanoInicial,
+      restaurarBackup,
+      registrarBackupRealizado,
+      exportarBackupJSON,
+      exportarBackupPessoalAtual,
+      salvarNoArquivoLocal,
+      arquivoVinculadoNome,
+      suportaSalvarDiretoArquivo,
+      desvincularArquivoLocal,
+      alternarNotificacoesNavegador,
+      apagarTodosOsDados,
+      modalRegistroAberto,
+      abrirRegistroRapido,
+      fecharRegistroRapido,
+      tipoRegistroInicial,
+      modalRevisaoAberto,
+      setModalRevisaoAberto,
+      modalImportacaoAberto,
+      setModalImportacaoAberto,
+      toasts,
+      notificar,
+      dispensarToast,
+      erroEspacoDisco,
+      plataforma,
+      podeInstalarPWA: installEvent !== null && !appInstaladoStandalone,
+      appInstaladoStandalone,
+      dispararInstalacaoPWA,
+      atualizacaoDisponivel,
+      aplicarAtualizacaoPWA,
+      dispensarAtualizacaoPWA,
+      infoArmazenamento,
+      atualizarInfoArmazenamento,
+    }),
+    [
+      carregando,
+      estado,
+      rota,
+      subAbaAlvo,
+      navegarPara,
+      consumirSubAbaAlvo,
+      competenciaSelecionada,
+      buscaGlobal,
+      online,
+      alternarPrivacidade,
+      temaEfetivo,
+      setTema,
+      alternarTemaRapido,
+      alternarModoRecuperacao,
+      abrirEntrevistaGuiada,
+      concluirEntrevistaGuiada,
+      atualizarEstado,
+      desfazerUltimaAcao,
+      temDesfazer,
+      entrarModoDemo,
+      sairModoDemo,
+      iniciarDoZero,
+      concluirEntrevistaCompleta,
+      importarPlanoInicial,
+      restaurarBackup,
+      registrarBackupRealizado,
+      exportarBackupJSON,
+      exportarBackupPessoalAtual,
+      salvarNoArquivoLocal,
+      arquivoVinculadoNome,
+      suportaSalvarDiretoArquivo,
+      desvincularArquivoLocal,
+      alternarNotificacoesNavegador,
+      apagarTodosOsDados,
+      modalRegistroAberto,
+      abrirRegistroRapido,
+      fecharRegistroRapido,
+      tipoRegistroInicial,
+      modalRevisaoAberto,
+      modalImportacaoAberto,
+      toasts,
+      notificar,
+      dispensarToast,
+      erroEspacoDisco,
+      plataforma,
+      installEvent,
+      appInstaladoStandalone,
+      dispararInstalacaoPWA,
+      atualizacaoDisponivel,
+      aplicarAtualizacaoPWA,
+      dispensarAtualizacaoPWA,
+      infoArmazenamento,
+      atualizarInfoArmazenamento,
+    ],
+  );
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 };

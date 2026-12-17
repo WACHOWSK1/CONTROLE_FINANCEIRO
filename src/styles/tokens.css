@@ -8,58 +8,63 @@
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-display: 'Manrope', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
 
-  /* Brand & Semantic Palette (Light Mode) */
-  --color-brand-navy: #14283F;
-  --color-brand-navy-hover: #1D3756;
-  --color-primary: #0F766E;
-  --color-primary-hover: #115E59;
+  /* Brand & Semantic Palette (Light Mode — inspired by editorial petroleum-navy & emerald) */
+  --color-brand-navy: #0F2438;
+  --color-brand-navy-hover: #17334E;
+  --color-chart-navy: #14283F;
+  --color-primary: #0D7A6F;
+  --color-primary-hover: #0B655C;
   --color-primary-subtle: #CCFBF1;
   --color-primary-soft: #F0FDFA;
   --color-on-primary: #FFFFFF;
 
   --color-success: #047857;
+  --color-on-success: #FFFFFF;
   --color-success-bg: #ECFDF5;
   --color-success-border: #A7F3D0;
 
   --color-warning: #B45309;
+  --color-on-warning: #FFFFFF;
   --color-warning-bg: #FFFBEB;
   --color-warning-border: #FDE68A;
 
   --color-danger: #B91C1C;
+  --color-danger-solid: #B91C1C;
+  --color-on-danger: #FFFFFF;
   --color-danger-bg: #FEF2F2;
   --color-danger-border: #FECACA;
 
-  --color-info: #2563EB;
+  --color-info: #1D4ED8;
   --color-info-bg: #EFF6FF;
   --color-info-border: #BFDBFE;
 
   /* Neutrals & Surfaces */
-  --color-bg: #F5F7FA;
+  --color-bg: #F3F6F9;
   --color-surface: #FFFFFF;
-  --color-surface-subtle: #F8FAFC;
-  --color-surface-muted: #EEF2F6;
-  --color-sidebar-bg: #14283F;
-  --color-sidebar-surface: #1B334E;
-  --color-sidebar-text: #E2E8F0;
-  --color-sidebar-muted: #94A3B8;
+  --color-surface-subtle: #F7F9FC;
+  --color-surface-muted: #EAF0F6;
+  --color-sidebar-bg: #0E2235;
+  --color-sidebar-surface: #163049;
+  --color-sidebar-text: #E6EEF6;
+  --color-sidebar-muted: #93A8BE;
 
   /* Text Hierarchy */
-  --color-text: #0F172A;
-  --color-text-secondary: #475569;
-  --color-text-muted: #52627A;
+  --color-text: #0C1B2A;
+  --color-text-secondary: #435568;
+  --color-text-muted: #586B7E;
 
   /* Borders & Dividers */
-  --color-border: #E2E8F0;
-  --color-border-strong: #CBD5E1;
+  --color-border: #E1E8F0;
+  --color-border-strong: #C6D3E1;
 
   /* Focus Ring (WCAG 2.2 AA visible focus) */
-  --color-focus-ring: #0F766E;
+  --color-focus-ring: #0D7A6F;
 
-  /* Elevation (subtle, contemporary — never heavy) */
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
-  --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
-  --shadow-modal: 0 20px 50px rgba(15, 23, 42, 0.18);
+  /* Elevation (crisp, airy, contemporary) */
+  --shadow-xs: 0 1px 2px rgba(12, 27, 42, 0.04);
+  --shadow-sm: 0 3px 10px rgba(12, 27, 42, 0.06), 0 1px 3px rgba(12, 27, 42, 0.03);
+  --shadow-md: 0 10px 28px rgba(12, 27, 42, 0.09), 0 2px 6px rgba(12, 27, 42, 0.04);
+  --shadow-modal: 0 24px 56px rgba(12, 27, 42, 0.22);
 
   /* Radii */
   --radius-sm: 8px;
@@ -73,53 +78,58 @@
   --transition-base: 220ms cubic-bezier(0.2, 0, 0, 1);
 
   /* Layout metrics */
-  --sidebar-width: 264px;
+  --sidebar-width: 272px;
   --sidebar-collapsed: 76px;
   --topbar-height: 64px;
   --bottomnav-height: 68px;
 }
 
-/* Handcrafted Dark Mode — dedicated surface hierarchy & high-contrast accents */
+/* Handcrafted Dark Mode — dedicated petroleum-slate surface hierarchy & luminous teal accents */
 [data-theme='dark'] {
-  --color-brand-navy: #1E3A5F;
-  --color-brand-navy-hover: #284C7B;
-  --color-primary: #14B8A6;
-  --color-primary-hover: #2DD4BF;
-  --color-primary-subtle: rgba(20, 184, 166, 0.16);
-  --color-primary-soft: rgba(20, 184, 166, 0.1);
+  --color-brand-navy: #1C3858;
+  --color-brand-navy-hover: #264B75;
+  --color-chart-navy: #60A5FA;
+  --color-primary: #2DD4BF;
+  --color-primary-hover: #5EEAD4;
+  --color-primary-subtle: rgba(45, 212, 191, 0.16);
+  --color-primary-soft: rgba(45, 212, 191, 0.09);
   --color-on-primary: #042F2E;
 
   --color-success: #34D399;
+  --color-on-success: #042F2E;
   --color-success-bg: rgba(16, 185, 129, 0.14);
-  --color-success-border: rgba(52, 211, 153, 0.32);
+  --color-success-border: rgba(52, 211, 153, 0.34);
 
   --color-warning: #FBBF24;
+  --color-on-warning: #0B1220;
   --color-warning-bg: rgba(245, 158, 11, 0.14);
-  --color-warning-border: rgba(251, 191, 36, 0.34);
+  --color-warning-border: rgba(251, 191, 36, 0.36);
 
   --color-danger: #F87171;
+  --color-danger-solid: #DC2626;
+  --color-on-danger: #FFFFFF;
   --color-danger-bg: rgba(239, 68, 68, 0.15);
-  --color-danger-border: rgba(248, 113, 113, 0.36);
+  --color-danger-border: rgba(248, 113, 113, 0.38);
 
   --color-info: #60A5FA;
   --color-info-bg: rgba(59, 130, 246, 0.14);
-  --color-info-border: rgba(96, 165, 250, 0.34);
+  --color-info-border: rgba(96, 165, 250, 0.36);
 
-  --color-bg: #0B1220;
-  --color-surface: #111B2E;
-  --color-surface-subtle: #162238;
-  --color-surface-muted: #1D2C47;
-  --color-sidebar-bg: #0E1729;
-  --color-sidebar-surface: #182742;
+  --color-bg: #0A1320;
+  --color-surface: #101C2D;
+  --color-surface-subtle: #15243A;
+  --color-surface-muted: #1C2F4B;
+  --color-sidebar-bg: #0C1726;
+  --color-sidebar-surface: #162740;
   --color-sidebar-text: #F1F5F9;
-  --color-sidebar-muted: #94A3B8;
+  --color-sidebar-muted: #93A8BE;
 
   --color-text: #F1F5F9;
   --color-text-secondary: #CBD5E1;
-  --color-text-muted: #94A3B8;
+  --color-text-muted: #93A8BE;
 
-  --color-border: #24344F;
-  --color-border-strong: #33486B;
+  --color-border: #22354F;
+  --color-border-strong: #324B6E;
 
   --color-focus-ring: #2DD4BF;
 

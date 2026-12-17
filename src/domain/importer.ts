@@ -536,6 +536,12 @@ export function validarArquivoInicial(raw: unknown): ResultadoValidacao<ArquivoI
                 mensagem: 'diaPrevistoLancamento inválido.',
               });
             }
+            if (p.conferencias !== undefined && !Array.isArray(p.conferencias)) {
+              erros.push({
+                campo: `cartoes[${ci}].parcelamentosObservados[${pi}].conferencias`,
+                mensagem: 'conferencias deve ser lista.',
+              });
+            }
           });
         }
       }
@@ -634,6 +640,12 @@ export function validarBackupCompleto(raw: unknown): ResultadoValidacao<BackupCo
       mensagem: `Versão de backup não suportada (${String(raw.versao)}).`,
     });
   }
+  if (typeof raw.exportadoEm !== 'string' || !raw.exportadoEm.trim()) {
+    erros.push({
+      campo: 'exportadoEm',
+      mensagem: 'Data de exportação ausente ou inválida no backup.',
+    });
+  }
   if (!isRecord(raw.estado)) {
     erros.push({ campo: 'estado', mensagem: 'Objeto "estado" ausente no backup.' });
     return { valido: false, erros };
@@ -642,11 +654,11 @@ export function validarBackupCompleto(raw: unknown): ResultadoValidacao<BackupCo
   const st = raw.estado;
   if (
     typeof st.versaoEsquema === 'number' &&
-    (!Number.isInteger(st.versaoEsquema) || st.versaoEsquema > VERSAO_ESQUEMA_ATUAL)
+    (!Number.isInteger(st.versaoEsquema) || st.versaoEsquema < 1 || st.versaoEsquema > VERSAO_ESQUEMA_ATUAL)
   ) {
     erros.push({
       campo: 'estado.versaoEsquema',
-      mensagem: `Esquema do backup (${String(st.versaoEsquema)}) superior ao suportado.`,
+      mensagem: `Esquema do backup (${String(st.versaoEsquema)}) não suportado.`,
     });
   }
   if (st.moeda !== 'BRL') {
@@ -654,6 +666,28 @@ export function validarBackupCompleto(raw: unknown): ResultadoValidacao<BackupCo
   }
   if (!validarDataCivil(st.dataReferenciaHoje)) {
     erros.push({ campo: 'estado.dataReferenciaHoje', mensagem: 'Data de referência inválida.' });
+  }
+  if (st.categorias !== undefined && !Array.isArray(st.categorias)) {
+    erros.push({ campo: 'estado.categorias', mensagem: 'Lista de categorias inválida.' });
+  }
+  if (st.provisoes !== undefined && !Array.isArray(st.provisoes)) {
+    erros.push({ campo: 'estado.provisoes', mensagem: 'Lista de provisões inválida.' });
+  }
+  if (st.revisoesSemanais !== undefined && !Array.isArray(st.revisoesSemanais)) {
+    erros.push({ campo: 'estado.revisoesSemanais', mensagem: 'Lista de revisões semanais inválida.' });
+  }
+  if (st.dividasInventario !== undefined && !Array.isArray(st.dividasInventario)) {
+    erros.push({ campo: 'estado.dividasInventario', mensagem: 'Inventário de dívidas deve ser lista.' });
+  }
+  if (
+    st.perfilFinanceiro !== undefined &&
+    st.perfilFinanceiro !== null &&
+    !isRecord(st.perfilFinanceiro)
+  ) {
+    erros.push({ campo: 'estado.perfilFinanceiro', mensagem: 'Perfil financeiro inválido.' });
+  }
+  if (st.plano90Dias !== undefined && st.plano90Dias !== null && !isRecord(st.plano90Dias)) {
+    erros.push({ campo: 'estado.plano90Dias', mensagem: 'Progresso do plano de 90 dias inválido.' });
   }
   if (!Array.isArray(st.contas) || !Array.isArray(st.movimentos) || !Array.isArray(st.cartoes)) {
     erros.push({ campo: 'estado', mensagem: 'Estruturas obrigatórias (contas, movimentos, cartoes) inválidas.' });
@@ -664,6 +698,11 @@ export function validarBackupCompleto(raw: unknown): ResultadoValidacao<BackupCo
         erros.push({ campo: `estado.contas[${idx}]`, mensagem: 'Conta corrompida ou centavos inválidos.' });
       } else {
         contaIds.add(c.id);
+      }
+    });
+    st.cartoes.forEach((c, idx) => {
+      if (!isRecord(c) || typeof c.id !== 'string' || typeof c.nome !== 'string') {
+        erros.push({ campo: `estado.cartoes[${idx}]`, mensagem: 'Cartão corrompido no backup.' });
       }
     });
     st.movimentos.forEach((m, idx) => {
@@ -789,7 +828,7 @@ function converterCartaoInicial(c: ArquivoInicialCartao, dataBase: string): Cart
       proximoMesVencimento: p.proximoMesVencimento,
       diaPrevistoLancamento: p.diaPrevistoLancamento,
       valorUltimaParcelaCentavos: null,
-      conferencias: p.conferencias.map((cf) => ({ ...cf })),
+      conferencias: (p.conferencias ?? []).map((cf) => ({ ...cf })),
       canceladoAPartirDe: null,
       observacao: p.observacao ?? null,
     }),
@@ -1311,7 +1350,7 @@ function mesclarRevisaoPosterior(
           proximoMesVencimento: pNovo.proximoMesVencimento,
           diaPrevistoLancamento: pNovo.diaPrevistoLancamento,
           valorUltimaParcelaCentavos: null,
-          conferencias: pNovo.conferencias.map((cf) => ({ ...cf })),
+          conferencias: (pNovo.conferencias ?? []).map((cf) => ({ ...cf })),
           canceladoAPartirDe: null,
           observacao: pNovo.observacao ?? null,
         });

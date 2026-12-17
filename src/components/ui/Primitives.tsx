@@ -257,8 +257,15 @@ export const MoneyInput: React.FC<{
 }) => {
   const autoId = useId();
   const fieldId = id ?? autoId;
+  const { privacidade } = useApp();
+  const [focado, setFocado] = useState(false);
   const parsed = parseBRLParaCentavos(value);
   const invalidNeg = !allowNegative && parsed !== null && parsed < 0;
+  const invalidFormat =
+    value.trim() !== '' &&
+    parsed === null &&
+    !(allowNegative && value.trim() === '-');
+  const exibirMascara = privacidade && !focado && value.trim() !== '';
 
   return (
     <div className="space-y-1.5">
@@ -285,8 +292,10 @@ export const MoneyInput: React.FC<{
           inputMode="decimal"
           enterKeyHint="done"
           autoFocus={autoFocus}
-          value={value}
+          value={exibirMascara ? '••••••' : value}
           placeholder={placeholder}
+          onFocus={() => setFocado(true)}
+          onBlur={() => setFocado(false)}
           onChange={(e) => {
             const raw = e.target.value;
             const c = parseBRLParaCentavos(raw);
@@ -295,15 +304,18 @@ export const MoneyInput: React.FC<{
           className={`input-field tabular-nums pl-11 ${
             size === 'hero' ? 'text-2xl font-display font-bold min-h-[56px]' : ''
           }`}
-          aria-invalid={Boolean(error || invalidNeg)}
+          aria-invalid={Boolean(error || invalidNeg || invalidFormat)}
         />
       </div>
-      {(error || invalidNeg) && (
+      {(error || invalidNeg || invalidFormat) && (
         <p className="text-xs font-medium" style={{ color: 'var(--color-danger)' }}>
-          {error ?? 'Informe um valor positivo em reais (ex.: 45,90).'}
+          {error ??
+            (invalidNeg
+              ? 'Informe um valor positivo em reais (ex.: 45,90).'
+              : 'Formato inválido — use vírgula para centavos (ex.: 45,90 ou 1.250,00).')}
         </p>
       )}
-      {!error && !invalidNeg && helperText && (
+      {!error && !invalidNeg && !invalidFormat && helperText && (
         <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
           {helperText}
         </p>
@@ -633,19 +645,68 @@ export const Modal: React.FC<{
 }> = ({ open, onClose, title, subtitle, maxWidth = 'md', footer, children }) => {
   const titleId = useId();
   const { plataforma } = useApp();
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
+    const previousFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const unlock = lockBodyScroll();
+
+    const getFocusables = (): HTMLElement[] => {
+      const container = dialogRef.current;
+      if (!container) return [];
+      return Array.from(
+        container.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ).filter((el) => el.offsetParent !== null || el === document.activeElement);
+    };
+
+    // Move focus inside dialog if no child autoFocused
+    const container = dialogRef.current;
+    if (container && !container.contains(document.activeElement)) {
+      const first = getFocusables()[0];
+      if (first) first.focus();
+      else container.focus();
+    }
+
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === 'Tab') {
+        const focusables = getFocusables();
+        if (focusables.length === 0) {
+          e.preventDefault();
+          return;
+        }
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const active = document.activeElement;
+        if (e.shiftKey) {
+          if (active === first || !dialogRef.current?.contains(active)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (active === last || !dialogRef.current?.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       unlock();
       window.removeEventListener('keydown', onKey);
+      if (previousFocus && previousFocus.isConnected) {
+        previousFocus.focus();
+      }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -665,6 +726,8 @@ export const Modal: React.FC<{
       }}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

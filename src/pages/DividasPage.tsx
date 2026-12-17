@@ -26,7 +26,7 @@ import {
   removerPropostaConsignado,
 } from '../domain/actions';
 import { formatarDataBR } from '../domain/date';
-import { centavosParaInput, formatBP, formatBRL, mascararTextoSePrivado } from '../domain/money';
+import { centavosParaInput, formatBP, formatBRL, mascararTextoSePrivado, parsePercentualBR } from '../domain/money';
 import type { Centavos } from '../domain/types';
 import {
   AlertBanner,
@@ -40,10 +40,21 @@ import {
 } from '../components/ui/Primitives';
 import { DebtPayoffChart } from '../components/charts/FinancialCharts';
 import { AdvancedDisclosure, AssistantPageGuide } from '../components/ui/AssistantPageGuide';
+import { DebtGuidanceToolkit } from '../components/debt/DebtGuidanceToolkit';
 
 export const DividasPage: React.FC = () => {
-  const { estado, atualizarEstado, privacidade } = useApp();
+  const { estado, atualizarEstado, privacidade, subAbaAlvo, consumirSubAbaAlvo } = useApp();
   const mask = (t: string) => mascararTextoSePrivado(t, privacidade);
+
+  useEffect(() => {
+    if (subAbaAlvo === 'ferramentas') {
+      consumirSubAbaAlvo();
+      const el = document.getElementById('ferramentas-dividas');
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }
+  }, [subAbaAlvo, consumirSubAbaAlvo]);
   const [confirmarExcluirEmp, setConfirmarExcluirEmp] = useState(false);
   const contrato = estado.consignado;
   const saldos = useMemo(() => calcularSaldosContas(estado), [estado]);
@@ -460,7 +471,7 @@ export const DividasPage: React.FC = () => {
                     >
                       Análise do crédito
                     </Badge>
-                    <strong className="text-sm">{al.titulo}</strong>
+                    <strong className="text-sm">{mask(al.titulo)}</strong>
                   </div>
                   <p className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
                     {mask(al.mensagem)}
@@ -835,6 +846,11 @@ export const DividasPage: React.FC = () => {
         </Card>
       </AdvancedDisclosure>
 
+      {/* PDF Ch. 2 Toolkit: Multi-Debt Avalanche vs Snowball, Amortize vs Invest, Price vs SAC, Negotiation Scripts */}
+      <div id="ferramentas-dividas" className="scroll-mt-20">
+        <DebtGuidanceToolkit />
+      </div>
+
       {/* Modal: Register Manual Loan */}
       <Modal
         open={modalNovoEmp}
@@ -845,16 +861,16 @@ export const DividasPage: React.FC = () => {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!empCredor.trim() || !empParcelaC || empParcelaC <= 0) return;
-            const jNum = empJurosPct.trim() ? Number(empJurosPct.replace(',', '.')) : NaN;
-            const cNum = empCetAnualPct.trim() ? Number(empCetAnualPct.replace(',', '.')) : NaN;
+            const jNum = parsePercentualBR(empJurosPct);
+            const cNum = parsePercentualBR(empCetAnualPct);
             await atualizarEstado(
               (atual) =>
                 cadastrarEmprestimoConsignado(atual, {
                   credor: empCredor,
                   parcelaCentavos: empParcelaC,
                   prazoOriginalMeses: Math.max(1, Math.min(360, Number(empPrazo) || 12)),
-                  jurosMensaisBp: Number.isFinite(jNum) && jNum >= 0 ? Math.round(jNum * 100) : null,
-                  cetAnualBp: Number.isFinite(cNum) && cNum >= 0 ? Math.round(cNum * 100) : null,
+                  jurosMensaisBp: jNum !== null && jNum >= 0 ? Math.round(jNum * 100) : null,
+                  cetAnualBp: cNum !== null && cNum >= 0 ? Math.round(cNum * 100) : null,
                   contratadoEm: atual.dataReferenciaHoje,
                 }),
               { toast: { tipo: 'sucesso', titulo: 'Empréstimo cadastrado' } },

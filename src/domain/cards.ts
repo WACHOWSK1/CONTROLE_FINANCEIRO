@@ -106,6 +106,19 @@ export function gerarCronogramaParcelamentoObservado(
   motivoRevisao: string | null;
   parcelas: ParcelaObservadaGerada[];
 } {
+  // Unanchored installment explicitly marked as ended/cancelled leaves the review queue cleanly
+  if (
+    parc.canceladoAPartirDe &&
+    parc.primeiroMesVencimento === null &&
+    (parc.proximaParcelaNumero === null || parc.proximoMesVencimento === null)
+  ) {
+    return {
+      emRevisao: false,
+      motivoRevisao: null,
+      parcelas: [],
+    };
+  }
+
   if (parc.quantidadeOriginal === null || parc.quantidadeOriginal < 1) {
     return {
       emRevisao: true,

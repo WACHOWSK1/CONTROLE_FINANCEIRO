@@ -164,20 +164,34 @@ export function listarCompetencias(inicio: Competencia, quantidade: number): Com
 }
 
 /**
+ * Converts an ISO timestamp string into a civil date in America/Sao_Paulo timezone,
+ * preventing post-21:00 BRT dates from showing as tomorrow via UTC `.slice(0, 10)`.
+ */
+export function isoParaDataCivilSaoPaulo(iso: string | null | undefined): DataCivil | null {
+  if (!iso || typeof iso !== 'string') return null;
+  if (validarDataCivil(iso)) return iso;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return hojeSaoPaulo(parsed);
+}
+
+/**
  * Suggests first invoice due competence for a credit card purchase given closing day & due day.
- * If closing day is unknown, returns null (caller asks user explicitly).
+ * If closing day is unknown or purchase date is invalid, returns null (caller asks user explicitly).
  */
 export function sugerirPrimeiraFaturaCompra(
   dataCompra: DataCivil,
   diaFechamento: number | null,
   diaVencimento: number | null,
 ): Competencia | null {
-  if (diaFechamento === null) return null;
+  if (diaFechamento === null || !validarDataCivil(dataCompra)) return null;
   const compCompra = extrairCompetencia(dataCompra);
+  const { ano, mes } = parsearCompetencia(compCompra);
   const diaCompra = extrairDia(dataCompra);
+  const diaFechamentoEfetivo = Math.min(diaFechamento, diasNoMes(ano, mes));
 
   // If purchase is strictly before closing day, enters current cycle; on or after closing day -> next cycle.
-  const cicloFechamento = diaCompra < diaFechamento ? compCompra : adicionarMeses(compCompra, 1);
+  const cicloFechamento = diaCompra < diaFechamentoEfetivo ? compCompra : adicionarMeses(compCompra, 1);
 
   // If due day <= closing day, the invoice closing in month M is due in M+1.
   if (diaVencimento !== null && diaVencimento <= diaFechamento) {

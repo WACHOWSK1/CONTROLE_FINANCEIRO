@@ -117,7 +117,8 @@ export function calcularVirada(estado: EstadoApp): ResumoVirada {
   const compDez = estado.dezembro
     ? `${estado.dezembro.ano}-12`
     : extrairCompetencia(estado.dataReferenciaHoje);
-  const primeiroMes = estado.folha?.primeiroMesFinanciado ?? adicionarMeses(compDez, 1);
+  const primeiroMes =
+    estado.folha?.primeiroMesFinanciado ?? (estado.dezembro ? adicionarMeses(compDez, 1) : compDez);
 
   const contasOp = estado.contas.filter((c) => c.incluirNoCaixaOperacional);
   const contasOpIds = new Set(contasOp.map((c) => c.id));
@@ -378,8 +379,9 @@ export function calcularPrevisaoMensal(
     rendaExtraConsideradaCentavos +
     outrasEntradasPrevistas;
 
-  // 2. Outside-card expenses by category (realized purchases CONSUME budget, never double-sum!)
+  // 2. Outside-card expenses by category (realized + predicted purchases CONSUME budget, never double-sum!)
   const gastoRealizadoPorCat: Record<string, Centavos> = {};
+  const gastoPrevistoPorCat: Record<string, Centavos> = {};
   let saidasSemCategoriaPrevistas = 0;
   let saidasSemCategoriaRealizadas = 0;
 
@@ -390,7 +392,7 @@ export function calcularPrevisaoMensal(
     if (m.tipo !== 'saida') continue;
     // Exclude card invoice payments (counted via cards block to prevent double counting)
     if (m.faturaVinculo) continue;
-    // Exclude expenses covered by a previously funded provision (they consume the provision once)
+    // Exclude expenses covered by a previously funded provision (count only overrun if any)
     if (m.provisaoId) continue;
 
     const val =
@@ -401,6 +403,8 @@ export function calcularPrevisaoMensal(
     if (m.categoriaId && estado.categorias.some((c) => c.id === m.categoriaId && c.ativa)) {
       if (m.estado === 'confirmado') {
         gastoRealizadoPorCat[m.categoriaId] = (gastoRealizadoPorCat[m.categoriaId] ?? 0) + val;
+      } else {
+        gastoPrevistoPorCat[m.categoriaId] = (gastoPrevistoPorCat[m.categoriaId] ?? 0) + val;
       }
     } else {
       saidasSemCategoriaPrevistas += val;
@@ -422,8 +426,9 @@ export function calcularPrevisaoMensal(
           : cat.baseMensalCentavos
         : 0;
       const realizado = gastoRealizadoPorCat[cat.id] ?? 0;
-      const efetivo = Math.max(planejado, realizado);
-      const restante = Math.max(0, planejado - realizado);
+      const previstoCat = gastoPrevistoPorCat[cat.id] ?? 0;
+      const efetivo = Math.max(planejado, realizado + previstoCat);
+      const restante = Math.max(0, planejado - realizado - previstoCat);
       const percentualConsumido =
         planejado > 0 ? Math.round((realizado / planejado) * 100) : realizado > 0 ? 100 : 0;
 
@@ -677,7 +682,7 @@ export function calcularQuantoCabeGastarHoje(
         : resolverDiaNoMes(adicionarMeses(compAtual, 1), estado.folha.diaHabitualCredito);
   }
 
-  if (!proximaEntradaSalarialData) {
+  if (estado.folha !== null && !proximaEntradaSalarialData) {
     pendenciasBloqueantes.push('Falta informar a data do próximo crédito salarial.');
   }
 
@@ -694,12 +699,14 @@ export function calcularQuantoCabeGastarHoje(
     if (!contasOpIds.has(m.contaId)) continue;
 
     const dataEfetiva = m.dataVencimento ?? m.dataOcorrencia;
+    const direcao: 'entrada' | 'saida' =
+      m.tipo === 'entrada' || m.tipo === 'transferencia_entrada' ? 'entrada' : 'saida';
     const evento: EventoCalendarioDiario = {
       id: m.id,
       data: dataEfetiva,
       competencia: m.mesFinanciado,
       titulo: m.descricao,
-      tipo: m.tipo === 'entrada' ? 'entrada' : 'saida',
+      tipo: direcao,
       valorCentavos: m.valorPrevistoCentavos,
       estado: 'previsto',
       // Only explicitly informed or documented inflows are treated as firm (never unconfirmed estimates!)
@@ -711,13 +718,16 @@ export function calcularQuantoCabeGastarHoje(
 
     if (!dataEfetiva) {
       eventosSemData.push(evento);
-      if (m.tipo === 'saida' && m.essencial) {
+      if (direcao === 'saida' && m.essencial) {
         pendenciasBloqueantes.push(`Falta informar a data de "${m.descricao}".`);
       }
       continue;
     }
 
-    if (
+    // Overdue unpaid operational outflows (< dataHoje) hit immediately today; future events stay within horizon
+    if (direcao === 'saida' && compararDatas(dataEfetiva, dataHoje) < 0) {
+      eventosComData.push({ ...evento, data: dataHoje });
+    } else if (
       compararDatas(dataEfetiva, dataHoje) >= 0 &&
       compararDatas(dataEfetiva, dataFimHorizonte) <= 0
     ) {
@@ -727,7 +737,7 @@ export function calcularQuantoCabeGastarHoje(
     }
   }
 
-  // 2. Card invoices falling in horizon (or missing due date) — walk every month between compHoje and compFim
+  // 2. Card invoices falling in horizon (or overdue unpaid from previous month, or missing due date)
   const compHoje = extrairCompetencia(dataHoje);
   const compFim = extrairCompetencia(dataFimHorizonte);
   const compsNoHorizonte: Competencia[] = [];
@@ -737,18 +747,20 @@ export function calcularQuantoCabeGastarHoje(
     if (compararCompetencias(cursorComp, compFim) >= 0) break;
     cursorComp = adicionarMeses(cursorComp, 1);
   }
+  const compsParaFaturas = [adicionarMeses(compHoje, -1), ...compsNoHorizonte];
 
   for (const cartao of estado.cartoes) {
     if (cartao.diaVencimento === null) {
       pendenciasBloqueantes.push(`Falta informar o vencimento do ${cartao.nome}.`);
     }
 
-    for (const comp of compsNoHorizonte) {
+    for (const comp of compsParaFaturas) {
+      const ehMesAnterior = compararCompetencias(comp, compHoje) < 0;
       const fatura = calcularFaturaMes(cartao, comp, {
         hipotese: estado.planejamento.hipoteseFaturaNoCalendario,
       });
 
-      if (fatura.incompleta) {
+      if (!ehMesAnterior && fatura.incompleta) {
         pendenciasBloqueantes.push(fatura.mensagemIncompleta ?? `Falta a fatura do ${cartao.nome}.`);
       }
 
@@ -768,11 +780,11 @@ export function calcularQuantoCabeGastarHoje(
       };
 
       if (!fatura.dataVencimento) {
-        eventosSemData.push(ev);
-      } else if (
-        compararDatas(fatura.dataVencimento, dataHoje) >= 0 &&
-        compararDatas(fatura.dataVencimento, dataFimHorizonte) <= 0
-      ) {
+        if (!ehMesAnterior) eventosSemData.push(ev);
+      } else if (compararDatas(fatura.dataVencimento, dataHoje) < 0) {
+        // Unpaid overdue invoice hits immediately on day 0
+        eventosComData.push({ ...ev, data: dataHoje });
+      } else if (compararDatas(fatura.dataVencimento, dataFimHorizonte) <= 0) {
         eventosComData.push(ev);
       }
     }
@@ -790,13 +802,23 @@ export function calcularQuantoCabeGastarHoje(
     0,
   );
 
-  // 4. Essential category budgets still unspent in current competence (when applicable)
+  // 4. Essential category budgets still unspent in current competence + dated essential bills in next month before salary
   let orcamentoEssencialRestanteCentavos = 0;
-  if (!estado.folha || compararCompetencias(compHoje, estado.folha.primeiroMesFinanciado) >= 0) {
-    const prevAtual = calcularPrevisaoMensal(estado, compHoje, 0);
-    for (const cat of prevAtual.categoriasDetalhe) {
-      if (cat.essencial) {
+  for (const comp of compsNoHorizonte) {
+    if (estado.folha && compararCompetencias(comp, estado.folha.primeiroMesFinanciado) < 0) continue;
+    const prevComp = calcularPrevisaoMensal(estado, comp, 0);
+    for (const cat of prevComp.categoriasDetalhe) {
+      if (!cat.essencial || cat.restanteCentavos <= 0) continue;
+      if (comp === compHoje) {
         orcamentoEssencialRestanteCentavos += cat.restanteCentavos;
+      } else {
+        const catObj = estado.categorias.find((c) => c.id === cat.categoriaId);
+        if (catObj && catObj.diaVencimento !== null) {
+          const dtCat = resolverDiaNoMes(comp, catObj.diaVencimento);
+          if (compararDatas(dtCat, dataFimHorizonte) <= 0) {
+            orcamentoEssencialRestanteCentavos += cat.restanteCentavos;
+          }
+        }
       }
     }
   }
@@ -1186,20 +1208,33 @@ export function simularCompraCabeComprar(
       ? mAntes?.faturasDetalhe.find((f) => f.cartaoId === params.cartaoId)
       : undefined;
 
+    // If purchase falls before projection start (e.g., cash purchase in rollover month), evaluate against operational cash
+    const saldoTransicao = antes.virada.caixaTransicaoCentavos;
+    const resAntesFallback = mAntes ? mAntes.resultadoMesCentavos : saldoTransicao;
+    const resDepoisFallback = mDepois ? mDepois.resultadoMesCentavos : saldoTransicao - parcelasValores[idx];
+    const acumAntesFallback = mAntes ? mAntes.caixaAcumuladoCentavos : saldoTransicao;
+    const acumDepoisFallback = mDepois ? mDepois.caixaAcumuladoCentavos : saldoTransicao - parcelasValores[idx];
+
     return {
       competencia: comp,
       parcelaCentavos: parcelasValores[idx],
-      resultadoAntesCentavos: mAntes?.resultadoMesCentavos ?? 0,
-      resultadoDepoisCentavos: mDepois?.resultadoMesCentavos ?? -parcelasValores[idx],
-      acumuladoAntesCentavos: mAntes?.caixaAcumuladoCentavos ?? 0,
-      acumuladoDepoisCentavos: mDepois?.caixaAcumuladoCentavos ?? -parcelasValores[idx],
+      resultadoAntesCentavos: resAntesFallback,
+      resultadoDepoisCentavos: resDepoisFallback,
+      acumuladoAntesCentavos: acumAntesFallback,
+      acumuladoDepoisCentavos: acumDepoisFallback,
       incompleto: Boolean(mAntes?.incompleto),
       usaMediaNoCartao: fatAntes?.modoCalculo === 'media',
     };
   });
 
   const primeiroMesNegativo =
-    depois.meses.find((m) => m.resultadoMesCentavos < 0 || m.caixaAcumuladoCentavos < 0)?.competencia ??
+    depois.meses.find(
+      (m) =>
+        compararCompetencias(m.competencia, params.primeiroMesVencimento) >= 0 &&
+        (m.resultadoMesCentavos < 0 || m.caixaAcumuladoCentavos < 0),
+    )?.competencia ??
+    mesesAfetados.find((m) => m.resultadoDepoisCentavos < 0 || m.acumuladoDepoisCentavos < 0)
+      ?.competencia ??
     null;
 
   const mesesComConferenciaNecessaria = mesesAfetados
@@ -1210,6 +1245,15 @@ export function simularCompraCabeComprar(
   const ultimoDepois = depois.meses[depois.meses.length - 1]?.caixaAcumuladoCentavos ?? 0;
   const impactoNaReservaCentavos = ultimoDepois - ultimoAntes;
 
+  const geraNovoNegativoPosterior = depois.meses.some((mDepois) => {
+    if (compararCompetencias(mDepois.competencia, params.primeiroMesVencimento) < 0) return false;
+    const mAntes = antes.meses.find((m) => m.competencia === mDepois.competencia);
+    return (
+      mDepois.caixaAcumuladoCentavos < 0 &&
+      (mAntes === undefined || mAntes.caixaAcumuladoCentavos >= 0)
+    );
+  });
+
   return {
     parcelasValores,
     mesesAfetados,
@@ -1217,8 +1261,9 @@ export function simularCompraCabeComprar(
     impactoNaReservaCentavos,
     avisoMediaCartao,
     mesesComConferenciaNecessaria,
-    cabeSemNegativar: mesesAfetados.every(
-      (m) => m.resultadoDepoisCentavos >= 0 && m.acumuladoDepoisCentavos >= 0,
-    ),
+    cabeSemNegativar:
+      mesesAfetados.every(
+        (m) => m.resultadoDepoisCentavos >= 0 && m.acumuladoDepoisCentavos >= 0,
+      ) && !geraNovoNegativoPosterior,
   };
 }

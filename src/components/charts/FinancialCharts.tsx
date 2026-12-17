@@ -101,7 +101,7 @@ export const CashflowEvolutionChart: React.FC<{
               Receitas previstas
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: 'var(--color-brand-navy)' }} />
+              <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: 'var(--color-chart-navy)' }} />
               Saídas totais (fora + cartões)
             </span>
             <span className="inline-flex items-center gap-1.5">
@@ -144,7 +144,15 @@ export const CashflowEvolutionChart: React.FC<{
                     key={m.competencia}
                     tabIndex={0}
                     role="button"
+                    aria-pressed={isSelected}
                     aria-label={`${formatarCompetenciaBR(m.competencia)}: Receitas ${fmt(m.receitasPrevistasCentavos)}, Saídas ${fmt(despesasTotais)}, Acumulado ${fmt(m.caixaAcumuladoCentavos)}`}
+                    onClick={() => setAtivoIdx((prev) => (prev === i ? null : i))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setAtivoIdx((prev) => (prev === i ? null : i));
+                      }
+                    }}
                     onMouseEnter={() => setAtivoIdx(i)}
                     onMouseLeave={() => setAtivoIdx(null)}
                     onFocus={() => setAtivoIdx(i)}
@@ -176,7 +184,7 @@ export const CashflowEvolutionChart: React.FC<{
                       width={barW}
                       height={Math.max(2, yZero - yDesp)}
                       rx="4"
-                      fill="var(--color-brand-navy)"
+                      fill="var(--color-chart-navy)"
                       opacity={m.incompleto ? 0.55 : 0.88}
                     />
                     <text
@@ -425,31 +433,33 @@ export const ExpenseDistributionDonut: React.FC<{
           </ul>
         </div>
       ) : (
-        <table className="w-full text-sm border-collapse">
-          <thead>
-            <tr
-              className="border-b text-left text-xs uppercase"
-              style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}
-            >
-              <th className="py-2">Grupo</th>
-              <th className="py-2 text-right">Valor</th>
-              <th className="py-2 text-right">Participação</th>
-            </tr>
-          </thead>
-          <tbody>
-            {ativos.map((s) => (
-              <tr key={s.id} className="border-b" style={{ borderColor: 'var(--color-border)' }}>
-                <td className="py-2">{s.label}</td>
-                <td className="py-2 text-right tabular-nums">
-                  {formatBRL(s.valueCentavos, { privacidade })}
-                </td>
-                <td className="py-2 text-right tabular-nums">
-                  {((s.valueCentavos / total) * 100).toFixed(1)}%
-                </td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm border-collapse">
+            <thead>
+              <tr
+                className="border-b text-left text-xs uppercase"
+                style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}
+              >
+                <th className="py-2">Grupo</th>
+                <th className="py-2 text-right">Valor</th>
+                <th className="py-2 text-right">Participação</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {ativos.map((s) => (
+                <tr key={s.id} className="border-b" style={{ borderColor: 'var(--color-border)' }}>
+                  <td className="py-2">{s.label}</td>
+                  <td className="py-2 text-right tabular-nums">
+                    {formatBRL(s.valueCentavos, { privacidade })}
+                  </td>
+                  <td className="py-2 text-right tabular-nums">
+                    {((s.valueCentavos / total) * 100).toFixed(1)}%
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );
@@ -552,7 +562,7 @@ export const DebtPayoffChart: React.FC<{
         <div className="space-y-3">
           <div className="flex flex-wrap gap-4 text-xs" style={{ color: 'var(--color-text-secondary)' }}>
             <span className="inline-flex items-center gap-1.5">
-              <span className="w-5 border-t-2" style={{ borderColor: 'var(--color-brand-navy)' }} />
+              <span className="w-5 border-t-2" style={{ borderColor: 'var(--color-chart-navy)' }} />
               Sem extra ({base.mesesAteQuitar} meses)
             </span>
             {comparado && (
@@ -581,7 +591,7 @@ export const DebtPayoffChart: React.FC<{
             />
             <polyline
               fill="none"
-              stroke="var(--color-brand-navy)"
+              stroke="var(--color-chart-navy)"
               strokeWidth="2.5"
               points={toPath(base)}
             />
@@ -609,7 +619,7 @@ export const DebtPayoffChart: React.FC<{
           </svg>
         </div>
       ) : (
-        <div className="max-h-64 overflow-y-auto">
+        <div className="max-h-64 overflow-y-auto overflow-x-auto">
           <table className="w-full text-xs sm:text-sm border-collapse">
             <thead>
               <tr
@@ -674,7 +684,7 @@ export const CashWaterfallChart: React.FC<{
       delta: -mes.despesasForaCartoesPrevistasCentavos,
       inicio: mes.receitasPrevistasCentavos,
       fim: mes.receitasPrevistasCentavos - mes.despesasForaCartoesPrevistasCentavos,
-      cor: 'var(--color-brand-navy)',
+      cor: 'var(--color-chart-navy)',
     },
     {
       label: 'Faturas',
@@ -775,29 +785,31 @@ export const CashWaterfallChart: React.FC<{
           </svg>
         </div>
       ) : (
-        <table className="w-full text-sm border-collapse">
-          <thead>
-            <tr
-              className="border-b text-left text-xs uppercase"
-              style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}
-            >
-              <th className="py-2">Etapa</th>
-              <th className="py-2 text-right">Impacto</th>
-              <th className="py-2 text-right">Saldo parcial</th>
-            </tr>
-          </thead>
-          <tbody>
-            {etapas.map((et) => (
-              <tr key={et.label} className="border-b" style={{ borderColor: 'var(--color-border)' }}>
-                <td className="py-2 font-medium">{et.label}</td>
-                <td className="py-2 text-right tabular-nums">
-                  {formatBRL(et.delta, { privacidade, mostrarSinal: true })}
-                </td>
-                <td className="py-2 text-right tabular-nums font-semibold">{fmt(et.fim)}</td>
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm border-collapse">
+            <thead>
+              <tr
+                className="border-b text-left text-xs uppercase"
+                style={{ borderColor: 'var(--color-border)', color: 'var(--color-text-muted)' }}
+              >
+                <th className="py-2">Etapa</th>
+                <th className="py-2 text-right">Impacto</th>
+                <th className="py-2 text-right">Saldo parcial</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {etapas.map((et) => (
+                <tr key={et.label} className="border-b" style={{ borderColor: 'var(--color-border)' }}>
+                  <td className="py-2 font-medium">{et.label}</td>
+                  <td className="py-2 text-right tabular-nums">
+                    {formatBRL(et.delta, { privacidade, mostrarSinal: true })}
+                  </td>
+                  <td className="py-2 text-right tabular-nums font-semibold">{fmt(et.fim)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   );

@@ -222,14 +222,22 @@ export const CartoesPage: React.FC = () => {
             onSubmit={async (e) => {
               e.preventDefault();
               if (!novoCardNome.trim()) return;
+              const lim = novoCardLimiteStr.trim() ? parseBRLParaCentavos(novoCardLimiteStr) : null;
+              const med = novoCardMediaStr.trim() ? parseBRLParaCentavos(novoCardMediaStr) : null;
+              if (
+                (novoCardLimiteStr.trim() && (lim === null || lim < 0)) ||
+                (novoCardMediaStr.trim() && (med === null || med < 0))
+              ) {
+                return;
+              }
               await atualizarEstado(
                 (atual) =>
                   adicionarNovoCartao(atual, {
                     nome: novoCardNome,
                     diaFechamento: parseDiaOpcional(novoCardFech),
                     diaVencimento: parseDiaOpcional(novoCardVenc),
-                    limiteTotalCentavos: parseBRLParaCentavos(novoCardLimiteStr),
-                    mediaMensalCentavos: parseBRLParaCentavos(novoCardMediaStr),
+                    limiteTotalCentavos: lim,
+                    mediaMensalCentavos: med,
                     primeiroMesRecorrencias: competenciaSelecionada,
                   }),
                 { toast: { tipo: 'sucesso', titulo: 'Cartão adicionado' } },
@@ -1027,14 +1035,24 @@ export const CartoesPage: React.FC = () => {
                               item.origem === 'parcelamento_observado'
                                 ? 'parcelamento_observado'
                                 : 'compra_nova';
+                            const compraPai =
+                              origem === 'compra_nova'
+                                ? cartaoAtivo.compras.find((c) => c.id === item.entidadeId)
+                                : null;
+                            const valorEdicao = compraPai
+                              ? Math.abs(compraPai.valorTotalCentavos)
+                              : Math.abs(item.valorCentavos);
+                            const tituloLimpo = compraPai
+                              ? compraPai.descricao
+                              : item.titulo.replace(/\s*\(\d+\/\d+\)$/, '');
                             setItemParcelaEditar({
                               origem,
                               entidadeId: item.entidadeId,
-                              titulo: item.titulo.replace(/\s*\(\d+\/\d+\)$/, ''),
-                              valorCentavos: Math.abs(item.valorCentavos),
+                              titulo: tituloLimpo,
+                              valorCentavos: valorEdicao,
                             });
-                            setItemParcEdNome(item.titulo.replace(/\s*\(\d+\/\d+\)$/, ''));
-                            setItemParcEdValStr(centavosParaInput(Math.abs(item.valorCentavos)));
+                            setItemParcEdNome(tituloLimpo);
+                            setItemParcEdValStr(centavosParaInput(valorEdicao));
                           }}
                           className="btn-base btn-sm btn-ghost"
                           title="Editar nome ou valor"
@@ -1323,18 +1341,22 @@ export const CartoesPage: React.FC = () => {
           onSubmit={async (e) => {
             e.preventDefault();
             if (!novoCardNome.trim()) return;
+            const lim = novoCardLimiteStr.trim() ? parseBRLParaCentavos(novoCardLimiteStr) : null;
+            const med = novoCardMediaStr.trim() ? parseBRLParaCentavos(novoCardMediaStr) : null;
+            if (
+              (novoCardLimiteStr.trim() && (lim === null || lim < 0)) ||
+              (novoCardMediaStr.trim() && (med === null || med < 0))
+            ) {
+              return;
+            }
             await atualizarEstado(
               (atual) =>
                 adicionarNovoCartao(atual, {
                   nome: novoCardNome,
                   diaFechamento: parseDiaOpcional(novoCardFech),
                   diaVencimento: parseDiaOpcional(novoCardVenc),
-                  limiteTotalCentavos: novoCardLimiteStr.trim()
-                    ? parseBRLParaCentavos(novoCardLimiteStr)
-                    : null,
-                  mediaMensalCentavos: novoCardMediaStr.trim()
-                    ? parseBRLParaCentavos(novoCardMediaStr)
-                    : null,
+                  limiteTotalCentavos: lim,
+                  mediaMensalCentavos: med,
                   primeiroMesRecorrencias: competenciaSelecionada,
                 }),
               { toast: { tipo: 'sucesso', titulo: `Cartão "${novoCardNome}" adicionado` } },
@@ -1674,7 +1696,7 @@ export const CartoesPage: React.FC = () => {
                 e.preventDefault();
                 if (novoTotalBancoCentavos === null || novoTotalBancoCentavos < 0) return;
 
-                // Explicitly update coverage for EVERY recurrence (checked -> incluida, unchecked -> nao_incluida)
+                // Explicitly update coverage for EVERY recurrence, observed installment & purchase (checked -> incluida, unchecked -> nao_incluida)
                 const parcelamentosIncluidos = chavesParcIncluidas
                   .map((ch) => {
                     const it = parcelasALancar.find(
@@ -1686,6 +1708,25 @@ export const CartoesPage: React.FC = () => {
                   })
                   .filter((x): x is { parcelamentoId: string; numeroParcela: number } => x !== null);
 
+                const parcelamentosDesmarcados = parcelasALancar
+                  .filter(
+                    (p) =>
+                      p.origem === 'parcelamento_observado' &&
+                      p.numeroParcela &&
+                      !chavesParcIncluidas.includes(p.chave) &&
+                      p.cobertura === 'incluida',
+                  )
+                  .map((p) => ({ parcelamentoId: p.entidadeId, numeroParcela: p.numeroParcela! }));
+
+                const comprasDesmarcadasIds = parcelasALancar
+                  .filter(
+                    (p) =>
+                      p.origem === 'compra_nova' &&
+                      !idsComprasIncluidas.includes(p.entidadeId) &&
+                      p.cobertura === 'incluida',
+                  )
+                  .map((p) => p.entidadeId);
+
                 await atualizarEstado(
                   (atual) => {
                     let prox = atualizarReferenciaFatura(atual, {
@@ -1695,7 +1736,9 @@ export const CartoesPage: React.FC = () => {
                       dataConferencia: atual.dataReferenciaHoje,
                       recorrenciasIncluidasIds: idsRecIncluidas,
                       parcelamentosIncluidos,
+                      parcelamentosDesmarcados,
                       comprasIncluidasIds: idsComprasIncluidas,
+                      comprasDesmarcadasIds,
                     });
                     // Ensure unchecked recurrences are explicitly marked 'nao_incluida' so user can also UNCHECK an item cleanly!
                     for (const item of mensalidadesESeguro) {
@@ -1929,7 +1972,7 @@ export const CartoesPage: React.FC = () => {
                                 style={{
                                   backgroundColor: marcada ? 'var(--color-success)' : 'var(--color-surface)',
                                   borderColor: marcada ? 'var(--color-success)' : 'var(--color-border-strong)',
-                                  color: '#FFFFFF',
+                                  color: 'var(--color-on-success)',
                                 }}
                                 aria-hidden="true"
                               >
@@ -2146,7 +2189,7 @@ export const CartoesPage: React.FC = () => {
                                 style={{
                                   backgroundColor: marcada ? 'var(--color-success)' : 'var(--color-surface)',
                                   borderColor: marcada ? 'var(--color-success)' : 'var(--color-border-strong)',
-                                  color: '#FFFFFF',
+                                  color: 'var(--color-on-success)',
                                 }}
                                 aria-hidden="true"
                               >
@@ -2177,9 +2220,18 @@ export const CartoesPage: React.FC = () => {
                                 type="button"
                                 aria-label={`Editar ${i.titulo}`}
                                 onClick={() => {
+                                  const compraPai = !ehObs
+                                    ? cartaoAtivo.compras.find((c) => c.id === i.entidadeId)
+                                    : null;
+                                  const valorEd = compraPai
+                                    ? Math.abs(compraPai.valorTotalCentavos)
+                                    : Math.abs(i.valorCentavos);
+                                  const nomeEd = compraPai
+                                    ? compraPai.descricao
+                                    : i.titulo.replace(/\s*\(\d+\/\d+\)$/, '');
                                   setItemEditInlineChave(editandoEste ? null : i.chave);
-                                  setInlineNome(i.titulo.replace(/\s*\(\d+\/\d+\)$/, ''));
-                                  setInlineValStr(centavosParaInput(Math.abs(i.valorCentavos)));
+                                  setInlineNome(nomeEd);
+                                  setInlineValStr(centavosParaInput(valorEd));
                                 }}
                                 className="btn-base btn-sm btn-ghost"
                                 title="Editar nome ou valor"
@@ -2276,7 +2328,7 @@ export const CartoesPage: React.FC = () => {
               )}
 
               <div
-                className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t sticky bottom-0 -mx-5 sm:-mx-6 px-5 sm:px-6 pb-1"
+                className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t sticky bottom-0 -mx-4 sm:-mx-5 px-4 sm:px-5 pb-1"
                 style={{
                   borderColor: 'var(--color-border)',
                   backgroundColor: 'var(--color-surface)',
@@ -2778,6 +2830,7 @@ export const CartoesPage: React.FC = () => {
             <div key={idx} className="grid grid-cols-5 gap-2">
               <input
                 type="text"
+                aria-label={`Nome do serviço ${idx + 1}`}
                 placeholder={`Serviço ${idx + 1}`}
                 value={linha.nome}
                 onChange={(e) =>
@@ -2785,11 +2838,12 @@ export const CartoesPage: React.FC = () => {
                     prev.map((item, i) => (i === idx ? { ...item, nome: e.target.value } : item)),
                   )
                 }
-                className="input-field col-span-3 text-sm"
+                className="input-field col-span-3 min-w-0 text-sm"
               />
               <input
                 type="text"
                 inputMode="decimal"
+                aria-label={`Valor do serviço ${idx + 1}`}
                 placeholder="Valor (ex: 19,90)"
                 value={linha.valor}
                 onChange={(e) =>
@@ -2797,7 +2851,7 @@ export const CartoesPage: React.FC = () => {
                     prev.map((item, i) => (i === idx ? { ...item, valor: e.target.value } : item)),
                   )
                 }
-                className="input-field col-span-2 text-sm tabular-nums"
+                className="input-field col-span-2 min-w-0 text-sm tabular-nums"
               />
             </div>
           ))}

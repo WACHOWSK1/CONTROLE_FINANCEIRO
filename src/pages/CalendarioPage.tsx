@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   Calendar,
@@ -38,6 +38,7 @@ import {
   MoneyText,
 } from '../components/ui/Primitives';
 import { AssistantPageGuide } from '../components/ui/AssistantPageGuide';
+import { Weekly13ForecastPanel } from '../components/cashflow/Weekly13ForecastPanel';
 
 export const CalendarioPage: React.FC = () => {
   const {
@@ -49,6 +50,8 @@ export const CalendarioPage: React.FC = () => {
     abrirRegistroRapido,
     abrirEntrevistaGuiada,
     setRota,
+    subAbaAlvo,
+    consumirSubAbaAlvo,
     privacidade,
   } = useApp();
   const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
@@ -57,7 +60,15 @@ export const CalendarioPage: React.FC = () => {
     [estado.contas],
   );
 
-  const [aba, setAba] = useState<'calendario' | 'extrato'>('calendario');
+  const [aba, setAba] = useState<'calendario' | 'semanas13' | 'extrato'>('calendario');
+
+  useEffect(() => {
+    if (!subAbaAlvo) return;
+    if (subAbaAlvo === 'semanas13' || subAbaAlvo === 'extrato' || subAbaAlvo === 'calendario') {
+      setAba(subAbaAlvo);
+      consumirSubAbaAlvo();
+    }
+  }, [subAbaAlvo, consumirSubAbaAlvo]);
   const [filtroEstado, setFiltroEstado] = useState<'todos' | 'previsto' | 'confirmado'>('todos');
   const [filtroContaId, setFiltroContaId] = useState<string>('todas');
 
@@ -324,16 +335,17 @@ export const CalendarioPage: React.FC = () => {
       {/* Top Action Strip & Tab Switcher */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div
-          className="grid grid-cols-2 sm:inline-flex p-1 rounded-xl"
+          className="flex overflow-x-auto no-scrollbar p-1 rounded-xl gap-1"
           style={{ backgroundColor: 'var(--color-surface-muted)' }}
           role="tablist"
+          aria-label="Visualizações de contas e calendário"
         >
           <button
             type="button"
             role="tab"
             aria-selected={aba === 'calendario'}
             onClick={() => setAba('calendario')}
-            className="min-h-[40px] px-4 rounded-lg text-sm font-semibold transition-colors"
+            className="min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors"
             style={{
               backgroundColor: aba === 'calendario' ? 'var(--color-surface)' : 'transparent',
               color: aba === 'calendario' ? 'var(--color-text)' : 'var(--color-text-secondary)',
@@ -344,9 +356,22 @@ export const CalendarioPage: React.FC = () => {
           <button
             type="button"
             role="tab"
+            aria-selected={aba === 'semanas13'}
+            onClick={() => setAba('semanas13')}
+            className="min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors"
+            style={{
+              backgroundColor: aba === 'semanas13' ? 'var(--color-surface)' : 'transparent',
+              color: aba === 'semanas13' ? 'var(--color-text)' : 'var(--color-text-secondary)',
+            }}
+          >
+            Previsão 13 semanas
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={aba === 'extrato'}
             onClick={() => setAba('extrato')}
-            className="min-h-[40px] px-4 rounded-lg text-sm font-semibold transition-colors"
+            className="min-h-[40px] px-3.5 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors"
             style={{
               backgroundColor: aba === 'extrato' ? 'var(--color-surface)' : 'transparent',
               color: aba === 'extrato' ? 'var(--color-text)' : 'var(--color-text-secondary)',
@@ -564,7 +589,7 @@ export const CalendarioPage: React.FC = () => {
         </div>
       )}
 
-      {aba === 'calendario' ? (
+      {aba === 'calendario' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Scheduled Timeline */}
           <Card padding="lg" className="lg:col-span-7 space-y-4">
@@ -770,7 +795,11 @@ export const CalendarioPage: React.FC = () => {
             )}
           </Card>
         </div>
-      ) : (
+      )}
+
+      {aba === 'semanas13' && <Weekly13ForecastPanel />}
+
+      {aba === 'extrato' && (
         /* Full Filterable Statement */
         <Card padding="lg" className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

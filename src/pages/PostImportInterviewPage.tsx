@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -24,6 +24,7 @@ import {
   aplicarRespostaDatasRenda,
   aplicarRespostaEncargosConta,
   aplicarRespostaParcelamentos,
+  aplicarRespostaPerfilRealidade,
   aplicarRespostaRecorrenciaSituacao,
   contarPendenciasEntrevista,
   gerarPassosEntrevista,
@@ -40,10 +41,17 @@ import { extrairCompetencia, formatarCompetenciaBR } from '../domain/date';
 import { centavosParaInput, formatBRL, mascararTextoSePrivado } from '../domain/money';
 import type {
   Centavos,
+  EstadoApp,
   EstadoCobertura,
   SituacaoRecorrencia,
 } from '../domain/types';
 import { Badge, Card, IntegerInput, MoneyInput, MoneyText } from '../components/ui/Primitives';
+import { criarPerfilFinanceiroPadrao } from '../domain/actions';
+import {
+  RealityProfileStep,
+  type RealityProfileDraft,
+} from '../components/interview/RealityProfileStep';
+import { InterviewDiagnosisSummary } from '../components/interview/InterviewDiagnosisSummary';
 
 interface OptionCardProps {
   selected: boolean;
@@ -76,7 +84,7 @@ const OptionCard: React.FC<OptionCardProps> = ({
       style={{
         backgroundColor: selected ? 'var(--color-primary)' : 'transparent',
         borderColor: selected ? 'var(--color-primary)' : 'var(--color-border-strong)',
-        color: '#FFFFFF',
+        color: 'var(--color-on-primary)',
       }}
       aria-hidden="true"
     >
@@ -125,6 +133,16 @@ const DayPicker: React.FC<DayPickerProps> = ({
     valor !== null && !sugestoes.includes(valor) ? String(valor) : '',
   );
 
+  useEffect(() => {
+    if (valor !== null && !sugestoes.includes(valor)) {
+      setModoOutro(true);
+      setOutroStr(String(valor));
+    }
+  }, [valor, sugestoes]);
+
+  const outroInvalido =
+    outroStr !== '' && (!Number.isInteger(Number(outroStr)) || Number(outroStr) < 1 || Number(outroStr) > 31);
+
   return (
     <div className="space-y-2.5">
       <div>
@@ -166,8 +184,10 @@ const DayPicker: React.FC<DayPickerProps> = ({
           onClick={() => {
             setModoOutro(true);
             const parsed = Number(outroStr);
-            if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 31) {
+            if (outroStr !== '' && Number.isInteger(parsed) && parsed >= 1 && parsed <= 31) {
               onChange(parsed);
+            } else {
+              onChange(null);
             }
           }}
           className="min-h-[48px] px-2 rounded-xl text-sm font-semibold border-2 transition-colors"
@@ -182,31 +202,40 @@ const DayPicker: React.FC<DayPickerProps> = ({
       </div>
 
       {modoOutro && (
-        <div className="surface-subtle p-3 flex items-center gap-3">
-          <label htmlFor={`${idPrefix}-outro`} className="text-xs font-semibold shrink-0">
-            Digite o dia (1 a 31):
-          </label>
-          <input
-            id={`${idPrefix}-outro`}
-            type="text"
-            inputMode="numeric"
-            pattern="[0-9]*"
-            enterKeyHint="done"
-            autoComplete="off"
-            value={outroStr}
-            onChange={(e) => {
-              const dig = e.target.value.replace(/\D/g, '').slice(0, 2);
-              setOutroStr(dig);
-              const n = Number(dig);
-              if (dig !== '' && Number.isInteger(n) && n >= 1 && n <= 31) {
-                onChange(n);
-              } else {
-                onChange(null);
-              }
-            }}
-            placeholder="Ex.: 7"
-            className="input-field max-w-[120px] tabular-nums"
-          />
+        <div className="surface-subtle p-3 space-y-1.5">
+          <div className="flex items-center gap-3">
+            <label htmlFor={`${idPrefix}-outro`} className="text-xs font-semibold shrink-0">
+              Digite o dia (1 a 31):
+            </label>
+            <input
+              id={`${idPrefix}-outro`}
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              enterKeyHint="done"
+              autoComplete="off"
+              value={outroStr}
+              aria-invalid={outroInvalido}
+              onChange={(e) => {
+                const dig = e.target.value.replace(/\D/g, '').slice(0, 2);
+                setOutroStr(dig);
+                const n = Number(dig);
+                if (dig !== '' && Number.isInteger(n) && n >= 1 && n <= 31) {
+                  onChange(n);
+                } else {
+                  onChange(null);
+                }
+              }}
+              placeholder="Ex.: 7"
+              className="input-field max-w-[120px] tabular-nums"
+              style={outroInvalido ? { borderColor: 'var(--color-danger)' } : undefined}
+            />
+          </div>
+          {outroInvalido && (
+            <p className="text-xs" style={{ color: 'var(--color-danger)' }}>
+              Informe um dia entre 1 e 31.
+            </p>
+          )}
         </div>
       )}
 
@@ -253,13 +282,22 @@ export const PostImportInterviewPage: React.FC = () => {
   const fmtValor = (centavos: Centavos | null | undefined) =>
     formatBRL(centavos, { privacidade });
   const mask = (texto: string) => mascararTextoSePrivado(texto, privacidade);
-  const ehRetomada = estado.revisaoLocal > 1;
+  // Freeze resume detection at mount so toggling theme on the welcome screen never mutates the heading live
+  const [ehRetomada] = useState(() =>
+    estado.importacao
+      ? estado.atualizadoEm !== estado.importacao.importadoEm
+      : estado.revisaoLocal > 1,
+  );
+  const [precisavaConfirmarPrimeiraParcela] = useState(
+    () => Boolean(estado.consignado && !estado.consignado.pendenciaConciliacaoResolvida),
+  );
 
   // Freeze the step sequence when the interview mounts so answering a question
   // never shifts step numbers or breaks the "Voltar" button.
-  const [passos] = useState<PassoEntrevista[]>(() => gerarPassosEntrevista(estado));
+  const [passos, setPassos] = useState<PassoEntrevista[]>(() => gerarPassosEntrevista(estado));
   const [indice, setIndice] = useState(0);
   const [salvando, setSalvando] = useState(false);
+  const stepperRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   // Snapshot card items per step so user can freely toggle choices back and forth
   const [candidatasPorCartao] = useState<Record<string, string[]>>(() => {
@@ -272,7 +310,9 @@ export const PostImportInterviewPage: React.FC = () => {
     return mapa;
   });
 
-  const [recorrenciasAConferirPorCartao] = useState<Record<string, string[]>>(() => {
+  const [recorrenciasAConferirPorCartao, setRecorrenciasAConferirPorCartao] = useState<
+    Record<string, string[]>
+  >(() => {
     const mapa: Record<string, string[]> = {};
     for (const c of estado.cartoes) {
       const fat = obterPrimeiraFaturaAbertaComReferencia(c);
@@ -293,21 +333,29 @@ export const PostImportInterviewPage: React.FC = () => {
 
   // ---- Per-step local draft states (initialized from current estado) ----
 
-  // Step: encargos_conta
-  const contaOp = estado.contas.find((c) => c.incluirNoCaixaOperacional);
-  const [encargosOpcao, setEncargosOpcao] = useState<'zero' | 'valor' | 'depois'>(() => {
-    if (contaOp?.encargosPendentesCentavos === 0) return 'zero';
-    if (contaOp && contaOp.encargosPendentesCentavos !== null && contaOp.encargosPendentesCentavos > 0) {
-      return 'valor';
+  // Step: encargos_conta (keyed per operational account so multi-account states never collide!)
+  const [encargosPorConta, setEncargosPorConta] = useState<
+    Record<string, { opcao: 'zero' | 'valor' | 'depois'; str: string; centavos: Centavos | null }>
+  >(() => {
+    const mapa: Record<
+      string,
+      { opcao: 'zero' | 'valor' | 'depois'; str: string; centavos: Centavos | null }
+    > = {};
+    for (const c of estado.contas.filter((x) => x.incluirNoCaixaOperacional)) {
+      const opcao: 'zero' | 'valor' | 'depois' =
+        c.encargosPendentesCentavos === 0
+          ? 'zero'
+          : c.encargosPendentesCentavos !== null && c.encargosPendentesCentavos > 0
+            ? 'valor'
+            : 'depois';
+      mapa[c.id] = {
+        opcao,
+        str: c.encargosPendentesCentavos ? centavosParaInput(c.encargosPendentesCentavos) : '',
+        centavos: c.encargosPendentesCentavos ?? null,
+      };
     }
-    return 'depois';
+    return mapa;
   });
-  const [encargosStr, setEncargosStr] = useState(() =>
-    contaOp?.encargosPendentesCentavos ? centavosParaInput(contaOp.encargosPendentesCentavos) : '',
-  );
-  const [encargosCentavos, setEncargosCentavos] = useState<Centavos | null>(
-    contaOp?.encargosPendentesCentavos ?? null,
-  );
 
   // Step: ajuda_dezembro
   const [ajudaDezOpcao, setAjudaDezOpcao] = useState<'sim' | 'nao' | 'depois'>(() => {
@@ -380,6 +428,11 @@ export const PostImportInterviewPage: React.FC = () => {
           proximaParcelaNumero: p.proximaParcelaNumero ?? 1,
           quantidadeOriginal: p.quantidadeOriginal ?? 2,
           proximoMesVencimento: p.proximoMesVencimento ?? mesBaseParcelas,
+          original: {
+            proximaParcelaNumero: p.proximaParcelaNumero,
+            quantidadeOriginal: p.quantidadeOriginal,
+            proximoMesVencimento: p.proximoMesVencimento,
+          },
         };
       }
     }
@@ -413,6 +466,30 @@ export const PostImportInterviewPage: React.FC = () => {
     () => estado.planejamento.metasDeCorteAtivas,
   );
 
+  // Step: perfil_realidade (PDF Guide reality, habits & protection profile)
+  const [perfilDraft, setPerfilDraft] = useState<RealityProfileDraft>(() => {
+    const baseP = estado.perfilFinanceiro ?? criarPerfilFinanceiroPadrao();
+    const temNeg = estado.contas.some(
+      (c) => c.incluirNoCaixaOperacional && c.saldoInicialSemLimiteCentavos < 0,
+    );
+    return {
+      focoPrincipal: baseP.focoPrincipal,
+      estabilidadeRenda: baseP.estabilidadeRenda,
+      rendaMesFracoCentavos: baseP.rendaMesFracoCentavos,
+      possuiDependentes: baseP.possuiDependentes,
+      possuiSegundaRendaCasa: baseP.possuiSegundaRendaCasa,
+      valorSegundaRendaCentavos: baseP.valorSegundaRendaCentavos,
+      habitoDesafio: baseP.habitoDesafio,
+      temGarantiaEmRisco: baseP.temGarantiaEmRisco,
+      usaChequeEspecialOuRotativo: baseP.usaChequeEspecialOuRotativo || temNeg,
+      parcelasNaoCabemNaRenda: baseP.parcelasNaoCabemNaRenda,
+      pisoCaixaDesejadoCentavos: baseP.pisoCaixaDesejadoCentavos,
+      valorGatilhoImpulsoCentavos: baseP.valorGatilhoImpulsoCentavos,
+      possuiInvestimentos: baseP.possuiInvestimentos,
+      patrimonioInvestidoCentavos: baseP.patrimonioInvestidoCentavos,
+    };
+  });
+
   const passoAtual = passos[indice] ?? passos[0];
   const totalPassos = passos.length;
   const progressoPct = Math.round(((indice + 1) / Math.max(1, totalPassos)) * 100);
@@ -441,47 +518,118 @@ export const PostImportInterviewPage: React.FC = () => {
     [estado.categorias],
   );
 
-  // Scroll smoothly to top on every step change (safe on JSDOM & Android Chrome)
+  // Scroll smoothly to top & keep active desktop stepper pill centered on every step change
   useEffect(() => {
     document.documentElement.scrollTop = 0;
     document.body.scrollTop = 0;
+    const el = stepperRefs.current[indice];
+    if (el && typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+    }
   }, [indice]);
+
+  const contaEncargosAtualId =
+    passoAtual.contaId ??
+    estado.contas.find((c) => c.incluirNoCaixaOperacional && c.encargosPendentesCentavos === null)?.id ??
+    estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ??
+    'principal';
+  const encargosAtual = encargosPorConta[contaEncargosAtualId] ?? {
+    opcao: 'depois' as const,
+    str: '',
+    centavos: null,
+  };
+  const setEncargosAtual = (
+    patch: Partial<{ opcao: 'zero' | 'valor' | 'depois'; str: string; centavos: Centavos | null }>,
+  ) => {
+    setEncargosPorConta((prev) => ({
+      ...prev,
+      [contaEncargosAtualId]: {
+        ...(prev[contaEncargosAtualId] ?? { opcao: 'depois', str: '', centavos: null }),
+        ...patch,
+      },
+    }));
+  };
 
   const salvarPassoEAvancar = async () => {
     setSalvando(true);
     try {
       const p = passoAtual;
+      let ok = true;
 
       if (p.tipo === 'encargos_conta') {
         const valor =
-          encargosOpcao === 'zero'
+          encargosAtual.opcao === 'zero'
             ? 0
-            : encargosOpcao === 'valor' && encargosCentavos !== null && encargosCentavos >= 0
-              ? encargosCentavos
+            : encargosAtual.opcao === 'valor' &&
+                encargosAtual.centavos !== null &&
+                encargosAtual.centavos >= 0
+              ? encargosAtual.centavos
               : null;
-        await atualizarEstado((atual) => aplicarRespostaEncargosConta(atual, valor));
+        ok = await atualizarEstado((atual) =>
+          aplicarRespostaEncargosConta(atual, valor, p.contaId),
+        );
       } else if (p.tipo === 'ajuda_dezembro') {
         const resp =
           ajudaDezOpcao === 'sim' ? true : ajudaDezOpcao === 'nao' ? false : null;
-        await atualizarEstado((atual) => aplicarRespostaAjudaDezembro(atual, resp));
+        ok = await atualizarEstado((atual) => aplicarRespostaAjudaDezembro(atual, resp));
       } else if (p.tipo === 'datas_renda') {
-        await atualizarEstado((atual) =>
+        ok = await atualizarEstado((atual) =>
           aplicarRespostaDatasRenda(atual, diaSalario, diaAjuda),
         );
       } else if (p.tipo === 'datas_cartao' && p.cartaoId) {
         const d = datasCartoes[p.cartaoId] ?? { vencimento: null, fechamento: null };
-        await atualizarEstado((atual) =>
+        ok = await atualizarEstado((atual) =>
           aplicarRespostaDatasCartao(atual, p.cartaoId!, d.vencimento, d.fechamento),
         );
       } else if (p.tipo === 'recorrencias_confirmar' && p.cartaoId) {
         const decs = decisoesRec[p.cartaoId] ?? {};
-        await atualizarEstado((atual) =>
-          aplicarRespostaRecorrenciaSituacao(atual, p.cartaoId!, decs),
-        );
+        let proximoSnapshot: EstadoApp | null = null;
+        ok = await atualizarEstado((atual) => {
+          proximoSnapshot = aplicarRespostaRecorrenciaSituacao(atual, p.cartaoId!, decs);
+          return proximoSnapshot;
+        });
+        // If newly confirmed recurrences need open-invoice coverage on this card, make sure cobertura_fatura covers them!
+        if (ok && proximoSnapshot) {
+          const cardAtualizado = (proximoSnapshot as EstadoApp).cartoes.find(
+            (c) => c.id === p.cartaoId,
+          );
+          const fatAberta = cardAtualizado
+            ? obterPrimeiraFaturaAbertaComReferencia(cardAtualizado)
+            : null;
+          if (cardAtualizado && fatAberta) {
+            const novosIds = listarRecorrenciasAConferirNaFatura(
+              cardAtualizado,
+              fatAberta.mesVencimento,
+            ).map((r) => r.id);
+            if (novosIds.length > 0) {
+              setRecorrenciasAConferirPorCartao((prev) => ({
+                ...prev,
+                [cardAtualizado.id]: Array.from(
+                  new Set([...(prev[cardAtualizado.id] ?? []), ...novosIds]),
+                ),
+              }));
+              setPassos((prevPassos) => {
+                if (prevPassos.some((st) => st.id === `cobertura_fatura:${cardAtualizado.id}`)) {
+                  return prevPassos;
+                }
+                const copia = [...prevPassos];
+                copia.splice(indice + 1, 0, {
+                  id: `cobertura_fatura:${cardAtualizado.id}`,
+                  tipo: 'cobertura_fatura',
+                  tituloCurto: `Fatura — ${cardAtualizado.nome}`,
+                  ehPendencia: true,
+                  cartaoId: cardAtualizado.id,
+                  mesReferenciaFatura: fatAberta.mesVencimento,
+                });
+                return copia;
+              });
+            }
+          }
+        }
       } else if (p.tipo === 'cobertura_fatura' && p.cartaoId && p.mesReferenciaFatura) {
         const ids = recorrenciasAConferirPorCartao[p.cartaoId] ?? [];
         const cob = coberturaCartoes[p.cartaoId] ?? 'a_conferir';
-        await atualizarEstado((atual) =>
+        ok = await atualizarEstado((atual) =>
           aplicarRespostaCoberturaFaturaEmLote(
             atual,
             p.cartaoId!,
@@ -492,7 +640,7 @@ export const PostImportInterviewPage: React.FC = () => {
         );
       } else if (p.tipo === 'parcelas_revisao' && p.cartaoId) {
         const decs = decisoesParcelas[p.cartaoId] ?? {};
-        await atualizarEstado((atual) =>
+        ok = await atualizarEstado((atual) =>
           aplicarRespostaParcelamentos(atual, p.cartaoId!, decs, mesBaseParcelas),
         );
       } else if (p.tipo === 'consignado') {
@@ -505,7 +653,7 @@ export const PostImportInterviewPage: React.FC = () => {
           prazoNum > 0 &&
           prazoNum <= 360;
 
-        await atualizarEstado((atual) =>
+        ok = await atualizarEstado((atual) =>
           aplicarRespostaConsignado(atual, {
             primeiraParcelaConfirmada: consigPrimeiraParc === 'sim' ? true : null,
             ddc: temDDCValido
@@ -518,17 +666,23 @@ export const PostImportInterviewPage: React.FC = () => {
           }),
         );
       } else if (p.tipo === 'estilo_painel') {
-        await atualizarEstado((atual) =>
+        ok = await atualizarEstado((atual) =>
           aplicarPreferenciasPainel(atual, {
             modoSimples,
-            metasDeCorteAtivas: economiaMensalMetas > 0 ? ativarMetasCorte : atual.planejamento.metasDeCorteAtivas,
+            metasDeCorteAtivas:
+              economiaMensalMetas > 0 ? ativarMetasCorte : atual.planejamento.metasDeCorteAtivas,
           }),
+        );
+      } else if (p.tipo === 'perfil_realidade') {
+        ok = await atualizarEstado((atual) =>
+          aplicarRespostaPerfilRealidade(atual, perfilDraft),
         );
       } else if (p.tipo === 'resumo_final') {
         await concluirEntrevistaGuiada();
         return;
       }
 
+      if (!ok) return;
       setIndice((i) => Math.min(totalPassos - 1, i + 1));
     } finally {
       setSalvando(false);
@@ -537,8 +691,8 @@ export const PostImportInterviewPage: React.FC = () => {
 
   const podeContinuar = (() => {
     if (salvando) return false;
-    if (passoAtual.tipo === 'encargos_conta' && encargosOpcao === 'valor') {
-      return encargosCentavos !== null && encargosCentavos >= 0;
+    if (passoAtual.tipo === 'encargos_conta' && encargosAtual.opcao === 'valor') {
+      return encargosAtual.centavos !== null && encargosAtual.centavos >= 0;
     }
     if (passoAtual.tipo === 'consignado' && consigTemDDC === 'sim') {
       const prazo = Number(ddcPrazoStr);
@@ -624,6 +778,61 @@ export const PostImportInterviewPage: React.FC = () => {
             }}
           />
         </div>
+
+        {/* Desktop Visual Stepper Strip (justify-start prevents left-edge clipping when overflowing!) */}
+        <nav
+          aria-label="Etapas da entrevista guiada"
+          className="hidden md:flex items-center justify-start gap-1.5 max-w-4xl mx-auto px-4 py-2 overflow-x-auto no-scrollbar"
+        >
+          {passos.map((st, idx) => {
+            const ativo = idx === indice;
+            const concluido = idx < indice;
+            return (
+              <button
+                key={st.id}
+                ref={(el) => {
+                  stepperRefs.current[idx] = el;
+                }}
+                type="button"
+                aria-current={ativo ? 'step' : undefined}
+                disabled={idx > indice}
+                onClick={() => idx <= indice && setIndice(idx)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold shrink-0 disabled:opacity-55 transition-colors"
+                style={{
+                  backgroundColor: ativo
+                    ? 'var(--color-primary-subtle)'
+                    : concluido
+                      ? 'var(--color-success-bg)'
+                      : 'transparent',
+                  color: ativo
+                    ? 'var(--color-primary)'
+                    : concluido
+                      ? 'var(--color-success)'
+                      : 'var(--color-text-muted)',
+                }}
+              >
+                <span
+                  className="w-4 h-4 rounded-full text-[10px] inline-flex items-center justify-center font-bold"
+                  style={{
+                    backgroundColor: ativo
+                      ? 'var(--color-primary)'
+                      : concluido
+                        ? 'var(--color-success)'
+                        : 'var(--color-surface-muted)',
+                    color: ativo
+                      ? 'var(--color-on-primary)'
+                      : concluido
+                        ? 'var(--color-on-success)'
+                        : 'var(--color-text-muted)',
+                  }}
+                >
+                  {concluido ? '✓' : idx + 1}
+                </span>
+                <span>{st.tituloCurto}</span>
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
       {/* Main Single-Question Stage */}
@@ -744,38 +953,43 @@ export const PostImportInterviewPage: React.FC = () => {
 
             <div className="space-y-3" role="radiogroup" aria-label="Juros ou IOF pendentes">
               <OptionCard
-                selected={encargosOpcao === 'zero'}
-                onClick={() => setEncargosOpcao('zero')}
+                selected={encargosAtual.opcao === 'zero'}
+                onClick={() => setEncargosAtual({ opcao: 'zero' })}
                 title="Não tem cobrança pendente (R$ 0,00)"
                 description="O banco não vai cobrar juros extras do cheque especial."
               />
               <OptionCard
-                selected={encargosOpcao === 'valor'}
-                onClick={() => setEncargosOpcao('valor')}
+                selected={encargosAtual.opcao === 'valor'}
+                onClick={() => setEncargosAtual({ opcao: 'valor' })}
                 title="Sim, já sei o valor aproximado"
                 description="Vou informar quanto o banco deve cobrar."
               />
-              {encargosOpcao === 'valor' && (
-                <Card padding="md" className="ml-2 sm:ml-4">
-                  <MoneyInput
-                    label="Quanto de juros/IOF ainda vai ser cobrado?"
-                    value={encargosStr}
-                    onChange={(raw, c) => {
-                      setEncargosStr(raw);
-                      setEncargosCentavos(c);
-                    }}
-                    placeholder="Ex.: 120,00"
-                    helperText="Esse valor será considerado para proteger o seu saldo real."
-                  />
-                </Card>
-              )}
               <OptionCard
-                selected={encargosOpcao === 'depois'}
-                onClick={() => setEncargosOpcao('depois')}
+                selected={encargosAtual.opcao === 'depois'}
+                onClick={() => setEncargosAtual({ opcao: 'depois' })}
                 title="Não sei agora — conferir depois"
                 description="Deixamos um lembrete simples no painel para você olhar no extrato quando puder."
               />
             </div>
+
+            {encargosAtual.opcao === 'valor' && (
+              <Card padding="md" className="space-y-1.5">
+                <MoneyInput
+                  label="Quanto de juros/IOF ainda vai ser cobrado?"
+                  value={encargosAtual.str}
+                  onChange={(raw, c) => {
+                    setEncargosAtual({ str: raw, centavos: c });
+                  }}
+                  placeholder="Ex.: 120,00"
+                  helperText="Esse valor será considerado para proteger o seu saldo real."
+                />
+                {encargosAtual.centavos === null && (
+                  <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                    Digite um valor válido (ex.: 120,00) para habilitar o botão Continuar.
+                  </p>
+                )}
+              </Card>
+            )}
           </div>
         )}
 
@@ -1413,7 +1627,7 @@ export const PostImportInterviewPage: React.FC = () => {
               </p>
             </div>
 
-            {!estado.consignado.pendenciaConciliacaoResolvida && (
+            {precisavaConfirmarPrimeiraParcela && (
               <div className="space-y-2.5">
                 <p className="text-sm font-bold">
                   A 1ª parcela já apareceu descontada certinha no banco?
@@ -1553,7 +1767,16 @@ export const PostImportInterviewPage: React.FC = () => {
           </div>
         )}
 
-        {/* ================= STEP: RESUMO FINAL ================= */}
+        {/* ================= STEP: REALIDADE E OBJETIVOS ================= */}
+        {passoAtual.tipo === 'perfil_realidade' && (
+          <RealityProfileStep
+            value={perfilDraft}
+            onChange={(patch) => setPerfilDraft((prev) => ({ ...prev, ...patch }))}
+            mostrarEstabilidade={true}
+          />
+        )}
+
+        {/* ================= STEP: RESUMO FINAL E DIAGNÓSTICO ================= */}
         {passoAtual.tipo === 'resumo_final' && (
           <div className="space-y-6">
             <div className="space-y-3">
@@ -1573,42 +1796,31 @@ export const PostImportInterviewPage: React.FC = () => {
                 className="text-[15px] leading-relaxed"
                 style={{ color: 'var(--color-text-secondary)' }}
               >
-                Suas respostas já foram salvas neste aparelho e o seu painel foi gerado com base
-                nelas.
+                Suas respostas já foram salvas neste aparelho. Veja abaixo a leitura completa da sua
+                realidade financeira e o direcionamento para os próximos passos.
               </p>
             </div>
 
-            <Card padding="lg" className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="surface-subtle p-3.5">
-                  <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                    Saldo real na conta
-                  </p>
-                  <p className="font-display font-extrabold text-xl mt-0.5 tabular-nums">
-                    <MoneyText value={saldos.saldoOperacionalRealCentavos} colorize />
-                  </p>
-                </div>
-                <div className="surface-subtle p-3.5">
-                  <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                    Formato escolhido
-                  </p>
-                  <p className="font-display font-bold text-base mt-1">
-                    {estado.planejamento.modoRecuperacaoAtivo
-                      ? 'Modo Assistente (Simples)'
-                      : 'Painel Completo'}
-                  </p>
-                </div>
-              </div>
+            <InterviewDiagnosisSummary estado={estado} privacidade={privacidade} />
 
+            <Card padding="md" className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span style={{ color: 'var(--color-text-muted)' }}>Formato escolhido</span>
+                <strong className="font-display text-sm">
+                  {estado.planejamento.modoRecuperacaoAtivo
+                    ? 'Modo Assistente (Simples)'
+                    : 'Painel Completo'}
+                </strong>
+              </div>
               <div
-                className="p-3.5 rounded-xl border space-y-1"
+                className="p-3 rounded-xl border space-y-1"
                 style={{
                   backgroundColor: 'var(--color-primary-soft)',
                   borderColor: 'var(--color-primary-subtle)',
                 }}
               >
                 <p className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--color-primary)' }}>
-                  Seu primeiro passo no painel
+                  Seu primeiro alerta no painel
                 </p>
                 <p className="font-semibold text-sm">{mask(diagnostico.avisoPrincipal.titulo)}</p>
                 <p className="text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>

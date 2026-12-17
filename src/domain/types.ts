@@ -490,6 +490,74 @@ export interface MetaFinanceira {
   finalidade: 'emergencia' | 'curto_prazo' | 'medio_prazo' | 'longo_prazo';
 }
 
+export type FocoFinanceiroPrincipal =
+  | 'fechar_mes'
+  | 'quitar_dividas'
+  | 'organizar_datas'
+  | 'renda_irregular'
+  | 'construir_reserva'
+  | 'investir_patrimonio';
+
+export type EstabilidadeRenda = 'estavel' | 'mista' | 'variavel' | 'negocio_proprio';
+
+export type HabitoDesafioFinanceiro =
+  | 'sem_destino'
+  | 'estouro_categoria'
+  | 'esquecimento'
+  | 'impulso'
+  | 'desmotivacao'
+  | 'controle_ok';
+
+export interface PerfilFinanceiroUsuario {
+  focoPrincipal: FocoFinanceiroPrincipal;
+  estabilidadeRenda: EstabilidadeRenda;
+  /** Conservative monthly net income in a weak month (1st-quartile reference for irregular income) */
+  rendaMesFracoCentavos: Centavos | null;
+  possuiDependentes: boolean;
+  possuiSegundaRendaCasa: boolean;
+  valorSegundaRendaCentavos: Centavos | null;
+  habitoDesafio: HabitoDesafioFinanceiro;
+  /** True when housing, vehicle or indispensable service is at risk of default/repossession */
+  temGarantiaEmRisco: boolean;
+  usaChequeEspecialOuRotativo: boolean;
+  /** True when total mandatory debt installments do not fit after essential expenses (CDC Art. 104-A) */
+  parcelasNaoCabemNaRenda: boolean;
+  /** Desired minimum cash floor in operational account (feeds 13-week projection) */
+  pisoCaixaDesejadoCentavos: Centavos;
+  /** Impulse pause threshold (e.g. R$ 150 -> wait 24h / 7 days before buying) */
+  valorGatilhoImpulsoCentavos: Centavos | null;
+  possuiInvestimentos: boolean;
+  patrimonioInvestidoCentavos: Centavos | null;
+  toleranciaQuedaPct: number | null;
+  preenchidoEm: string | null;
+}
+
+export type ModalidadeDivida =
+  | 'cartao_rotativo'
+  | 'cheque_especial'
+  | 'emprestimo_pessoal'
+  | 'consignado'
+  | 'financiamento_bem'
+  | 'divida_ativa'
+  | 'outro';
+
+export interface DividaInventario {
+  id: string;
+  credor: string;
+  modalidade: ModalidadeDivida;
+  saldoQuitacaoCentavos: Centavos;
+  taxaMensalBp: BasisPoints;
+  cetAnualBp: BasisPoints | null;
+  pagamentoMinimoCentavos: Centavos;
+  mesesRestantes: number | null;
+  diaVencimento: number | null;
+  /** True when default risks losing housing, vehicle, or indispensable service */
+  possuiGarantiaEssencial: boolean;
+  emAtraso: boolean;
+  proximaAcao: string | null;
+  ativa: boolean;
+}
+
 export interface EstadoAlertaPersistido {
   chave: string;
   status: 'ativo' | 'adiado' | 'dispensado' | 'encerrado';
@@ -574,6 +642,9 @@ export interface EstadoApp {
   posicoesReserva?: PosicaoReserva[];
   metasFinanceiras?: MetaFinanceira[];
   alertasEstado?: Record<string, EstadoAlertaPersistido>;
+  perfilFinanceiro?: PerfilFinanceiroUsuario | null;
+  dividasInventario?: DividaInventario[];
+  plano90Dias?: Record<string, boolean>;
 }
 
 export interface BackupCompleto {

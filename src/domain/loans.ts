@@ -185,14 +185,15 @@ function simularInternoPrice(
 
   // Safety bound prevents infinite loop if rate exceeds payment
   const maxIter = Math.max(prazoMeses + 12, 600);
+  let extraAplicadoTotal = 0;
 
   for (let mes = 1; mes <= maxIter && saldo > 0; mes++) {
     const juros = taxaMensalBp > 0 ? arredondarCentavos(saldo * i) : 0;
     const saldoComJuros = saldo + juros;
 
-    // On the exact original last month (without term reduction), settle final rounding remainder cleanly
+    // On the exact original last month (when no term-reducing extra ran), settle final rounding remainder cleanly
     let obrigatoria: Centavos;
-    if (mes === prazoMeses && (extraMensal === 0 || modo === 'prestacao')) {
+    if (mes === prazoMeses && (extraAplicadoTotal === 0 || modo === 'prestacao')) {
       obrigatoria = saldoComJuros;
     } else {
       obrigatoria = Math.min(prestacaoAtual, saldoComJuros);
@@ -202,6 +203,7 @@ function simularInternoPrice(
     const extraElegivel =
       extraMensal > 0 && mes >= mesInicioExtra && !pausas.has(mes) && restanteAposObrigatoria > 0;
     const extraAplicado = extraElegivel ? Math.min(extraMensal, restanteAposObrigatoria) : 0;
+    extraAplicadoTotal += extraAplicado;
 
     const desembolsoTotal = obrigatoria + extraAplicado;
     const amortizacaoTotal = desembolsoTotal - juros;
@@ -287,7 +289,7 @@ export function compararPropostasConsignado(
 ): ComparacaoProposta[] {
   const ultimoDDC =
     contrato.ddcs.length > 0
-      ? [...contrato.ddcs].sort((a, b) => (a.dataBase < b.dataBase ? 1 : -1))[0]
+      ? [...contrato.ddcs].sort((a, b) => b.dataBase.localeCompare(a.dataBase))[0]
       : null;
 
   const prazoRestanteContrato = ultimoDDC?.prazoRestanteMeses ?? contrato.prazoRestanteMeses;
@@ -361,9 +363,15 @@ export function compararPropostasConsignado(
         : null;
 
     const vantajosa =
-      economiaMensal > 0 &&
-      (diferencaTotalNominal === null || diferencaTotalNominal < 0) &&
-      (mudancaPrazo === null || mudancaPrazo <= 0) &&
+      economiaMensal >= 0 &&
+      diferencaTotalNominal !== null &&
+      diferencaTotalNominal < 0 &&
+      mudancaPrazo !== null &&
+      mudancaPrazo <= 0 &&
+      (contrato.cetAnualBp === null || prop.cetAnualBp <= contrato.cetAnualBp) &&
+      !prop.primeiraPrestacaoDiferida &&
+      dataBaseContrato !== null &&
+      prop.dataBase === dataBaseContrato &&
       !prop.incluiTroco &&
       prop.mesmaModalidade;
 

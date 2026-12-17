@@ -42,6 +42,8 @@ export const OnboardingPage: React.FC = () => {
   const [faturaStr, setFaturaStr] = useState('');
   const [faturaCentavos, setFaturaCentavos] = useState<Centavos | null>(null);
   const [diaVencCartao, setDiaVencCartao] = useState('');
+  const [salvandoZero, setSalvandoZero] = useState(false);
+  const [erroZero, setErroZero] = useState<string | null>(null);
 
   const parseDiaOpcional = (raw: string): number | null => {
     const n = Number(raw);
@@ -51,16 +53,32 @@ export const OnboardingPage: React.FC = () => {
 
   const handleCriarZero = async (e: React.FormEvent) => {
     e.preventDefault();
-    await iniciarDoZero({
-      saldoSemLimiteCentavos: saldoCentavos ?? 0,
-      reservaSeparadaCentavos: Math.max(0, reservaCentavos ?? 0),
-      salarioLiquidoCentavos: Math.max(0, salarioCentavos ?? 0),
-      diaCreditoSalario: parseDiaOpcional(diaSalario),
-      despesasForaCartoesCentavos: Math.max(0, despesasCentavos ?? 0),
-      nomeCartaoPrincipal: nomeCartao.trim() || undefined,
-      faturaAtualCartaoCentavos: faturaCentavos,
-      diaVencimentoCartao: parseDiaOpcional(diaVencCartao),
-    });
+    if (salvandoZero) return;
+    if (
+      (reservaStr.trim() && (reservaCentavos === null || reservaCentavos < 0)) ||
+      (salarioStr.trim() && (salarioCentavos === null || salarioCentavos < 0)) ||
+      (despesasStr.trim() && (despesasCentavos === null || despesasCentavos < 0)) ||
+      (faturaStr.trim() && (faturaCentavos === null || faturaCentavos < 0))
+    ) {
+      setErroZero('Revise os valores destacados: informe apenas valores numéricos não negativos.');
+      return;
+    }
+    setErroZero(null);
+    setSalvandoZero(true);
+    try {
+      await iniciarDoZero({
+        saldoSemLimiteCentavos: saldoCentavos ?? 0,
+        reservaSeparadaCentavos: Math.max(0, reservaCentavos ?? 0),
+        salarioLiquidoCentavos: Math.max(0, salarioCentavos ?? 0),
+        diaCreditoSalario: parseDiaOpcional(diaSalario),
+        despesasForaCartoesCentavos: Math.max(0, despesasCentavos ?? 0),
+        nomeCartaoPrincipal: nomeCartao.trim() || undefined,
+        faturaAtualCartaoCentavos: faturaCentavos,
+        diaVencimentoCartao: parseDiaOpcional(diaVencCartao),
+      });
+    } finally {
+      setSalvandoZero(false);
+    }
   };
 
   if (modoEntrevistaCompleta) {
@@ -108,24 +126,34 @@ export const OnboardingPage: React.FC = () => {
 
       <main className="flex-1 w-full max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-12 pb-safe">
         {!modoZero ? (
-          <div className="space-y-8">
-            <div className="max-w-2xl space-y-3">
+          <div className="space-y-8 animate-enter">
+            {/* Editorial Hero Card inspired by the Guide's petroleum-navy clarity */}
+            <div
+              className="rounded-3xl p-6 sm:p-8 lg:p-10 space-y-4 relative overflow-hidden"
+              style={{
+                background: 'linear-gradient(135deg, #0E2235 0%, #15364E 65%, #0D5D56 100%)',
+                color: '#F8FAFC',
+                boxShadow: 'var(--shadow-md)',
+              }}
+            >
               <p
                 className="inline-flex items-center gap-2 text-xs font-semibold px-3 py-1 rounded-full"
                 style={{
-                  backgroundColor: 'var(--color-primary-subtle)',
-                  color: 'var(--color-primary)',
+                  backgroundColor: 'rgba(45, 212, 191, 0.16)',
+                  color: '#5EEAD4',
+                  border: '1px solid rgba(94, 234, 212, 0.28)',
                 }}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
-                100% local no seu aparelho • Sem conta ou nuvem
+                100% local no seu aparelho • Diagnóstico e plano personalizado
               </p>
-              <h1 className="font-display font-extrabold text-3xl sm:text-4xl leading-tight">
-                Clareza para decidir hoje, tranquilidade para atravessar o mês.
+              <h1 className="font-display font-extrabold text-2xl sm:text-4xl leading-tight max-w-3xl text-white">
+                Clareza para decidir hoje, direção prática para equilibrar sua vida financeira.
               </h1>
-              <p className="text-base" style={{ color: 'var(--color-text-secondary)' }}>
-                Veja quanto realmente está disponível sem confundir saldo com limite de crédito,
-                acompanhe faturas e datas de vencimento e teste compras antes de parcelar.
+              <p className="text-sm sm:text-base max-w-2xl leading-relaxed" style={{ color: '#CBD5E1' }}>
+                Responda uma entrevista simples ou importe seu plano. O Prumo interpreta a sua
+                realidade, aponta o método de orçamento ideal, projeta 13 semanas de caixa e monta
+                seu plano de ação de 90 dias.
               </p>
             </div>
 
@@ -158,25 +186,29 @@ export const OnboardingPage: React.FC = () => {
                 </button>
               </Card>
 
-              <Card interactive padding="lg" className="flex flex-col justify-between gap-5">
+              <Card
+                interactive
+                padding="lg"
+                className="flex flex-col justify-between gap-5 border-2 border-[var(--color-primary)]"
+              >
                 <div className="space-y-3">
                   <div className="flex items-center justify-between gap-2">
                     <div
                       className="w-11 h-11 rounded-2xl flex items-center justify-center"
                       style={{
-                        backgroundColor: 'var(--color-primary-soft)',
+                        backgroundColor: 'var(--color-primary-subtle)',
                         color: 'var(--color-primary)',
                       }}
                     >
                       <MessageSquareText className="w-5 h-5" />
                     </div>
-                    <Badge variant="positivo">Sem JSON</Badge>
+                    <Badge variant="positivo">Sem JSON • Recomendado</Badge>
                   </div>
                   <h2 className="font-display font-bold text-lg">Começar do zero</h2>
                   <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-                    Não tem arquivo JSON? Faça uma <strong>entrevista guiada completa</strong> com
-                    perguntas simples. O que você não souber agora (fechamento, juros, datas) pode
-                    marcar como <em>“informar depois”</em>.
+                    Faça a <strong>entrevista guiada completa</strong> com perguntas simples sobre
+                    saldos, renda, hábitos e objetivos. Ao final, você recebe o{' '}
+                    <strong>diagnóstico da sua realidade</strong> e o que fazer para melhorar.
                   </p>
                 </div>
                 <div className="space-y-2">
@@ -374,16 +406,23 @@ export const OnboardingPage: React.FC = () => {
                 </div>
               </div>
 
+              {erroZero && (
+                <p className="text-xs font-medium" role="alert" style={{ color: 'var(--color-danger)' }}>
+                  {erroZero}
+                </p>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={salvandoZero}
                   onClick={() => setModoZero(false)}
                   className="btn-base btn-secondary"
                 >
                   Voltar
                 </button>
-                <button type="submit" className="btn-base btn-primary">
-                  Criar meu painel
+                <button type="submit" disabled={salvandoZero} className="btn-base btn-primary">
+                  {salvandoZero ? 'Criando painel...' : 'Criar meu painel'}
                   <ArrowRight className="w-4 h-4" />
                 </button>
               </div>

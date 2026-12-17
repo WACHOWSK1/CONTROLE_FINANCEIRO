@@ -10,9 +10,12 @@ import {
   ChevronUp,
   ClipboardCheck,
   Clock,
+  Compass,
   ExternalLink,
   HelpCircle,
   Info,
+  Lightbulb,
+  ListChecks,
   MessageSquareText,
   PiggyBank,
   Plus,
@@ -35,6 +38,7 @@ import {
   gerarGuiaAssistenteLeigo,
   type DestinoGuiaLeigo,
 } from '../domain/assistant';
+import { interpretarRealidadeFinanceira } from '../domain/advisor';
 import {
   avaliarAlertasFinanceiros,
   type AlertaAvaliado,
@@ -67,6 +71,7 @@ export const HojePage: React.FC = () => {
     competenciaSelecionada,
     setCompetenciaSelecionada,
     setRota,
+    navegarPara,
     setModalRevisaoAberto,
     abrirRegistroRapido,
     alternarModoRecuperacao,
@@ -93,6 +98,10 @@ export const HojePage: React.FC = () => {
   );
   const guia = useMemo(
     () => gerarGuiaAssistenteLeigo(estado, competenciaSelecionada),
+    [estado, competenciaSelecionada],
+  );
+  const realidade = useMemo(
+    () => interpretarRealidadeFinanceira(estado, competenciaSelecionada),
     [estado, competenciaSelecionada],
   );
   const alertas = useMemo(
@@ -126,7 +135,7 @@ export const HojePage: React.FC = () => {
 
   const slicesDonut = useMemo(() => {
     if (!mesRef) return [];
-    const cores = ['#0F766E', '#14283F', '#2563EB', '#B45309', '#047857', '#64748B'];
+    const cores = ['#0F766E', 'var(--color-chart-navy)', '#2563EB', '#B45309', '#047857', '#64748B'];
     const items = mesRef.categoriasDetalhe
       .filter((c) => c.efetivoProjetadoCentavos > 0)
       .map((c, idx) => ({
@@ -598,6 +607,109 @@ export const HojePage: React.FC = () => {
               </ul>
             </Card>
           </div>
+
+          {/* 3B. DIRECIONAMENTO PELA SUA REALIDADE (Guia Financeiro + Plano 90 Dias) */}
+          <Card padding="lg" className="space-y-3.5">
+            <div className="flex flex-wrap items-start justify-between gap-2.5">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <span
+                  className="w-8 h-8 rounded-xl inline-flex items-center justify-center shrink-0 mt-0.5"
+                  style={{
+                    backgroundColor: 'var(--color-primary-subtle)',
+                    color: 'var(--color-primary)',
+                  }}
+                  aria-hidden="true"
+                >
+                  <Compass className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display font-bold text-base sm:text-lg leading-tight">
+                      Direcionamento para a sua realidade
+                    </h2>
+                    <Badge
+                      variant={
+                        realidade.severidade === 'critico'
+                          ? 'critico'
+                          : realidade.severidade === 'atencao'
+                            ? 'atencao'
+                            : realidade.severidade === 'positivo'
+                              ? 'positivo'
+                              : 'info'
+                      }
+                    >
+                      {realidade.situacaoSelo}
+                    </Badge>
+                  </div>
+                  <p className="text-xs sm:text-sm mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                    {mask(realidade.situacaoTitulo)} {mask(realidade.primeiraAcaoGuia)}
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+              <div className="surface-subtle p-3 space-y-1">
+                <p className="font-semibold" style={{ color: 'var(--color-text-muted)' }}>
+                  Método ideal para você
+                </p>
+                <p className="font-display font-bold text-sm" style={{ color: 'var(--color-primary)' }}>
+                  {realidade.metodoOrcamento.nome}
+                </p>
+                <p style={{ color: 'var(--color-text-secondary)' }}>
+                  {realidade.metodoOrcamento.quandoUsar}
+                </p>
+              </div>
+
+              <div className="surface-subtle p-3 space-y-1">
+                <p className="font-semibold flex items-center gap-1" style={{ color: 'var(--color-text-muted)' }}>
+                  <Lightbulb className="w-3.5 h-3.5" style={{ color: 'var(--color-warning)' }} />
+                  Hábito desta semana
+                </p>
+                <p className="font-semibold text-sm leading-snug">
+                  {realidade.intervencaoComportamental.desafio}
+                </p>
+                <p className="line-clamp-2" style={{ color: 'var(--color-text-secondary)' }}>
+                  {mask(realidade.intervencaoComportamental.mudancaRotina)}
+                </p>
+              </div>
+
+              <div className="surface-subtle p-3 flex flex-col justify-between gap-2">
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold flex items-center gap-1" style={{ color: 'var(--color-text-muted)' }}>
+                      <ListChecks className="w-3.5 h-3.5" style={{ color: 'var(--color-primary)' }} />
+                      Plano de 90 dias
+                    </span>
+                    <strong className="tabular-nums">{realidade.progresso90DiasPct}%</strong>
+                  </div>
+                  <div className="mt-1.5">
+                    <ProgressBar
+                      percent={realidade.progresso90DiasPct}
+                      label="Progresso no plano de 90 dias"
+                      tone={realidade.progresso90DiasPct >= 80 ? 'positivo' : 'primary'}
+                    />
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => navegarPara('assistente', 'plano90')}
+                    className="btn-base btn-sm btn-primary flex-1"
+                  >
+                    Ver plano completo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navegarPara('calendario', 'semanas13')}
+                    className="btn-base btn-sm btn-secondary"
+                  >
+                    13 semanas
+                  </button>
+                </div>
+              </div>
+            </div>
+          </Card>
 
           {/* 4. PRÓXIMOS 3 MESES EM PORTUGUÊS SIMPLES (ZERO GRÁFICO!) */}
           <Card padding="lg" className="space-y-3.5">
@@ -1102,6 +1214,70 @@ export const HojePage: React.FC = () => {
               }
             />
           )}
+
+          {/* Compact Reality Diagnosis & 90-Day Direction Strip (Painel Completo) */}
+          <Card padding="md" className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0 flex-1">
+              <span
+                className="w-9 h-9 rounded-xl inline-flex items-center justify-center shrink-0 mt-0.5"
+                style={{
+                  backgroundColor: 'var(--color-primary-subtle)',
+                  color: 'var(--color-primary)',
+                }}
+                aria-hidden="true"
+              >
+                <Compass className="w-4 h-4" />
+              </span>
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge
+                    variant={
+                      realidade.severidade === 'critico'
+                        ? 'critico'
+                        : realidade.severidade === 'atencao'
+                          ? 'atencao'
+                          : realidade.severidade === 'positivo'
+                            ? 'positivo'
+                            : 'info'
+                    }
+                  >
+                    {realidade.situacaoSelo}
+                  </Badge>
+                  <span className="text-xs font-semibold" style={{ color: 'var(--color-text-muted)' }}>
+                    Método: {realidade.metodoOrcamento.nome} • Plano 90d: {realidade.progresso90DiasPct}%
+                  </span>
+                </div>
+                <p className="text-sm font-semibold leading-snug">{mask(realidade.situacaoTitulo)}</p>
+                <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  Menor saldo em 13 semanas:{' '}
+                  <strong className="tabular-nums">
+                    {fmtBRL(realidade.fluxo13Semanas.menorSaldoProjetadoCentavos)}
+                  </strong>{' '}
+                  • Reserva recomendada ({realidade.reservaCalibrada.mesesRecomendados}m):{' '}
+                  <strong className="tabular-nums">
+                    {fmtBRL(realidade.reservaCalibrada.metaIdealCentavos)}
+                  </strong>
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setRota('assistente')}
+                className="btn-base btn-sm btn-primary"
+              >
+                Abrir direcionamento
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => navegarPara('calendario', 'semanas13')}
+                className="btn-base btn-sm btn-secondary"
+              >
+                Previsão 13 semanas
+              </button>
+            </div>
+          </Card>
 
           {/* LAYER 2 + LAYER 3: Diagnosis & Actions */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">

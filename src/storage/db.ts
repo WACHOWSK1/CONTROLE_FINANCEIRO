@@ -1,5 +1,15 @@
-import type { EstadoApp } from '../domain/types';
+import type {
+  DividaInventario,
+  EstabilidadeRenda,
+  EstadoApp,
+  FocoFinanceiroPrincipal,
+  HabitoDesafioFinanceiro,
+  ModalidadeDivida,
+  PerfilFinanceiroUsuario,
+} from '../domain/types';
 import { VERSAO_ESQUEMA_ATUAL, criarEstadoVazio } from '../domain/demoData';
+import { criarPerfilFinanceiroPadrao } from '../domain/actions';
+import { hojeSaoPaulo, validarDataCivil } from '../domain/date';
 
 const DB_PESSOAL = 'prumo_financas_pessoais_v1';
 const DB_DEMO = 'prumo_financas_demo_v1';
@@ -82,30 +92,220 @@ function abrirBanco(modoDemo: boolean): Promise<IDBDatabase> {
   });
 }
 
+const FOCOS_VALIDOS = new Set<FocoFinanceiroPrincipal>([
+  'fechar_mes',
+  'quitar_dividas',
+  'organizar_datas',
+  'renda_irregular',
+  'construir_reserva',
+  'investir_patrimonio',
+]);
+const ESTABILIDADES_VALIDAS = new Set<EstabilidadeRenda>([
+  'estavel',
+  'mista',
+  'variavel',
+  'negocio_proprio',
+]);
+const HABITOS_VALIDOS = new Set<HabitoDesafioFinanceiro>([
+  'esquecimento',
+  'impulso',
+  'desmotivacao',
+  'estouro_categoria',
+  'sem_destino',
+  'controle_ok',
+]);
+const MODALIDADES_VALIDAS = new Set<ModalidadeDivida>([
+  'cartao_rotativo',
+  'cheque_especial',
+  'emprestimo_pessoal',
+  'consignado',
+  'financiamento_bem',
+  'divida_ativa',
+  'outro',
+]);
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function inteiroNaoNegativo(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.round(v)) : fallback;
+}
+
+function inteiroPositivoOuNull(v: unknown): number | null {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return null;
+  const r = Math.round(v);
+  return r > 0 ? r : null;
+}
+
+function sanitizarPerfilFinanceiro(raw: unknown): PerfilFinanceiroUsuario | null {
+  if (!isPlainObject(raw)) return null;
+  const def = criarPerfilFinanceiroPadrao();
+  const estabilidade = ESTABILIDADES_VALIDAS.has(raw.estabilidadeRenda as EstabilidadeRenda)
+    ? (raw.estabilidadeRenda as EstabilidadeRenda)
+    : def.estabilidadeRenda;
+  const possuiSegunda = Boolean(raw.possuiSegundaRendaCasa);
+  const possuiInv = Boolean(raw.possuiInvestimentos);
+
+  return {
+    focoPrincipal: FOCOS_VALIDOS.has(raw.focoPrincipal as FocoFinanceiroPrincipal)
+      ? (raw.focoPrincipal as FocoFinanceiroPrincipal)
+      : def.focoPrincipal,
+    estabilidadeRenda: estabilidade,
+    rendaMesFracoCentavos:
+      estabilidade === 'estavel' ? null : inteiroPositivoOuNull(raw.rendaMesFracoCentavos),
+    possuiDependentes: Boolean(raw.possuiDependentes),
+    possuiSegundaRendaCasa: possuiSegunda,
+    valorSegundaRendaCentavos: possuiSegunda
+      ? inteiroPositivoOuNull(raw.valorSegundaRendaCentavos)
+      : null,
+    habitoDesafio: HABITOS_VALIDOS.has(raw.habitoDesafio as HabitoDesafioFinanceiro)
+      ? (raw.habitoDesafio as HabitoDesafioFinanceiro)
+      : def.habitoDesafio,
+    temGarantiaEmRisco: Boolean(raw.temGarantiaEmRisco),
+    usaChequeEspecialOuRotativo: Boolean(raw.usaChequeEspecialOuRotativo),
+    parcelasNaoCabemNaRenda: Boolean(raw.parcelasNaoCabemNaRenda),
+    pisoCaixaDesejadoCentavos: inteiroNaoNegativo(
+      raw.pisoCaixaDesejadoCentavos,
+      def.pisoCaixaDesejadoCentavos,
+    ),
+    valorGatilhoImpulsoCentavos:
+      raw.valorGatilhoImpulsoCentavos === null
+        ? null
+        : inteiroPositivoOuNull(raw.valorGatilhoImpulsoCentavos) ??
+          def.valorGatilhoImpulsoCentavos,
+    possuiInvestimentos: possuiInv,
+    patrimonioInvestidoCentavos: possuiInv
+      ? inteiroPositivoOuNull(raw.patrimonioInvestidoCentavos)
+      : null,
+    toleranciaQuedaPct:
+      typeof raw.toleranciaQuedaPct === 'number' && Number.isFinite(raw.toleranciaQuedaPct)
+        ? Math.max(0, Math.min(100, Math.round(raw.toleranciaQuedaPct)))
+        : null,
+    preenchidoEm: typeof raw.preenchidoEm === 'string' && raw.preenchidoEm.trim() ? raw.preenchidoEm : null,
+  };
+}
+
+function sanitizarDividasInventario(raw: unknown): DividaInventario[] {
+  if (!Array.isArray(raw)) return [];
+  const vistas = new Set<string>();
+  const out: DividaInventario[] = [];
+  for (const item of raw) {
+    if (!isPlainObject(item)) continue;
+    const id = typeof item.id === 'string' ? item.id.trim() : '';
+    const credor = typeof item.credor === 'string' ? item.credor.trim() : '';
+    const saldo = inteiroPositivoOuNull(item.saldoQuitacaoCentavos);
+    if (!id || !credor || saldo === null || vistas.has(id)) continue;
+    vistas.add(id);
+    const dia =
+      typeof item.diaVencimento === 'number' &&
+      Number.isInteger(item.diaVencimento) &&
+      item.diaVencimento >= 1 &&
+      item.diaVencimento <= 31
+        ? item.diaVencimento
+        : null;
+    out.push({
+      id,
+      credor,
+      modalidade: MODALIDADES_VALIDAS.has(item.modalidade as ModalidadeDivida)
+        ? (item.modalidade as ModalidadeDivida)
+        : 'outro',
+      saldoQuitacaoCentavos: saldo,
+      taxaMensalBp: Math.min(10000, inteiroNaoNegativo(item.taxaMensalBp, 0)),
+      cetAnualBp:
+        typeof item.cetAnualBp === 'number' && Number.isFinite(item.cetAnualBp)
+          ? Math.max(0, Math.min(1000000, Math.round(item.cetAnualBp)))
+          : null,
+      pagamentoMinimoCentavos: inteiroNaoNegativo(item.pagamentoMinimoCentavos, 0),
+      mesesRestantes: inteiroPositivoOuNull(item.mesesRestantes),
+      diaVencimento: dia,
+      possuiGarantiaEssencial: Boolean(item.possuiGarantiaEssencial),
+      emAtraso: Boolean(item.emAtraso),
+      proximaAcao: typeof item.proximaAcao === 'string' ? item.proximaAcao : null,
+      ativa: item.ativa !== false,
+    });
+  }
+  return out;
+}
+
+function sanitizarPlano90Dias(raw: unknown): Record<string, boolean> {
+  if (!isPlainObject(raw)) return {};
+  const out: Record<string, boolean> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (k.trim() && typeof v === 'boolean') {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 export function migrarEstadoSeNecessario(estado: EstadoApp, modoDemo: boolean): EstadoApp {
   const base = criarEstadoVazio(modoDemo);
+  const st = isPlainObject(estado) ? (estado as Partial<EstadoApp>) : {};
+  const planRaw: Partial<EstadoApp['planejamento']> = isPlainObject(st.planejamento)
+    ? (st.planejamento as Partial<EstadoApp['planejamento']>)
+    : {};
+  const alertParamsRaw: Partial<EstadoApp['planejamento']['parametrosAlertas']> = isPlainObject(
+    planRaw.parametrosAlertas,
+  )
+    ? (planRaw.parametrosAlertas as Partial<EstadoApp['planejamento']['parametrosAlertas']>)
+    : {};
+  const prefRaw: Partial<EstadoApp['preferencias']> = isPlainObject(st.preferencias)
+    ? (st.preferencias as Partial<EstadoApp['preferencias']>)
+    : {};
+
   return {
     ...base,
-    ...estado,
+    ...st,
     // Existing saved states from before the interview feature stay directly on dashboard
-    entrevistaConcluida: estado.entrevistaConcluida ?? true,
+    entrevistaConcluida: st.entrevistaConcluida ?? true,
     modoDemo,
     versaoEsquema: VERSAO_ESQUEMA_ATUAL,
+    dataReferenciaHoje: validarDataCivil(st.dataReferenciaHoje)
+      ? st.dataReferenciaHoje
+      : hojeSaoPaulo(),
+    revisaoLocal: Math.max(1, inteiroNaoNegativo(st.revisaoLocal, 1)),
+    contas: Array.isArray(st.contas) ? st.contas : base.contas,
+    categorias: Array.isArray(st.categorias) ? st.categorias : base.categorias,
+    movimentos: Array.isArray(st.movimentos) ? st.movimentos : base.movimentos,
+    cartoes: Array.isArray(st.cartoes)
+      ? st.cartoes.map((c) => ({
+          ...c,
+          faturas: Array.isArray(c.faturas) ? c.faturas : [],
+          compras: Array.isArray(c.compras) ? c.compras : [],
+          pagamentos: Array.isArray(c.pagamentos) ? c.pagamentos : [],
+          recorrenciasMensais: Array.isArray(c.recorrenciasMensais) ? c.recorrenciasMensais : [],
+          parcelamentosObservados: Array.isArray(c.parcelamentosObservados)
+            ? c.parcelamentosObservados.map((p) => ({
+                ...p,
+                conferencias: Array.isArray(p.conferencias) ? p.conferencias : [],
+              }))
+            : [],
+          coberturaPorFatura: Array.isArray(c.coberturaPorFatura) ? c.coberturaPorFatura : [],
+        }))
+      : base.cartoes,
+    provisoes: Array.isArray(st.provisoes) ? st.provisoes : base.provisoes,
+    aportesReserva: Array.isArray(st.aportesReserva) ? st.aportesReserva : base.aportesReserva,
+    rendasExtras: Array.isArray(st.rendasExtras) ? st.rendasExtras : base.rendasExtras,
+    revisoesSemanais: Array.isArray(st.revisoesSemanais) ? st.revisoesSemanais : base.revisoesSemanais,
     planejamento: {
       ...base.planejamento,
-      ...(estado.planejamento ?? {}),
+      ...planRaw,
       parametrosAlertas: {
         ...base.planejamento.parametrosAlertas!,
-        ...(estado.planejamento?.parametrosAlertas ?? {}),
+        ...alertParamsRaw,
       },
     },
     preferencias: {
       ...base.preferencias,
-      ...(estado.preferencias ?? {}),
+      ...prefRaw,
     },
-    posicoesReserva: estado.posicoesReserva ?? [],
-    metasFinanceiras: estado.metasFinanceiras ?? [],
-    alertasEstado: estado.alertasEstado ?? {},
+    posicoesReserva: Array.isArray(st.posicoesReserva) ? st.posicoesReserva : [],
+    metasFinanceiras: Array.isArray(st.metasFinanceiras) ? st.metasFinanceiras : [],
+    alertasEstado: isPlainObject(st.alertasEstado) ? (st.alertasEstado as EstadoApp['alertasEstado']) : {},
+    perfilFinanceiro: sanitizarPerfilFinanceiro(st.perfilFinanceiro),
+    dividasInventario: sanitizarDividasInventario(st.dividasInventario),
+    plano90Dias: sanitizarPlano90Dias(st.plano90Dias),
   };
 }
 
@@ -209,18 +409,22 @@ export async function salvarEstado(
               });
             }
           };
-        };
 
-        tx.oncomplete = () => {
-          if (!modoDemo) {
-            salvarEspelhoLocalStorage(estado);
-            if (!persistenciaSolicitada) {
-              persistenciaSolicitada = true;
-              void solicitarPersistenciaArmazenamento();
+          tx.oncomplete = () => {
+            if (!modoDemo) {
+              const espelhoOk = salvarEspelhoLocalStorage(paraSalvar);
+              if (!espelhoOk) {
+                // Prevent a stale localStorage mirror with higher/outdated revision from superseding IDB on reload
+                limparEspelhoLocalStorage();
+              }
+              if (!persistenciaSolicitada) {
+                persistenciaSolicitada = true;
+                void solicitarPersistenciaArmazenamento();
+              }
             }
-          }
-          notificarOutrasAbas(modoDemo, estado.revisaoLocal);
-          resolve({ ok: true, revisaoLocal: estado.revisaoLocal });
+            notificarOutrasAbas(modoDemo, paraSalvar.revisaoLocal, Boolean(opcoes.forcarSobrescrita));
+            resolve({ ok: true, revisaoLocal: paraSalvar.revisaoLocal });
+          };
         };
 
         tx.onerror = () => {
@@ -250,9 +454,14 @@ export async function salvarEstado(
     const isQuota =
       err instanceof Error &&
       (err.name === 'QuotaExceededError' || err.message.includes('QuotaExceeded'));
-    if (!isQuota && !modoDemo && salvarEspelhoLocalStorage(estado)) {
-      notificarOutrasAbas(modoDemo, estado.revisaoLocal);
-      return { ok: true, revisaoLocal: estado.revisaoLocal };
+    const paraSalvarFallback: EstadoApp = {
+      ...estado,
+      modoDemo,
+      versaoEsquema: VERSAO_ESQUEMA_ATUAL,
+    };
+    if (!isQuota && !modoDemo && salvarEspelhoLocalStorage(paraSalvarFallback)) {
+      notificarOutrasAbas(modoDemo, paraSalvarFallback.revisaoLocal, Boolean(opcoes.forcarSobrescrita));
+      return { ok: true, revisaoLocal: paraSalvarFallback.revisaoLocal };
     }
     return {
       ok: false,
@@ -290,11 +499,11 @@ export async function apagarBase(modoDemo = false): Promise<void> {
   }
 }
 
-function notificarOutrasAbas(modoDemo: boolean, revisaoLocal: number): void {
+function notificarOutrasAbas(modoDemo: boolean, revisaoLocal: number, forcarRecarga = false): void {
   if (typeof BroadcastChannel === 'undefined') return;
   try {
     const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
-    ch.postMessage({ tipo: 'estado_atualizado', modoDemo, revisaoLocal });
+    ch.postMessage({ tipo: 'estado_atualizado', modoDemo, revisaoLocal, forcarRecarga });
     ch.close();
   } catch {
     // Ignore in environments where BroadcastChannel is unavailable
@@ -302,14 +511,18 @@ function notificarOutrasAbas(modoDemo: boolean, revisaoLocal: number): void {
 }
 
 export function escutarSincronizacaoAbas(
-  callback: (evento: { modoDemo: boolean; revisaoLocal: number }) => void,
+  callback: (evento: { modoDemo: boolean; revisaoLocal: number; forcarRecarga?: boolean }) => void,
 ): () => void {
   if (typeof BroadcastChannel === 'undefined') return () => {};
   try {
     const ch = new BroadcastChannel(SYNC_CHANNEL_NAME);
     ch.onmessage = (ev: MessageEvent) => {
       if (ev.data && ev.data.tipo === 'estado_atualizado') {
-        callback({ modoDemo: Boolean(ev.data.modoDemo), revisaoLocal: Number(ev.data.revisaoLocal) });
+        callback({
+          modoDemo: Boolean(ev.data.modoDemo),
+          revisaoLocal: Number(ev.data.revisaoLocal),
+          forcarRecarga: Boolean(ev.data.forcarRecarga),
+        });
       }
     };
     return () => ch.close();

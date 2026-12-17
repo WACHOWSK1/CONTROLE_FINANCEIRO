@@ -20,7 +20,8 @@ export function isSafeCentavos(value: unknown): value is Centavos {
 export function arredondarCentavos(valorEmCentavosFloat: number): Centavos {
   if (!Number.isFinite(valorEmCentavosFloat)) return 0;
   const sign = valorEmCentavosFloat < 0 ? -1 : 1;
-  return sign * Math.floor(Math.abs(valorEmCentavosFloat) + 0.5 + 1e-9);
+  const res = sign * Math.floor(Math.abs(valorEmCentavosFloat) + 0.5 + 1e-9);
+  return res === 0 ? 0 : res;
 }
 
 /** Converts reais float to exact integer centavos safely. */
@@ -51,9 +52,15 @@ export function parseBRLParaCentavos(input: string): Centavos | null {
     const lastComma = unsigned.lastIndexOf(',');
     const lastDot = unsigned.lastIndexOf('.');
     if (lastComma > lastDot) {
-      normalized = unsigned.replace(/\./g, '').replace(',', '.');
+      const parts = unsigned.split(',');
+      if (parts.length !== 2 || parts[1].length > 2) return null;
+      if (!/^\d{1,3}(\.\d{3})+$/.test(parts[0])) return null;
+      normalized = `${parts[0].replace(/\./g, '')}.${parts[1]}`;
     } else {
-      normalized = unsigned.replace(/,/g, '');
+      const parts = unsigned.split('.');
+      if (parts.length !== 2 || parts[1].length > 2) return null;
+      if (!/^\d{1,3}(,\d{3})+$/.test(parts[0])) return null;
+      normalized = `${parts[0].replace(/,/g, '')}.${parts[1]}`;
     }
   } else if (unsigned.includes(',')) {
     const parts = unsigned.split(',');
@@ -64,13 +71,13 @@ export function parseBRLParaCentavos(input: string): Centavos | null {
     const parts = unsigned.split('.');
     if (parts.length > 2) {
       // Multiple dots: thousand separators like 1.000.000
-      if (parts.slice(1).every((p) => p.length === 3)) {
+      if (parts[0].length >= 1 && parts[0].length <= 3 && !parts[0].startsWith('0') && parts.slice(1).every((p) => p.length === 3)) {
         normalized = parts.join('');
       } else {
         return null;
       }
-    } else if (parts[1].length === 3 && parts[0].length >= 1) {
-      // Ambiguous Brazilian thousand separator like "1.500" -> 1500
+    } else if (parts[1].length === 3 && parts[0].length >= 1 && parts[0].length <= 3 && !parts[0].startsWith('0')) {
+      // Ambiguous Brazilian thousand separator like "1.500" -> 1500 (never "0.500")
       normalized = parts.join('');
     } else if (parts[1].length <= 2) {
       normalized = unsigned;
@@ -87,7 +94,8 @@ export function parseBRLParaCentavos(input: string): Centavos | null {
 
   const centavos = arredondarCentavos(num * 100);
   if (!Number.isSafeInteger(centavos)) return null;
-  return negative ? -centavos : centavos;
+  const out = negative ? -centavos : centavos;
+  return out === 0 ? 0 : out;
 }
 
 export interface FormatBRLOptions {
@@ -168,10 +176,50 @@ export function centavosParaInput(centavos: Centavos | null | undefined): string
 }
 
 /**
+ * Parses Brazilian/international percentage input (e.g. "1,85%", "12.5", "1.000,50")
+ * into a finite number, or returns null when empty/invalid.
+ */
+export function parsePercentualBR(input: string): number | null {
+  const cleaned = input
+    .trim()
+    .replace(/%/g, '')
+    .replace(/\s+/g, '')
+    .replace(/\u2212/g, '-');
+  if (!cleaned) return null;
+
+  const negative = cleaned.startsWith('-');
+  const unsigned = cleaned.replace(/^[+-]/, '');
+  if (!unsigned) return null;
+
+  let normalized: string;
+  if (unsigned.includes(',') && unsigned.includes('.')) {
+    const lastComma = unsigned.lastIndexOf(',');
+    const lastDot = unsigned.lastIndexOf('.');
+    if (lastComma > lastDot) {
+      normalized = unsigned.replace(/\./g, '').replace(',', '.');
+    } else {
+      normalized = unsigned.replace(/,/g, '');
+    }
+  } else if (unsigned.includes(',')) {
+    if (unsigned.split(',').length > 2) return null;
+    normalized = unsigned.replace(',', '.');
+  } else {
+    if (unsigned.split('.').length > 2) return null;
+    normalized = unsigned;
+  }
+
+  if (!/^\d+(\.\d+)?$/.test(normalized)) return null;
+  const num = Number(normalized);
+  if (!Number.isFinite(num)) return null;
+  const out = negative ? -num : num;
+  return out === 0 ? 0 : out;
+}
+
+/**
  * Masks any BRL currency amount embedded inside prose strings when Privacy Mode is active
  * (e.g. "Faltam R$ 50,00" -> "Faltam R$ •••••").
  */
 export function mascararTextoSePrivado(texto: string, privacidade: boolean): string {
   if (!privacidade) return texto;
-  return texto.replace(/[+\-\u2212]?R\$\s*[+\-\u2212]?[\d.]+(?:,\d{2})?/g, 'R$ •••••');
+  return texto.replace(/(?:[+\-\u2212]\s*)?R\$\s*(?:[+\-\u2212]\s*)?\d+(?:\.\d{3})*(?:,\d+)?/g, 'R$ •••••');
 }

@@ -42,6 +42,57 @@ const RouteLoadingFallback: React.FC = () => (
   </div>
 );
 
+class AppErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: unknown) {
+    return {
+      hasError: true,
+      message: error instanceof Error ? error.message : 'Erro inesperado na interface.',
+    };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-dvh flex items-center justify-center p-6">
+          <div className="surface-card max-w-md w-full p-6 space-y-4">
+            <h1 className="font-display font-extrabold text-xl">
+              Ocorreu um erro inesperado
+            </h1>
+            <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+              Seus dados locais continuam salvos com segurança neste aparelho. Recarregue o
+              aplicativo para continuar.
+            </p>
+            {this.state.message && (
+              <p
+                className="text-xs font-mono p-2.5 rounded-lg break-words"
+                style={{ backgroundColor: 'var(--color-surface-subtle)', color: 'var(--color-text-muted)' }}
+              >
+                {this.state.message}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="btn-base btn-primary w-full"
+            >
+              Recarregar Prumo
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const AppRouter: React.FC = () => {
   const { carregando, estado, rota } = useApp();
 
@@ -62,6 +113,8 @@ const AppRouter: React.FC = () => {
       </div>
     );
   }
+
+  const painelAtivo = estado.inicializado && estado.entrevistaConcluida;
 
   return (
     <>
@@ -94,18 +147,20 @@ const AppRouter: React.FC = () => {
         </AppShell>
       )}
 
-      <QuickEntryModal />
+      {painelAtivo && <QuickEntryModal />}
       <ImportPlanModal />
-      <WeeklyReviewModal />
+      {painelAtivo && <WeeklyReviewModal />}
       <ToastStack />
     </>
   );
 };
 
 export const App: React.FC = () => (
-  <AppProvider>
-    <AppRouter />
-  </AppProvider>
+  <AppErrorBoundary>
+    <AppProvider>
+      <AppRouter />
+    </AppProvider>
+  </AppErrorBoundary>
 );
 
 export default App;

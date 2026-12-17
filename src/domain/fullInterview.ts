@@ -5,15 +5,21 @@ import type {
   Competencia,
   Conta,
   DataCivil,
+  DividaInventario,
   EmprestimoConsignado,
   EstadoApp,
   EstadoCobertura,
+  EstabilidadeRenda,
+  FocoFinanceiroPrincipal,
+  HabitoDesafioFinanceiro,
   MovimentoCaixa,
   ParcelamentoObservado,
+  PerfilFinanceiroUsuario,
   PosicaoReserva,
   ProvisaoAnual,
   RecorrenciaCartao,
 } from './types';
+import { criarPerfilFinanceiroPadrao } from './actions';
 import { criarEstadoVazio } from './demoData';
 import { extrairCompetencia, hojeSaoPaulo } from './date';
 
@@ -130,7 +136,27 @@ export interface RascunhoEntrevistaCompleta {
   metaInicialReservaCentavos: Centavos | null;
   provisoes: ProvisaoRascunho[];
 
-  // 7. Dashboard Style
+  // 7. Reality, Habits, Protection & Goals (PDF Guide integration)
+  perfil: {
+    focoPrincipal: FocoFinanceiroPrincipal;
+    estabilidadeRenda: EstabilidadeRenda;
+    rendaMesFracoCentavos: Centavos | null;
+    possuiDependentes: boolean;
+    possuiSegundaRendaCasa: boolean;
+    valorSegundaRendaCentavos: Centavos | null;
+    habitoDesafio: HabitoDesafioFinanceiro;
+    temGarantiaEmRisco: boolean;
+    usaChequeEspecialOuRotativo: boolean;
+    parcelasNaoCabemNaRenda: boolean;
+    pisoCaixaDesejadoCentavos: Centavos;
+    valorGatilhoImpulsoCentavos: Centavos | null;
+    possuiInvestimentos: boolean;
+    patrimonioInvestidoCentavos: Centavos | null;
+  };
+  /** Optional extra debts for Avalanche vs Snowball prioritization */
+  outrasDividas: DividaInventario[];
+
+  // 8. Dashboard Style
   modoAssistente: boolean;
   criarMetasSuavesEconomia: boolean;
 }
@@ -238,6 +264,23 @@ export function criarRascunhoEntrevistaCompleta(): RascunhoEntrevistaCompleta {
     prazoResgateDiasReserva: 0,
     metaInicialReservaCentavos: null,
     provisoes: [],
+    perfil: {
+      focoPrincipal: 'fechar_mes',
+      estabilidadeRenda: 'estavel',
+      rendaMesFracoCentavos: null,
+      possuiDependentes: false,
+      possuiSegundaRendaCasa: false,
+      valorSegundaRendaCentavos: null,
+      habitoDesafio: 'sem_destino',
+      temGarantiaEmRisco: false,
+      usaChequeEspecialOuRotativo: false,
+      parcelasNaoCabemNaRenda: false,
+      pisoCaixaDesejadoCentavos: 30000,
+      valorGatilhoImpulsoCentavos: 15000,
+      possuiInvestimentos: false,
+      patrimonioInvestidoCentavos: null,
+    },
+    outrasDividas: [],
     modoAssistente: true,
     criarMetasSuavesEconomia: false,
   };
@@ -316,7 +359,11 @@ export function resumirRascunhoEntrevista(
   const itensInformarDepois: string[] = [];
 
   for (const c of rascunho.contas) {
-    if (c.situacaoSaldo === 'negativo' && c.encargosModo === 'nao_sei') {
+    if (
+      c.situacaoSaldo === 'negativo' &&
+      (c.encargosModo === 'nao_sei' ||
+        (c.encargosModo === 'valor' && c.encargosValorCentavos === null))
+    ) {
       itensInformarDepois.push(`Juros/IOF do cheque especial (${c.nome})`);
     }
   }
@@ -341,6 +388,14 @@ export function resumirRascunhoEntrevista(
       }
       if (card.parcelamentos.some((p) => p.parcelasRestantes === null)) {
         itensInformarDepois.push(`Quantas parcelas faltam em compras do ${nome}`);
+      }
+      if (
+        card.modoValor === 'atual' &&
+        card.faturaAtualCentavos !== null &&
+        card.assinaturas.length > 0 &&
+        card.coberturaAssinaturas === 'a_conferir'
+      ) {
+        itensInformarDepois.push(`Se as assinaturas do ${nome} já estão na fatura atual`);
       }
     }
   }
@@ -634,7 +689,6 @@ export function construirEstadoDaEntrevistaCompleta(
               primeiroMesVencimento: restantes !== null && restantes > 0 ? compAtual : null,
               diaPrevistoLancamento: null,
               conferencias: [],
-              coberturaPorMes: {},
               canceladoAPartirDe: null,
               observacao:
                 restantes === null
@@ -772,7 +826,7 @@ export function construirEstadoDaEntrevistaCompleta(
                 : rascunho.liquidezReserva === 'alguns_dias'
                   ? 'Reserva com prazo de resgate'
                   : 'Reserva separada (prazo a conferir)',
-            tipo: 'cdb_liquidez_diaria',
+            tipo: rascunho.liquidezReserva === 'alguns_dias' ? 'outro' : 'cdb_liquidez_diaria',
             valorCentavos: valorReserva,
             prazoResgateDias:
               rascunho.liquidezReserva === 'imediata'
@@ -801,6 +855,24 @@ export function construirEstadoDaEntrevistaCompleta(
       ? rascunho.metaInicialReservaCentavos
       : metaReservaPadrao;
 
+  const temContaNegativa = contasOp.some((c) => c.saldoInicialSemLimiteCentavos < 0);
+  const perfilFinanceiro: PerfilFinanceiroUsuario = {
+    ...criarPerfilFinanceiroPadrao(),
+    ...rascunho.perfil,
+    rendaMesFracoCentavos:
+      rascunho.perfil.estabilidadeRenda === 'estavel'
+        ? null
+        : rascunho.perfil.rendaMesFracoCentavos,
+    valorSegundaRendaCentavos: rascunho.perfil.possuiSegundaRendaCasa
+      ? rascunho.perfil.valorSegundaRendaCentavos
+      : null,
+    patrimonioInvestidoCentavos: rascunho.perfil.possuiInvestimentos
+      ? rascunho.perfil.patrimonioInvestidoCentavos
+      : null,
+    usaChequeEspecialOuRotativo: rascunho.perfil.usaChequeEspecialOuRotativo || temContaNegativa,
+    preenchidoEm: agora,
+  };
+
   return {
     ...base,
     inicializado: true,
@@ -822,6 +894,9 @@ export function construirEstadoDaEntrevistaCompleta(
     aportesReserva: [],
     rendasExtras: [],
     consignado,
+    dividasInventario: rascunho.outrasDividas,
+    perfilFinanceiro,
+    plano90Dias: {},
     alertasEstado: {},
     planejamento: {
       ...base.planejamento,
