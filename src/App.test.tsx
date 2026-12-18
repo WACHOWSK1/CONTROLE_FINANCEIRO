@@ -884,12 +884,12 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
     await screen.findByRole('button', { name: /Sair da demonstração/i });
 
-    // 1. In Hoje (Início), both "Livre para extras hoje" and "Previsão de ..." have "Entender esse valor"
-    const botoesEntender = screen.getAllByRole('button', { name: /Entender esse valor/i });
-    expect(botoesEntender.length).toBeGreaterThanOrEqual(2);
+    // 1. In Hoje (Início) on future month (2031-01 in Demo), Card 2 has "Entender livre hoje" and Card 3 has "Entender esse valor"
+    expect(screen.getByRole('button', { name: /Entender livre hoje/i })).toBeTruthy();
+    const btnEntenderMes = screen.getByRole('button', { name: /Entender esse valor/i });
 
-    // Click the second "Entender esse valor" (for the monthly forecast card!)
-    fireEvent.click(botoesEntender[1]);
+    // Click "Entender esse valor" for the monthly forecast card!
+    fireEvent.click(btnEntenderMes);
     const dialogPrev = await screen.findByRole('dialog');
     expect(within(dialogPrev).getByText(/De onde vem a previsão de/i)).toBeTruthy();
     expect(within(dialogPrev).getByText(/1\. Entradas consideradas em/i)).toBeTruthy();
@@ -919,5 +919,13 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     await waitFor(() => {
       expect(screen.queryByRole('button', { name: /Desmarcar pago/i })).toBeNull();
     });
+
+    // 3. Navigate back to Início and verify future month shows chained projected balance with salary + updates on next month!
+    fireEvent.click(screen.getAllByRole('button', { name: /Início/i })[0]);
+    expect(await screen.findByText(/Saldo projetado em/i)).toBeTruthy();
+    expect(screen.getByText(/Saídas previstas em/i)).toBeTruthy();
+    // Advance one month forward (2031-01 -> 2031-02) and confirm hero updates to fev/2031!
+    fireEvent.click(screen.getAllByRole('button', { name: /Próximo mês/i })[0]);
+    expect(await screen.findByText(/Saldo projetado em fev\/2031/i)).toBeTruthy();
   });
 });

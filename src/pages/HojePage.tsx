@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import {
-  calcularProjecaoMultiMeses,
+  calcularProspeccaoCompetencia,
   calcularQuantoCabeGastarHoje,
   calcularSaldosContas,
 } from '../domain/cashflow';
@@ -94,7 +94,11 @@ export const HojePage: React.FC = () => {
 
   const saldos = useMemo(() => calcularSaldosContas(estado), [estado]);
   const hojeCalc = useMemo(() => calcularQuantoCabeGastarHoje(estado), [estado]);
-  const projecao = useMemo(() => calcularProjecaoMultiMeses(estado, 6), [estado]);
+  const prospeccao = useMemo(
+    () => calcularProspeccaoCompetencia(estado, competenciaSelecionada),
+    [estado, competenciaSelecionada],
+  );
+  const projecao = prospeccao.projecao;
   const diagnostico = useMemo(
     () => gerarDiagnosticoFinanceiro(estado, competenciaSelecionada),
     [estado, competenciaSelecionada],
@@ -116,8 +120,8 @@ export const HojePage: React.FC = () => {
   );
   const etapa = useMemo(() => calcularEtapaRecuperacao(estado), [estado]);
 
-  const mesRef =
-    projecao.meses.find((m) => m.competencia === competenciaSelecionada) ?? projecao.meses[0];
+  const mesRef = prospeccao.mes;
+  const compSelecionadaCurta = formatarCompetenciaBR(prospeccao.competencia, true);
 
   const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
 
@@ -272,7 +276,7 @@ export const HojePage: React.FC = () => {
             >
               {/* Status Strip */}
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <span
                     className="w-8 h-8 rounded-xl inline-flex items-center justify-center shrink-0"
                     style={{ backgroundColor: heroEstilo.bg, color: heroEstilo.accent }}
@@ -281,6 +285,21 @@ export const HojePage: React.FC = () => {
                     <Sparkles className="w-4 h-4" />
                   </span>
                   <Badge variant={heroEstilo.badgeVariant}>{guia.selo}</Badge>
+                  {prospeccao.ehMesFuturo && (
+                    <>
+                      <Badge variant="projetado">
+                        Prospecção de {compSelecionadaCurta}
+                      </Badge>
+                      <button
+                        type="button"
+                        onClick={() => setCompetenciaSelecionada(prospeccao.competenciaHoje)}
+                        className="text-xs font-semibold underline"
+                        style={{ color: 'var(--color-primary)' }}
+                      >
+                        Voltar para {formatarCompetenciaBR(prospeccao.competenciaHoje, true)}
+                      </button>
+                    </>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -302,61 +321,154 @@ export const HojePage: React.FC = () => {
                 </p>
               </div>
 
-              {/* 3 Everyday Plain-Language Numbers (Saldo Real, Livre Hoje, Resultado do Mês) */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
-                <div className="surface-subtle p-3.5 space-y-1">
-                  <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
-                    Saldo real em conta
-                  </p>
-                  <p className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
-                    <MoneyText value={saldos.saldoOperacionalRealCentavos} colorize />
-                  </p>
-                  <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
-                    Sem usar cheque especial
-                  </p>
-                </div>
-
-                <div className="surface-subtle p-3.5 space-y-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <p className="text-xs font-medium flex items-center gap-1" style={{ color: 'var(--color-text-muted)' }}>
-                      Livre para extras hoje
-                      <GlossaryTooltip termoId="fluxo-de-caixa" />
+              {/* 3 Everyday Plain-Language Numbers — dynamically project future months when advancing < > */}
+              {prospeccao.ehMesFuturo ? (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <div className="surface-subtle p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                        Saldo projetado em {compSelecionadaCurta}
+                      </p>
+                      <Badge variant="projetado">Com entradas</Badge>
+                    </div>
+                    <p className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
+                      <MoneyText value={prospeccao.saldoComEntradasCentavos} colorize />
+                    </p>
+                    <p className="text-[11px] leading-snug" style={{ color: 'var(--color-text-secondary)' }}>
+                      {prospeccao.indiceNaProjecao === 0 &&
+                      prospeccao.saldoAberturaCentavos === saldos.saldoOperacionalRealCentavos ? (
+                        <>
+                          Saldo real em conta hoje: <strong className="tabular-nums">{fmtBRL(saldos.saldoOperacionalRealCentavos)}</strong> + entradas de <strong className="tabular-nums">{fmtBRL(prospeccao.entradasMesCentavos)}</strong>
+                          {prospeccao.dataEntradaSalario ? ` (${formatarDataBR(prospeccao.dataEntradaSalario)})` : ''}
+                        </>
+                      ) : (
+                        <>
+                          Vem de {prospeccao.competenciaAnterior ? formatarCompetenciaBR(prospeccao.competenciaAnterior, true) : 'mês anterior'} (<strong className="tabular-nums">{fmtBRL(prospeccao.saldoAberturaCentavos)}</strong>) + entradas de <strong className="tabular-nums">{fmtBRL(prospeccao.entradasMesCentavos)}</strong>
+                          {prospeccao.dataEntradaSalario ? ` (${formatarDataBR(prospeccao.dataEntradaSalario)})` : ''} • Saldo real em conta hoje: <strong className="tabular-nums">{fmtBRL(saldos.saldoOperacionalRealCentavos)}</strong>
+                        </>
+                      )}
                     </p>
                   </div>
-                  {hojeCalc.disponivelParaExtrasHojeCentavos !== null ? (
-                    <p className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
-                      <MoneyText value={hojeCalc.disponivelParaExtrasHojeCentavos} />
-                    </p>
-                  ) : (
-                    <p className="font-display font-bold text-base leading-snug pt-0.5" style={{ color: 'var(--color-warning)' }}>
-                      Falta confirmar datas
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setVerContaAberto(true)}
-                    className="text-[11px] font-semibold underline"
-                    style={{ color: 'var(--color-primary)' }}
-                  >
-                    Entender esse valor
-                  </button>
-                </div>
 
-                <div className="surface-subtle p-3.5 space-y-1">
-                  <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
-                    Previsão de {mesRef ? formatarCompetenciaBR(mesRef.competencia, true) : 'mês'}
-                  </p>
-                  {mesRef?.incompleto ? (
-                    <p className="font-display font-bold text-base leading-snug pt-0.5" style={{ color: 'var(--color-warning)' }}>
-                      Faltam dados
-                    </p>
-                  ) : (
+                  <div className="surface-subtle p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-xs font-medium flex items-center gap-1" style={{ color: 'var(--color-text-muted)' }}>
+                        Saídas previstas em {compSelecionadaCurta}
+                        <GlossaryTooltip termoId="fluxo-de-caixa" />
+                      </p>
+                      {prospeccao.possuiCartaoParcialSemMedia && (
+                        <Badge variant="atencao">Parcial</Badge>
+                      )}
+                    </div>
                     <p className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
-                      <MoneyText value={mesRef?.resultadoMesCentavos ?? 0} showSign colorize />
+                      <MoneyText value={-prospeccao.totalSaidasMesCentavos} showSign={prospeccao.totalSaidasMesCentavos > 0} colorize />
                     </p>
-                  )}
-                  <div className="flex flex-wrap items-center justify-between gap-1.5">
-                    {mesRef && (
+                    <p className="text-[11px] leading-snug" style={{ color: 'var(--color-text-secondary)' }}>
+                      Cartões: <strong className="tabular-nums">{fmtBRL(prospeccao.faturasMesCentavos)}</strong> • Gastos mensais: <strong className="tabular-nums">{fmtBRL(prospeccao.gastosMensaisCentavos)}</strong>
+                      {prospeccao.outrasSaidasMesCentavos > 0 && (
+                        <> • Provisões/extras: <strong className="tabular-nums">{fmtBRL(prospeccao.outrasSaidasMesCentavos)}</strong></>
+                      )}
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-1 pt-0.5">
+                      <span className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                        Livre hoje:{' '}
+                        <strong className="tabular-nums">
+                          {hojeCalc.disponivelParaExtrasHojeCentavos !== null
+                            ? fmtBRL(hojeCalc.disponivelParaExtrasHojeCentavos)
+                            : 'pendente'}
+                        </strong>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setVerContaAberto(true)}
+                        className="text-[11px] font-semibold underline"
+                        style={{ color: 'var(--color-primary)' }}
+                      >
+                        Entender livre hoje
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="surface-subtle p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                        Saldo ao fim de {compSelecionadaCurta}
+                      </p>
+                      {prospeccao.possuiCartaoParcialSemMedia && (
+                        <Badge variant="estimativa">Parcial</Badge>
+                      )}
+                    </div>
+                    <p className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
+                      <MoneyText value={prospeccao.saldoFinalProjetadoCentavos} showSign colorize />
+                    </p>
+                    <p className="text-[11px] leading-snug" style={{ color: 'var(--color-text-secondary)' }}>
+                      Resultado do mês:{' '}
+                      <strong className="tabular-nums">
+                        {formatBRL(prospeccao.resultadoIsoladoMesCentavos, { privacidade, mostrarSinal: true })}
+                      </strong>{' '}
+                      • Reserva: <strong className="tabular-nums">{fmtBRL(saldos.saldoReservaSeparadaCentavos)}</strong>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setVerPrevisaoMesAberto(true)}
+                      className="text-[11px] font-semibold underline"
+                      style={{ color: 'var(--color-primary)' }}
+                    >
+                      Entender esse valor
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <div className="surface-subtle p-3.5 space-y-1">
+                    <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                      Saldo real em conta
+                    </p>
+                    <p className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
+                      <MoneyText value={saldos.saldoOperacionalRealCentavos} colorize />
+                    </p>
+                    <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
+                      Sem usar cheque especial
+                    </p>
+                  </div>
+
+                  <div className="surface-subtle p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-xs font-medium flex items-center gap-1" style={{ color: 'var(--color-text-muted)' }}>
+                        Livre para extras hoje
+                        <GlossaryTooltip termoId="fluxo-de-caixa" />
+                      </p>
+                    </div>
+                    {hojeCalc.disponivelParaExtrasHojeCentavos !== null ? (
+                      <p className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
+                        <MoneyText value={hojeCalc.disponivelParaExtrasHojeCentavos} />
+                      </p>
+                    ) : (
+                      <p className="font-display font-bold text-base leading-snug pt-0.5" style={{ color: 'var(--color-warning)' }}>
+                        Falta confirmar datas
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setVerContaAberto(true)}
+                      className="text-[11px] font-semibold underline"
+                      style={{ color: 'var(--color-primary)' }}
+                    >
+                      Entender esse valor
+                    </button>
+                  </div>
+
+                  <div className="surface-subtle p-3.5 space-y-1">
+                    <div className="flex items-center justify-between gap-1">
+                      <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
+                        Previsão de {compSelecionadaCurta}
+                      </p>
+                      {mesRef.incompleto && <Badge variant="estimativa">Parcial</Badge>}
+                    </div>
+                    <p className="font-display font-extrabold text-xl sm:text-2xl leading-tight">
+                      <MoneyText value={mesRef.resultadoMesCentavos} showSign colorize />
+                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <button
                         type="button"
                         onClick={() => setVerPrevisaoMesAberto(true)}
@@ -365,13 +477,13 @@ export const HojePage: React.FC = () => {
                       >
                         Entender esse valor
                       </button>
-                    )}
-                    <span className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
-                      Reserva: <strong className="tabular-nums">{fmtBRL(saldos.saldoReservaSeparadaCentavos)}</strong>
-                    </span>
+                      <span className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
+                        Reserva: <strong className="tabular-nums">{fmtBRL(saldos.saldoReservaSeparadaCentavos)}</strong>
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* 2 Clear Daily Assistant Buttons */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
@@ -1047,22 +1159,41 @@ export const HojePage: React.FC = () => {
               <Card padding="md" className="flex flex-col justify-between gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>
-                    Saldo real em conta
+                    {prospeccao.ehMesFuturo
+                      ? `Saldo projetado ${compSelecionadaCurta}`
+                      : 'Saldo real em conta'}
                   </span>
                   <Wallet className="w-4 h-4" style={{ color: 'var(--color-primary)' }} aria-hidden="true" />
                 </div>
                 <div>
                   <p className="font-display font-extrabold text-2xl sm:text-[26px] leading-tight">
-                    <MoneyText value={saldos.saldoOperacionalRealCentavos} colorize />
+                    <MoneyText
+                      value={
+                        prospeccao.ehMesFuturo
+                          ? prospeccao.saldoComEntradasCentavos
+                          : saldos.saldoOperacionalRealCentavos
+                      }
+                      colorize
+                    />
                   </p>
                   <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                    Sem cheque especial nem limite de cartão.
+                    {prospeccao.ehMesFuturo
+                      ? `Inclui entradas de ${fmtBRL(prospeccao.entradasMesCentavos)} (${prospeccao.dataEntradaSalario ? formatarDataBR(prospeccao.dataEntradaSalario) : compSelecionadaCurta}).`
+                      : 'Sem cheque especial nem limite de cartão.'}
                   </p>
                 </div>
                 <div className="pt-1 flex items-center justify-between text-xs border-t" style={{ borderColor: 'var(--color-border)' }}>
-                  <span style={{ color: 'var(--color-text-muted)' }}>Utilizável hoje</span>
+                  <span style={{ color: 'var(--color-text-muted)' }}>
+                    {prospeccao.ehMesFuturo ? 'Saldo real em conta hoje' : 'Utilizável hoje'}
+                  </span>
                   <strong className="tabular-nums">
-                    <MoneyText value={alertas.saldoUtilizavelTotalCentavos} />
+                    <MoneyText
+                      value={
+                        prospeccao.ehMesFuturo
+                          ? saldos.saldoOperacionalRealCentavos
+                          : alertas.saldoUtilizavelTotalCentavos
+                      }
+                    />
                   </strong>
                 </div>
               </Card>
@@ -1140,20 +1271,28 @@ export const HojePage: React.FC = () => {
               <Card padding="md" className="flex flex-col justify-between gap-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>
-                    Resultado {mesRef ? formatarCompetenciaBR(mesRef.competencia, true) : ''}
+                    {prospeccao.ehMesFuturo
+                      ? `Saldo ao fim de ${compSelecionadaCurta}`
+                      : `Resultado ${compSelecionadaCurta}`}
                   </span>
-                  <Badge variant={mesRef?.incompleto ? 'atencao' : 'projetado'}>
-                    {mesRef?.incompleto ? 'Incompleto' : 'Previsto'}
+                  <Badge variant={mesRef.incompleto ? 'atencao' : 'projetado'}>
+                    {mesRef.incompleto ? 'Parcial' : 'Previsto'}
                   </Badge>
                 </div>
                 <div>
                   <p className="font-display font-extrabold text-2xl sm:text-[26px] leading-tight">
-                    <MoneyText value={mesRef?.resultadoMesCentavos ?? 0} showSign colorize />
+                    <MoneyText
+                      value={
+                        prospeccao.ehMesFuturo
+                          ? prospeccao.saldoFinalProjetadoCentavos
+                          : mesRef.resultadoMesCentavos
+                      }
+                      showSign
+                      colorize
+                    />
                   </p>
                   <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-                    {mesRef
-                      ? `Entradas ${fmtBRL(mesRef.receitasPrevistasCentavos)} • Faturas ${fmtBRL(mesRef.faturasCartoesPrevistasCentavos)}`
-                      : 'Sem previsão cadastrada.'}
+                    Entradas {fmtBRL(prospeccao.entradasMesCentavos)} • Saídas {fmtBRL(prospeccao.totalSaidasMesCentavos)}
                   </p>
                 </div>
                 <div className="pt-1 flex items-center justify-between text-xs border-t gap-2" style={{ borderColor: 'var(--color-border)' }}>

@@ -8,6 +8,7 @@ import {
 import {
   calcularDataCreditoSalarioCompetencia,
   calcularPrevisaoMensal,
+  calcularProspeccaoCompetencia,
   calcularQuantoCabeGastarHoje,
   calcularSaldosContas,
 } from './cashflow';
@@ -780,5 +781,111 @@ describe('Entrevista Completa (Sem JSON) — Dados Flexíveis e Sem Invenção',
     const catAlimBatch = aposBatch.categorias.find((c) => c.id === 'alimentacao');
     expect(catContasBatch?.mesesJaPagosSemDebito ?? []).not.toContain('2026-12');
     expect(catAlimBatch?.mesesJaPagosSemDebito ?? []).toContain('2026-12');
+  });
+
+  it('calcularProspeccaoCompetencia encadeia saldo com salário de 30/12 em jan/2027 e evolui faturas, parcelas e saldo mês a mês até meses distantes (fev, mar, ago)', () => {
+    const r = criarRascunhoEntrevistaCompleta();
+    r.contas[0].situacaoSaldo = 'positivo';
+    r.contas[0].valorSaldoAbsolutoCentavos = 80000; // R$ 800,00
+    r.tipoRenda = 'fixa';
+    r.salarioLiquidoCentavos = 500000; // R$ 5.000,00
+    r.diaCreditoSalario = 30;
+    r.gastosMesAtualJaPagos = true; // primeiroMesFinanciado = 2027-01, salary lands 2026-12-30
+    r.categorias = r.categorias.map((c) => {
+      if (c.id === 'alimentacao') return { ...c, ativa: true, valorMensalCentavos: 150000 };
+      if (c.id === 'contas') return { ...c, ativa: true, valorMensalCentavos: 50000 };
+      return { ...c, ativa: false, valorMensalCentavos: 0 };
+    });
+
+    const card = criarCartaoRascunho(1);
+    card.nome = 'Cartão Principal';
+    card.modoValor = 'atual';
+    card.mesVencimentoFaturaAtual = 'proximo_mes';
+    card.faturaAtualCentavos = 450000; // R$ 4.500 in Jan/2027
+    card.diaVencimento = 10;
+    card.coberturaAssinaturas = 'incluida';
+    card.assinaturas = [{ id: 'a1', nome: 'Streaming', valorCentavos: 20000 }]; // R$ 200/mo
+    r.usaCartaoCredito = true;
+    r.cartoes = [card];
+
+    let estado = construirEstadoDaEntrevistaCompleta(r, { dataHoje: '2026-12-18' });
+    // Add a 2x installment starting in 2027-01 (already inside Jan bank total -> Feb has R$ 300, Mar has R$ 0!)
+    estado = registrarCompraCartao(estado, {
+      cartaoId: estado.cartoes[0].id,
+      descricao: 'Compra 2x',
+      categoriaId: null,
+      dataCompra: '2026-12-18',
+      valorTotalCentavos: 60000,
+      quantidadeParcelas: 2,
+      primeiroMesVencimento: '2027-01',
+      incluidaNaReferencia: true,
+    }).estado;
+
+    // 1. Jan/2027: saldoAbertura = 800, entradas = 5.000 (on Dec 30) -> saldoComEntradas = 5.800!
+    //    saidas = 4.500 (card) + 2.000 (categories) = 6.500 -> saldoFinal = -700!
+    const jan = calcularProspeccaoCompetencia(estado, '2027-01');
+    expect(jan.ehMesFuturo).toBe(true);
+    expect(jan.indiceNaProjecao).toBe(0);
+    expect(jan.saldoAberturaCentavos).toBe(80000);
+    expect(jan.entradasMesCentavos).toBe(500000);
+    expect(jan.saldoComEntradasCentavos).toBe(580000);
+    expect(jan.dataEntradaSalario).toBe('2026-12-30');
+    expect(jan.totalSaidasMesCentavos).toBe(650000);
+    expect(jan.saldoFinalProjetadoCentavos).toBe(-70000);
+    expect(jan.possuiCartaoParcialSemMedia).toBe(false);
+
+    // 2. Feb/2027: chains from Jan (-700) + Feb salary (5.000 on Jan 30) -> saldoComEntradas = +4.300!
+    //    Card has R$ 200 subscription + R$ 300 installment 2/2 = R$ 500; categories = R$ 2.000 -> totalSaidas = 2.500 -> saldoFinal = +1.800!
+    const fev = calcularProspeccaoCompetencia(estado, '2027-02');
+    expect(fev.indiceNaProjecao).toBe(1);
+    expect(fev.saldoAberturaCentavos).toBe(-70000);
+    expect(fev.saldoComEntradasCentavos).toBe(430000);
+    expect(fev.dataEntradaSalario).toBe('2027-01-30');
+    expect(fev.faturasMesCentavos).toBe(50000);
+    expect(fev.gastosMensaisCentavos).toBe(200000);
+    expect(fev.saldoFinalProjetadoCentavos).toBe(180000);
+    expect(fev.possuiCartaoParcialSemMedia).toBe(true);
+
+    // 3. Mar/2027: installment ended! Card drops from R$ 500 -> R$ 200 (subscription only), salary lands Feb 28!
+    const mar = calcularProspeccaoCompetencia(estado, '2027-03');
+    expect(mar.saldoAberturaCentavos).toBe(180000);
+    expect(mar.saldoComEntradasCentavos).toBe(680000);
+    expect(mar.dataEntradaSalario).toBe('2027-02-28');
+    expect(mar.faturasMesCentavos).toBe(20000);
+    expect(mar.saldoFinalProjetadoCentavos).toBe(460000);
+
+    // 4. Distant month > 6 months ahead (2027-08) works without falling back to month 0!
+    const ago = calcularProspeccaoCompetencia(estado, '2027-08');
+    expect(ago.competencia).toBe('2027-08');
+    expect(ago.indiceNaProjecao).toBe(7);
+    expect(ago.saldoFinalProjetadoCentavos).toBeGreaterThan(mar.saldoFinalProjetadoCentavos);
+
+    // 5. Beyond 24 months (e.g. month 26 = 2029-02) still chains cleanly without skipping intermediate months!
+    const mes26 = calcularProspeccaoCompetencia(estado, '2029-02');
+    expect(mes26.competencia).toBe('2029-02');
+    expect(mes26.indiceNaProjecao).toBe(25);
+    expect(mes26.saldoAberturaCentavos + mes26.entradasMesCentavos - mes26.totalSaidasMesCentavos).toBe(
+      mes26.saldoFinalProjetadoCentavos,
+    );
+
+    // 6. When rollover salary (salario:2027-01) is confirmed early in 2026-12 and user views 2026-12,
+    //    equation saldoAbertura + entradas - totalSaidas === saldoFinal holds with ZERO double counting!
+    const comSalConfirmado = {
+      ...estado,
+      movimentos: estado.movimentos.map((m) =>
+        m.chaveOcorrencia === 'salario:2027-01'
+          ? { ...m, estado: 'confirmado' as const, valorRealizadoCentavos: 500000, dataPagamento: '2026-12-29' }
+          : m,
+      ),
+    };
+    const dezPre = calcularProspeccaoCompetencia(comSalConfirmado, '2026-12');
+    expect(dezPre.saldoAberturaCentavos).toBe(80000);
+    expect(dezPre.entradasMesCentavos).toBe(0);
+    expect(dezPre.saldoComEntradasCentavos).toBe(80000);
+    expect(dezPre.saldoFinalProjetadoCentavos).toBe(80000);
+
+    // 7. Strictly past month prior to compHoje (2026-11) does NOT inject today's balance as opening balance
+    const novPassado = calcularProspeccaoCompetencia(estado, '2026-11');
+    expect(novPassado.saldoAberturaCentavos).toBe(0);
   });
 });

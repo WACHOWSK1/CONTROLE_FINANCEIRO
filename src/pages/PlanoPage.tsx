@@ -16,6 +16,7 @@ import { useApp } from '../state/AppContext';
 import {
   calcularPrevisaoMensal,
   calcularProjecaoMultiMeses,
+  calcularProspeccaoCompetencia,
   calcularProvisaoAnual,
   calcularRendaExtra,
   calcularSaldosContas,
@@ -198,28 +199,47 @@ export const PlanoPage: React.FC = () => {
     [estado, simAporteC],
   );
 
-  const projBase = useMemo(
-    () => calcularProjecaoMultiMeses(estado, horizonteMeses),
-    [estado, horizonteMeses],
+  const prospeccaoBase = useMemo(
+    () => calcularProspeccaoCompetencia(estado, competenciaSelecionada, {}, horizonteMeses),
+    [estado, competenciaSelecionada, horizonteMeses],
   );
+  const projBase = prospeccaoBase.projecao;
 
   const projAlternativa = useMemo(
     () =>
-      calcularProjecaoMultiMeses(estado, horizonteMeses, {
+      calcularProjecaoMultiMeses(estado, projBase.meses.length, {
         usarMetasCorte: simCortes,
         incluirAjudaMensal: simAjuda,
         provisaoTesteAtiva: simProvisao,
         hipoteseFatura: simHipotese,
         incluirRendaExtraCombinada: simRendaExtra,
       }),
-    [estado, horizonteMeses, simCortes, simAjuda, simProvisao, simHipotese, simRendaExtra],
+    [estado, projBase.meses.length, simCortes, simAjuda, simProvisao, simHipotese, simRendaExtra],
   );
 
-  const mesFocoBase =
-    projBase.meses.find((m) => m.competencia === competenciaSelecionada) ?? projBase.meses[0];
-  const mesFocoAlt =
-    projAlternativa.meses.find((m) => m.competencia === competenciaSelecionada) ??
-    projAlternativa.meses[0];
+  const mesFocoBase = prospeccaoBase.mes;
+  const mesFocoAlt = useMemo(() => {
+    const found = projAlternativa.meses.find((m) => m.competencia === competenciaSelecionada);
+    if (found) return found;
+    return calcularPrevisaoMensal(estado, competenciaSelecionada, prospeccaoBase.saldoAberturaCentavos, {
+      usarMetasCorte: simCortes,
+      incluirAjudaMensal: simAjuda,
+      provisaoTesteAtiva: simProvisao,
+      hipoteseFatura: simHipotese,
+      incluirRendaExtraCombinada: simRendaExtra,
+    });
+  }, [
+    projAlternativa.meses,
+    competenciaSelecionada,
+    estado,
+    prospeccaoBase.saldoAberturaCentavos,
+    simCortes,
+    simAjuda,
+    simProvisao,
+    simHipotese,
+    simRendaExtra,
+  ]);
+  const horizonteEfetivo = projBase.meses.length;
   const mesFocoEnvelopes = useMemo(
     () => calcularPrevisaoMensal(estado, competenciaSelecionada, 0),
     [estado, competenciaSelecionada],
@@ -268,11 +288,9 @@ export const PlanoPage: React.FC = () => {
         }
         titulo={
           mesFocoBase
-            ? mesFocoBase.incompleto
-              ? `Ainda faltam dados para fechar a conta de ${formatarCompetenciaBR(mesFocoBase.competencia, true)}.`
-              : mesFocoBase.resultadoMesCentavos < 0
-                ? `Em ${formatarCompetenciaBR(mesFocoBase.competencia, true)}, estão faltando ${formatBRL(Math.abs(mesFocoBase.resultadoMesCentavos))}.`
-                : `Em ${formatarCompetenciaBR(mesFocoBase.competencia, true)}, deve sobrar ${formatBRL(mesFocoBase.resultadoMesCentavos)}.`
+            ? mesFocoBase.resultadoMesCentavos < 0
+              ? `Em ${formatarCompetenciaBR(mesFocoBase.competencia, true)}, faltam ${formatBRL(Math.abs(mesFocoBase.resultadoMesCentavos))} no mês${mesFocoBase.incompleto ? ' (parcial)' : ''} — saldo final previsto: ${formatBRL(mesFocoBase.caixaAcumuladoCentavos)}.`
+              : `Em ${formatarCompetenciaBR(mesFocoBase.competencia, true)}, sobram ${formatBRL(mesFocoBase.resultadoMesCentavos)} no mês${mesFocoBase.incompleto ? ' (parcial)' : ''} — saldo final previsto: ${formatBRL(mesFocoBase.caixaAcumuladoCentavos)}.`
             : 'Veja como ficam seus próximos meses'
         }
         resumo="Aqui você testa ideias (como cortar gastos ou ver o que acontece sem uma ajuda mensal) sem mexer no seu saldo real. Nada muda de verdade até você clicar em 'Ativar metas'."
@@ -480,7 +498,7 @@ export const PlanoPage: React.FC = () => {
                 <div className="surface-subtle p-3.5 flex items-center justify-between gap-2">
                   <div>
                     <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                      Diferença acumulada em {horizonteMeses} meses
+                      Diferença acumulada em {horizonteEfetivo} meses
                     </p>
                     <p className="font-display font-bold text-xl mt-0.5">
                       <MoneyText value={diferencaFimHorizonte} showSign colorize />
@@ -507,7 +525,7 @@ export const PlanoPage: React.FC = () => {
               <Card padding="lg" className="xl:col-span-7">
                 <CashflowEvolutionChart
                   meses={projAlternativa.meses}
-                  titulo={`Projeção de ${horizonteMeses} meses (Cenário simulado)`}
+                  titulo={`Projeção de ${horizonteEfetivo} meses (Cenário simulado)`}
                 />
               </Card>
               {mesFocoAlt && (

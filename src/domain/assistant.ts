@@ -730,8 +730,13 @@ export function gerarGuiaAssistenteLeigo(
 ): GuiaAssistenteLeigo {
   const saldos = calcularSaldosContas(estado);
   const hojeCalc = calcularQuantoCabeGastarHoje(estado);
-  const proj = calcularProjecaoMultiMeses(estado, 6);
-  const compRef = competenciaSelecionada ?? proj.virada.primeiroMesFinanciado;
+  const viradaBase = calcularProjecaoMultiMeses(estado, 1).virada;
+  const compRef = competenciaSelecionada ?? viradaBase.primeiroMesFinanciado;
+  const distRef =
+    (Number(compRef.slice(0, 4)) - Number(viradaBase.primeiroMesFinanciado.slice(0, 4))) * 12 +
+    (Number(compRef.slice(5, 7)) - Number(viradaBase.primeiroMesFinanciado.slice(5, 7))) +
+    3;
+  const proj = calcularProjecaoMultiMeses(estado, Math.max(6, Math.min(60, distRef)));
   const mesRef = proj.meses.find((m) => m.competencia === compRef) ?? proj.meses[0];
   const pendenciasEntrevista = contarPendenciasEntrevista(estado);
 
@@ -928,7 +933,7 @@ export function gerarGuiaAssistenteLeigo(
           mesRotulo: formatarCompetenciaBR(m.competencia, true),
           status: 'incompleto',
           frasePrincipal: m.motivosIncompletos[0] ?? 'Faltam informações deste mês',
-          detalhe: `Já previstos: entra ${formatBRL(m.receitasPrevistasCentavos)} • sai pelo menos ${formatBRL(totalSaidas)}`,
+          detalhe: `Já previstos: entra ${formatBRL(m.receitasPrevistasCentavos)} • sai pelo menos ${formatBRL(totalSaidas)} • saldo est.: ${formatBRL(m.caixaAcumuladoCentavos)}`,
           destinoAoTocar: 'cartoes',
         };
       }
@@ -939,7 +944,7 @@ export function gerarGuiaAssistenteLeigo(
           mesRotulo: formatarCompetenciaBR(m.competencia, true),
           status: 'falta',
           frasePrincipal: `Faltam ${formatBRL(Math.abs(m.resultadoMesCentavos))}`,
-          detalhe: `Entra ${formatBRL(m.receitasPrevistasCentavos)} • Sai ${formatBRL(totalSaidas)}`,
+          detalhe: `Entra ${formatBRL(m.receitasPrevistasCentavos)} • Sai ${formatBRL(totalSaidas)} • saldo final: ${formatBRL(m.caixaAcumuladoCentavos)}`,
           destinoAoTocar: 'plano',
         };
       }
@@ -952,7 +957,7 @@ export function gerarGuiaAssistenteLeigo(
           m.resultadoMesCentavos === 0
             ? 'Empata certinho (R$ 0,00)'
             : `Sobra ${formatBRL(m.resultadoMesCentavos)}`,
-        detalhe: `Entra ${formatBRL(m.receitasPrevistasCentavos)} • Sai ${formatBRL(totalSaidas)}`,
+        detalhe: `Entra ${formatBRL(m.receitasPrevistasCentavos)} • Sai ${formatBRL(totalSaidas)} • saldo final: ${formatBRL(m.caixaAcumuladoCentavos)}`,
         destinoAoTocar: 'plano',
       };
     });

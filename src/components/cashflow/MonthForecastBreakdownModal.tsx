@@ -3,6 +3,7 @@ import { CheckCircle2, CreditCard, Info, SlidersHorizontal } from 'lucide-react'
 import { useApp } from '../../state/AppContext';
 import {
   calcularDataCreditoSalarioCompetencia,
+  calcularProspeccaoCompetencia,
   calcularQuantoCabeGastarHoje,
   calcularSaldosContas,
   type ResumoPrevisaoMensal,
@@ -40,8 +41,12 @@ export const MonthForecastBreakdownModal: React.FC<MonthForecastBreakdownModalPr
     () => (open ? calcularQuantoCabeGastarHoje(estado) : null),
     [open, estado],
   );
+  const prospeccao = useMemo(
+    () => (open && mes ? calcularProspeccaoCompetencia(estado, mes.competencia) : null),
+    [open, estado, mes],
+  );
 
-  if (!open || !mes || !saldos || !hojeCalc) return null;
+  if (!open || !mes || !saldos || !hojeCalc || !prospeccao) return null;
 
   const fmt = (c: number) => formatBRL(c, { privacidade });
   const compHoje = extrairCompetencia(estado.dataReferenciaHoje);
@@ -132,44 +137,79 @@ export const MonthForecastBreakdownModal: React.FC<MonthForecastBreakdownModalPr
       }
     >
       <div className="space-y-4 text-sm">
-        {/* 3-Box Equation Summary */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-          <div className="surface-subtle p-3 rounded-xl">
-            <p className="text-[11px] font-medium" style={{ color: 'var(--color-text-muted)' }}>
-              Entradas de {compCurta}
-            </p>
-            <p className="font-display font-bold text-lg tabular-nums mt-0.5" style={{ color: 'var(--color-success)' }}>
-              <MoneyText value={mes.receitasPrevistasCentavos} showSign />
-            </p>
+        {/* Chained Account Balance Evolution Strip (Shows how previous balance + salary + outflows combine!) */}
+        <div
+          className="rounded-xl p-3.5 border space-y-2"
+          style={{
+            backgroundColor: 'var(--color-surface-subtle)',
+            borderColor: 'var(--color-border)',
+          }}
+        >
+          <p className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>
+            Evolução do saldo da conta em {compCurta}
+          </p>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+            <div className="p-2.5 rounded-lg" style={{ backgroundColor: 'var(--color-surface)' }}>
+              <p style={{ color: 'var(--color-text-muted)' }}>
+                {prospeccao.saldoAberturaCentavos === saldos.saldoOperacionalRealCentavos &&
+                !prospeccao.antesDoPrimeiroMesFinanciado
+                  ? 'Saldo real hoje'
+                  : prospeccao.competenciaAnterior
+                    ? `Vem de ${formatarCompetenciaBR(prospeccao.competenciaAnterior, true)}`
+                    : 'Saldo de abertura'}
+              </p>
+              <p className="font-display font-bold text-sm sm:text-base tabular-nums mt-0.5">
+                <MoneyText value={prospeccao.saldoAberturaCentavos} colorize />
+              </p>
+              {prospeccao.saldoAberturaCentavos !== saldos.saldoOperacionalRealCentavos && (
+                <p className="text-[10px] tabular-nums" style={{ color: 'var(--color-text-muted)' }}>
+                  Hoje na conta: {fmt(saldos.saldoOperacionalRealCentavos)}
+                </p>
+              )}
+            </div>
+            <div className="p-2.5 rounded-lg" style={{ backgroundColor: 'var(--color-surface)' }}>
+              <p style={{ color: 'var(--color-text-muted)' }}>Com entradas</p>
+              <p className="font-display font-bold text-sm sm:text-base tabular-nums mt-0.5">
+                <MoneyText value={prospeccao.saldoComEntradasCentavos} colorize />
+              </p>
+              <p className="text-[11px] tabular-nums" style={{ color: 'var(--color-success)' }}>
+                <MoneyText value={mes.receitasPrevistasCentavos} showSign />
+              </p>
+            </div>
+            <div className="p-2.5 rounded-lg" style={{ backgroundColor: 'var(--color-surface)' }}>
+              <p style={{ color: 'var(--color-text-muted)' }}>Saídas do mês (−)</p>
+              <p className="font-display font-bold text-sm sm:text-base tabular-nums mt-0.5" style={{ color: 'var(--color-danger)' }}>
+                <MoneyText value={-totalSaidas} showSign={totalSaidas > 0} />
+              </p>
+            </div>
+            <div
+              className="p-2.5 rounded-lg border"
+              style={{
+                backgroundColor:
+                  prospeccao.saldoFinalProjetadoCentavos >= 0
+                    ? 'var(--color-success-bg)'
+                    : 'var(--color-danger-bg)',
+                borderColor:
+                  prospeccao.saldoFinalProjetadoCentavos >= 0
+                    ? 'var(--color-success-border)'
+                    : 'var(--color-danger-border)',
+              }}
+            >
+              <p className="font-semibold" style={{ color: 'var(--color-text-secondary)' }}>
+                Saldo ao fim (=)
+              </p>
+              <p className="font-display font-extrabold text-sm sm:text-base tabular-nums mt-0.5">
+                <MoneyText value={prospeccao.saldoFinalProjetadoCentavos} showSign colorize />
+              </p>
+            </div>
           </div>
-          <div className="surface-subtle p-3 rounded-xl">
-            <p className="text-[11px] font-medium" style={{ color: 'var(--color-text-muted)' }}>
-              Saídas de {compCurta}
-            </p>
-            <p className="font-display font-bold text-lg tabular-nums mt-0.5" style={{ color: 'var(--color-danger)' }}>
-              <MoneyText value={-totalSaidas} showSign />
-            </p>
-          </div>
-          <div
-            className="p-3 rounded-xl border"
-            style={{
-              backgroundColor:
-                mes.resultadoMesCentavos >= 0
-                  ? 'var(--color-success-bg)'
-                  : 'var(--color-danger-bg)',
-              borderColor:
-                mes.resultadoMesCentavos >= 0
-                  ? 'var(--color-success-border)'
-                  : 'var(--color-danger-border)',
-            }}
-          >
-            <p className="text-[11px] font-semibold" style={{ color: 'var(--color-text-secondary)' }}>
-              Resultado previsto (=)
-            </p>
-            <p className="font-display font-extrabold text-lg tabular-nums mt-0.5">
-              <MoneyText value={mes.resultadoMesCentavos} showSign colorize />
-            </p>
-          </div>
+          <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
+            Resultado isolado de {compCurta} (só entradas menos saídas deste mês):{' '}
+            <strong className="tabular-nums">
+              {formatBRL(mes.resultadoMesCentavos, { privacidade, mostrarSinal: true })}
+            </strong>
+            .
+          </p>
         </div>
 
         {/* Plain explanation when month result is positive while today's free cash is R$ 0 */}
@@ -381,7 +421,23 @@ export const MonthForecastBreakdownModal: React.FC<MonthForecastBreakdownModalPr
             </div>
           )}
 
-          {mes.incompleto && mes.motivosIncompletos.length > 0 && (
+          {prospeccao.possuiCartaoParcialSemMedia && (
+            <div
+              className="rounded-xl p-3 border flex items-start gap-2 text-xs leading-relaxed"
+              style={{
+                backgroundColor: 'var(--color-warning-bg)',
+                borderColor: 'var(--color-warning-border)',
+                color: 'var(--color-text)',
+              }}
+            >
+              <Info className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--color-warning)' }} />
+              <p>
+                <strong>Projeção parcial nos cartões:</strong> em {compCurta}, cartões sem média mensal definida somam apenas as assinaturas e parcelas já cadastradas. Se quiser projetar também gastos futuros variáveis no cartão, defina a <strong>média mensal</strong> em <strong>Ver cartões</strong>.
+              </p>
+            </div>
+          )}
+
+          {mes.incompleto && mes.motivosIncompletos.length > 0 && !prospeccao.possuiCartaoParcialSemMedia && (
             <p className="text-xs font-medium" style={{ color: 'var(--color-warning)' }}>
               Atenção: faltam informações para fechar 100% este mês ({mes.motivosIncompletos.join(' • ')}).
             </p>

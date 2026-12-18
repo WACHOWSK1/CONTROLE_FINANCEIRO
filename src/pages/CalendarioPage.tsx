@@ -14,7 +14,7 @@ import {
 import { useApp } from '../state/AppContext';
 import {
   calcularDataCreditoSalarioCompetencia,
-  calcularPrevisaoMensal,
+  calcularProspeccaoCompetencia,
   calcularQuantoCabeGastarHoje,
   calcularSaldosContas,
   calcularVirada,
@@ -167,10 +167,11 @@ export const CalendarioPage: React.FC = () => {
     hojeCalc.orcamentoEssencialRestanteCentavos > 0 &&
     Boolean(estado.folha && estado.folha.primeiroMesFinanciado === compHoje);
 
-  const previsaoMesSelecionado = useMemo(
-    () => calcularPrevisaoMensal(estado, competenciaSelecionada, 0),
+  const prospeccaoMes = useMemo(
+    () => calcularProspeccaoCompetencia(estado, competenciaSelecionada),
     [estado, competenciaSelecionada],
   );
+  const previsaoMesSelecionado = prospeccaoMes.mes;
 
   // Derive the exact competence funded by the next expected salary credit (prevents showing old primeiroMesFinanciado!)
   const compProximoSalarioFinanciado = useMemo(() => {
@@ -787,120 +788,191 @@ export const CalendarioPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Summary Strip: Didactic in Assistant Mode, Technical in Full Mode */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-        <Card padding="md">
-          <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
-            {modoAssistente ? 'Dinheiro nas contas hoje' : 'Saldo real na conta'}
-          </p>
-          <p className="font-display font-extrabold text-2xl mt-1">
-            <MoneyText value={saldos.saldoOperacionalRealCentavos} colorize />
-          </p>
-          <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            {modoAssistente ? (
-              'Soma do saldo real das suas contas do dia a dia (sem limite nem reserva).'
-            ) : (
-              <>
-                Salário reservado p/ {formatarCompetenciaBR(virada.primeiroMesFinanciado, true)}:{' '}
-                <strong className="tabular-nums">
-                  <MoneyText value={virada.salarioReservadoProximoMesCentavos} />
-                </strong>
-              </>
-            )}
-          </p>
-        </Card>
-
-        {modoAssistente ? (
+      {/* Summary Strip: Projects Chained Balance + Outflows for Future Months, Real Balance for Today */}
+      {prospeccaoMes.ehMesFuturo ? (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           <Card padding="md">
-            <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
-              {estado.folha ? 'Próximo salário previsto' : 'Reserva separada'}
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
+                Saldo projetado em {formatarCompetenciaBR(competenciaSelecionada, true)}
+              </p>
+              <Badge variant="projetado">Com entradas</Badge>
+            </div>
             <p className="font-display font-extrabold text-2xl mt-1">
-              <MoneyText
-                value={
-                  estado.folha
-                    ? estado.folha.liquidoCreditadoCentavos
-                    : saldos.saldoReservaSeparadaCentavos
-                }
-                colorize={Boolean(estado.folha)}
-              />
+              <MoneyText value={prospeccaoMes.saldoComEntradasCentavos} colorize />
             </p>
-            <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              {estado.folha ? (
-                hojeCalc.proximaEntradaSalarialData ? (
-                  <>
-                    Previsto para <strong>{formatarDataBR(hojeCalc.proximaEntradaSalarialData)}</strong> • paga{' '}
-                    <strong>{formatarCompetenciaBR(compProximoSalarioFinanciado, true)}</strong>
-                  </>
-                ) : (
-                  'Informe o dia em que cai no botão "Datas de salário".'
-                )
+            <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+              {prospeccaoMes.indiceNaProjecao === 0 &&
+              prospeccaoMes.saldoAberturaCentavos === saldos.saldoOperacionalRealCentavos ? (
+                <>
+                  Dinheiro nas contas hoje: <strong className="tabular-nums">{formatBRL(saldos.saldoOperacionalRealCentavos, { privacidade })}</strong> + entradas de <strong className="tabular-nums">{formatBRL(prospeccaoMes.entradasMesCentavos, { privacidade })}</strong>
+                  {prospeccaoMes.dataEntradaSalario ? ` (${formatarDataBR(prospeccaoMes.dataEntradaSalario)})` : ''}.
+                </>
               ) : (
-                'Dinheiro guardado fora das contas do dia a dia.'
+                <>
+                  Vem de {prospeccaoMes.competenciaAnterior ? formatarCompetenciaBR(prospeccaoMes.competenciaAnterior, true) : 'mês anterior'} (<strong className="tabular-nums">{formatBRL(prospeccaoMes.saldoAberturaCentavos, { privacidade })}</strong>) + entradas de <strong className="tabular-nums">{formatBRL(prospeccaoMes.entradasMesCentavos, { privacidade })}</strong>
+                  {prospeccaoMes.dataEntradaSalario ? ` (${formatarDataBR(prospeccaoMes.dataEntradaSalario)})` : ''} • Dinheiro nas contas hoje: <strong className="tabular-nums">{formatBRL(saldos.saldoOperacionalRealCentavos, { privacidade })}</strong>.
+                </>
               )}
             </p>
           </Card>
-        ) : (
+
           <Card padding="md">
-            <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
-              Caixa de transição (regra de virada)
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
+                Saídas projetadas em {formatarCompetenciaBR(competenciaSelecionada, true)}
+              </p>
+              {prospeccaoMes.possuiCartaoParcialSemMedia && <Badge variant="atencao">Parcial</Badge>}
+            </div>
             <p className="font-display font-extrabold text-2xl mt-1">
-              <MoneyText value={virada.caixaTransicaoCentavos} colorize />
+              <MoneyText
+                value={-prospeccaoMes.totalSaidasMesCentavos}
+                showSign={prospeccaoMes.totalSaidasMesCentavos > 0}
+                colorize
+              />
             </p>
-            <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-              Exclui o salário já reservado para {formatarCompetenciaBR(virada.primeiroMesFinanciado, true)}.
+            <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+              Faturas dos cartões: <strong className="tabular-nums">{formatBRL(prospeccaoMes.faturasMesCentavos, { privacidade })}</strong> • Gastos mensais: <strong className="tabular-nums">{formatBRL(prospeccaoMes.gastosMensaisCentavos, { privacidade })}</strong>
+              {prospeccaoMes.outrasSaidasMesCentavos > 0 && (
+                <> • Provisões/extras: <strong className="tabular-nums">{formatBRL(prospeccaoMes.outrasSaidasMesCentavos, { privacidade })}</strong></>
+              )}
+              .
             </p>
           </Card>
-        )}
 
-        <Card padding="md">
-          <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
-            {modoAssistente ? 'Quanto sobra até o salário' : 'Menor saldo antes do próximo salário'}
-          </p>
-          <p className="font-display font-extrabold text-2xl mt-1">
-            <MoneyText value={hojeCalc.menorSaldoProjetadoCentavos} colorize />
-          </p>
-          <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
-            {modoAssistente ? (
-              hojeCalc.orcamentoEssencialRestanteCentavos > 0 &&
-              hojeCalc.compromissosNoHorizonteCentavos > 0 ? (
-                <>
-                  Desconta{' '}
-                  <strong>{formatBRL(hojeCalc.compromissosNoHorizonteCentavos, { privacidade })}</strong>{' '}
-                  em contas/faturas e{' '}
-                  <strong>{formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos, { privacidade })}</strong>{' '}
-                  de gastos mensais de {formatarCompetenciaBR(compHoje, true)}.
-                </>
-              ) : hojeCalc.orcamentoEssencialRestanteCentavos > 0 ? (
-                <>
-                  Desconta{' '}
-                  <strong>{formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos, { privacidade })}</strong>{' '}
-                  de gastos mensais previstos para {formatarCompetenciaBR(compHoje, true)}.
-                </>
-              ) : hojeCalc.compromissosNoHorizonteCentavos > 0 ? (
-                <>
-                  Já desconta{' '}
-                  <strong>{formatBRL(hojeCalc.compromissosNoHorizonteCentavos, { privacidade })}</strong>{' '}
-                  em contas previstas até {formatarDataBR(hojeCalc.dataFimHorizonte)}.
-                </>
+          <Card padding="md">
+            <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
+              Saldo ao fim de {formatarCompetenciaBR(competenciaSelecionada, true)}
+            </p>
+            <p className="font-display font-extrabold text-2xl mt-1">
+              <MoneyText value={prospeccaoMes.saldoFinalProjetadoCentavos} showSign colorize />
+            </p>
+            <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+              Resultado isolado do mês:{' '}
+              <strong className="tabular-nums">
+                {formatBRL(prospeccaoMes.resultadoIsoladoMesCentavos, { privacidade, mostrarSinal: true })}
+              </strong>
+              {prospeccaoMes.possuiCartaoParcialSemMedia
+                ? ' (alguns cartões sem média ainda somam só assinaturas/parcelas).'
+                : '.'}
+            </p>
+          </Card>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+          <Card padding="md">
+            <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
+              {modoAssistente ? 'Dinheiro nas contas hoje' : 'Saldo real na conta'}
+            </p>
+            <p className="font-display font-extrabold text-2xl mt-1">
+              <MoneyText value={saldos.saldoOperacionalRealCentavos} colorize />
+            </p>
+            <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+              {modoAssistente ? (
+                'Soma do saldo real das suas contas do dia a dia (sem limite nem reserva).'
               ) : (
                 <>
-                  Nenhuma conta prevista para vencer até{' '}
-                  <strong>{formatarDataBR(hojeCalc.dataFimHorizonte)}</strong>.
+                  Salário reservado p/ {formatarCompetenciaBR(virada.primeiroMesFinanciado, true)}:{' '}
+                  <strong className="tabular-nums">
+                    <MoneyText value={virada.salarioReservadoProximoMesCentavos} />
+                  </strong>
                 </>
-              )
-            ) : (
-              <>
-                Data crítica: <strong>{formatarDataBR(hojeCalc.primeiraDataCritica)}</strong>
-                {hojeCalc.orcamentoEssencialRestanteCentavos > 0
-                  ? ` (inclui ${formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos, { privacidade })} de essenciais de ${formatarCompetenciaBR(compHoje, true)}).`
-                  : ' (débitos antes de créditos no mesmo dia).'}
-              </>
-            )}
-          </p>
-        </Card>
-      </div>
+              )}
+            </p>
+          </Card>
+
+          {modoAssistente ? (
+            <Card padding="md">
+              <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
+                {estado.folha ? 'Próximo salário previsto' : 'Reserva separada'}
+              </p>
+              <p className="font-display font-extrabold text-2xl mt-1">
+                <MoneyText
+                  value={
+                    estado.folha
+                      ? estado.folha.liquidoCreditadoCentavos
+                      : saldos.saldoReservaSeparadaCentavos
+                  }
+                  colorize={Boolean(estado.folha)}
+                />
+              </p>
+              <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+                {estado.folha ? (
+                  hojeCalc.proximaEntradaSalarialData ? (
+                    <>
+                      Previsto para <strong>{formatarDataBR(hojeCalc.proximaEntradaSalarialData)}</strong> • paga{' '}
+                      <strong>{formatarCompetenciaBR(compProximoSalarioFinanciado, true)}</strong>
+                    </>
+                  ) : (
+                    'Informe o dia em que cai no botão "Datas de salário".'
+                  )
+                ) : (
+                  'Dinheiro guardado fora das contas do dia a dia.'
+                )}
+              </p>
+            </Card>
+          ) : (
+            <Card padding="md">
+              <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
+                Caixa de transição (regra de virada)
+              </p>
+              <p className="font-display font-extrabold text-2xl mt-1">
+                <MoneyText value={virada.caixaTransicaoCentavos} colorize />
+              </p>
+              <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+                Exclui o salário já reservado para {formatarCompetenciaBR(virada.primeiroMesFinanciado, true)}.
+              </p>
+            </Card>
+          )}
+
+          <Card padding="md">
+            <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
+              {modoAssistente ? 'Quanto sobra até o salário' : 'Menor saldo antes do próximo salário'}
+            </p>
+            <p className="font-display font-extrabold text-2xl mt-1">
+              <MoneyText value={hojeCalc.menorSaldoProjetadoCentavos} colorize />
+            </p>
+            <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+              {modoAssistente ? (
+                hojeCalc.orcamentoEssencialRestanteCentavos > 0 &&
+                hojeCalc.compromissosNoHorizonteCentavos > 0 ? (
+                  <>
+                    Desconta{' '}
+                    <strong>{formatBRL(hojeCalc.compromissosNoHorizonteCentavos, { privacidade })}</strong>{' '}
+                    em contas/faturas e{' '}
+                    <strong>{formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos, { privacidade })}</strong>{' '}
+                    de gastos mensais de {formatarCompetenciaBR(compHoje, true)}.
+                  </>
+                ) : hojeCalc.orcamentoEssencialRestanteCentavos > 0 ? (
+                  <>
+                    Desconta{' '}
+                    <strong>{formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos, { privacidade })}</strong>{' '}
+                    de gastos mensais previstos para {formatarCompetenciaBR(compHoje, true)}.
+                  </>
+                ) : hojeCalc.compromissosNoHorizonteCentavos > 0 ? (
+                  <>
+                    Já desconta{' '}
+                    <strong>{formatBRL(hojeCalc.compromissosNoHorizonteCentavos, { privacidade })}</strong>{' '}
+                    em contas previstas até {formatarDataBR(hojeCalc.dataFimHorizonte)}.
+                  </>
+                ) : (
+                  <>
+                    Nenhuma conta prevista para vencer até{' '}
+                    <strong>{formatarDataBR(hojeCalc.dataFimHorizonte)}</strong>.
+                  </>
+                )
+              ) : (
+                <>
+                  Data crítica: <strong>{formatarDataBR(hojeCalc.primeiraDataCritica)}</strong>
+                  {hojeCalc.orcamentoEssencialRestanteCentavos > 0
+                    ? ` (inclui ${formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos, { privacidade })} de essenciais de ${formatarCompetenciaBR(compHoje, true)}).`
+                    : ' (débitos antes de créditos no mesmo dia).'}
+                </>
+              )}
+            </p>
+          </Card>
+        </div>
+      )}
 
       {/* 1-Click Fix Banner when current-month essential budget makes a positive balance look negative */}
       {precisaAjustarMesAtualPago && (
@@ -1057,7 +1129,7 @@ export const CalendarioPage: React.FC = () => {
             </div>
 
             {/* Monthly Summary Strip for the Selected Month */}
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div className="surface-subtle p-2.5 rounded-xl">
                 <p className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
                   Entradas
@@ -1076,10 +1148,18 @@ export const CalendarioPage: React.FC = () => {
               </div>
               <div className="surface-subtle p-2.5 rounded-xl">
                 <p className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
-                  Saldo do mês
+                  Resultado do mês
                 </p>
                 <p className="font-display font-bold text-sm sm:text-base tabular-nums">
                   <MoneyText value={previsaoMesSelecionado.resultadoMesCentavos} showSign colorize />
+                </p>
+              </div>
+              <div className="surface-subtle p-2.5 rounded-xl">
+                <p className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                  Saldo final
+                </p>
+                <p className="font-display font-bold text-sm sm:text-base tabular-nums">
+                  <MoneyText value={prospeccaoMes.saldoFinalProjetadoCentavos} showSign colorize />
                 </p>
               </div>
             </div>

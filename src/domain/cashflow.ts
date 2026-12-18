@@ -597,7 +597,7 @@ export function calcularProjecaoMultiMeses(
 } {
   const virada = calcularVirada(estado);
   const inicio = virada.primeiroMesFinanciado;
-  const comps = listarCompetencias(inicio, Math.max(1, Math.min(24, quantidadeMeses)));
+  const comps = listarCompetencias(inicio, Math.max(1, Math.min(60, quantidadeMeses)));
 
   const meses: ResumoPrevisaoMensal[] = [];
   let acumulado = virada.caixaTransicaoCentavos;
@@ -609,6 +609,175 @@ export function calcularProjecaoMultiMeses(
   }
 
   return { virada, meses };
+}
+
+export interface ResumoProspeccaoCompetencia {
+  competencia: Competencia;
+  competenciaHoje: Competencia;
+  ehMesFuturo: boolean;
+  antesDoPrimeiroMesFinanciado: boolean;
+  /** Index inside projecao.meses (0 = primeiroMesFinanciado, >0 = subsequent months, -1 = outside range) */
+  indiceNaProjecao: number;
+  competenciaAnterior: Competencia | null;
+  /** Real operational balance today (always honest, never hidden) */
+  saldoRealHojeCentavos: Centavos;
+  /** Projected balance entering this competence before this month's inflows */
+  saldoAberturaCentavos: Centavos;
+  /** Projected inflows for this competence (salary + help + extra income + ad-hoc) */
+  entradasMesCentavos: Centavos;
+  /** Projected balance in account once this competence's inflows credit (saldoAbertura + entradasMes) */
+  saldoComEntradasCentavos: Centavos;
+  faturasMesCentavos: Centavos;
+  gastosMensaisCentavos: Centavos;
+  outrasSaidasMesCentavos: Centavos;
+  totalSaidasMesCentavos: Centavos;
+  /** Isolated monthly result (entradas - totalSaidas) */
+  resultadoIsoladoMesCentavos: Centavos;
+  /** Projected ending account balance at end of this competence (saldoComEntradas - totalSaidas) */
+  saldoFinalProjetadoCentavos: Centavos;
+  dataEntradaSalario: DataCivil | null;
+  /** True when at least one card in this month has no reference/closed total and no monthly average */
+  possuiCartaoParcialSemMedia: boolean;
+  mes: ResumoPrevisaoMensal;
+  projecao: {
+    virada: ResumoVirada;
+    meses: ResumoPrevisaoMensal[];
+  };
+}
+
+/**
+ * Computes the complete chained cashflow prospect for ANY selected competence (current or future up to 24 months ahead).
+ * For future competences, automatically chains prior months' ending balance + upcoming salary/inflows
+ * (avoiding double counting when a rollover salary is already confirmed) minus cards & monthly expenses.
+ */
+export function calcularProspeccaoCompetencia(
+  estado: EstadoApp,
+  competencia: Competencia,
+  opcoes: OpcoesCenario = {},
+  horizonteMinimo = 6,
+): ResumoProspeccaoCompetencia {
+  const saldosHoje = calcularSaldosContas(estado);
+  const virada = calcularVirada(estado);
+  const compHoje = extrairCompetencia(estado.dataReferenciaHoje);
+  const ehMesFuturo = compararCompetencias(competencia, compHoje) > 0;
+  const inicio = virada.primeiroMesFinanciado;
+
+  const distanciaMeses =
+    (Number(competencia.slice(0, 4)) - Number(inicio.slice(0, 4))) * 12 +
+    (Number(competencia.slice(5, 7)) - Number(inicio.slice(5, 7))) +
+    1;
+  const quantidadeMeses = Math.min(
+    60,
+    Math.max(Math.max(1, horizonteMinimo), distanciaMeses),
+  );
+  const projecao = calcularProjecaoMultiMeses(estado, quantidadeMeses, opcoes);
+  const idx = projecao.meses.findIndex((m) => m.competencia === competencia);
+
+  const antesDoPrimeiroMesFinanciado = compararCompetencias(competencia, inicio) < 0;
+  const ehMesPassadoAnterior =
+    antesDoPrimeiroMesFinanciado && compararCompetencias(competencia, compHoje) < 0;
+
+  // For compHoje prior to primeiroMesFinanciado, start from pre-month operational opening balance
+  // (excluding confirmed movements already inside compHoje and rollover salaries) to prevent double-counting.
+  let saldoAberturaPreInicio = 0;
+  if (antesDoPrimeiroMesFinanciado && !ehMesPassadoAnterior) {
+    const contasOpIds = new Set(
+      estado.contas.filter((c) => c.incluirNoCaixaOperacional).map((c) => c.id),
+    );
+    let deltaEstritamenteAnterior = 0;
+    for (const m of estado.movimentos) {
+      if (m.estado !== 'confirmado') continue;
+      if (!contasOpIds.has(m.contaId)) continue;
+      if (compararCompetencias(m.mesFinanciado, competencia) >= 0) continue;
+      const val = m.valorRealizadoCentavos ?? m.valorPrevistoCentavos;
+      if (m.tipo === 'entrada' || m.tipo === 'transferencia_entrada' || m.tipo === 'ajuste_conciliacao') {
+        deltaEstritamenteAnterior += val;
+      } else {
+        deltaEstritamenteAnterior -= val;
+      }
+    }
+    saldoAberturaPreInicio = virada.saldoInicialOperacionalCentavos + deltaEstritamenteAnterior;
+  }
+
+  const saldoAberturaCentavos =
+    idx === 0
+      ? virada.caixaTransicaoCentavos
+      : idx > 0
+        ? projecao.meses[idx - 1].caixaAcumuladoCentavos
+        : ehMesPassadoAnterior
+          ? 0
+          : antesDoPrimeiroMesFinanciado
+            ? saldoAberturaPreInicio
+            : (projecao.meses[projecao.meses.length - 1]?.caixaAcumuladoCentavos ??
+                virada.caixaTransicaoCentavos);
+
+  const mes: ResumoPrevisaoMensal =
+    idx >= 0
+      ? projecao.meses[idx]
+      : calcularPrevisaoMensal(estado, competencia, saldoAberturaCentavos, opcoes);
+
+  const competenciaAnterior =
+    idx > 0
+      ? projecao.meses[idx - 1].competencia
+      : idx === 0 && compararCompetencias(inicio, compHoje) > 0
+        ? compHoje
+        : null;
+
+  const entradasMesCentavos = mes.receitasPrevistasCentavos;
+  const saldoComEntradasCentavos = saldoAberturaCentavos + entradasMesCentavos;
+  const faturasMesCentavos = mes.faturasCartoesPrevistasCentavos;
+  const gastosMensaisCentavos = mes.despesasForaCartoesPrevistasCentavos;
+  const encargosPreInicio =
+    antesDoPrimeiroMesFinanciado && competencia === compHoje
+      ? virada.encargosPendentesInformadosCentavos
+      : 0;
+  const outrasSaidasMesCentavos =
+    mes.provisoesMesCentavos + mes.extraAmortizacaoCentavos + encargosPreInicio;
+  const totalSaidasMesCentavos =
+    faturasMesCentavos + gastosMensaisCentavos + outrasSaidasMesCentavos;
+  const resultadoIsoladoMesCentavos = mes.resultadoMesCentavos - encargosPreInicio;
+  const saldoFinalProjetadoCentavos =
+    idx >= 0
+      ? mes.caixaAcumuladoCentavos
+      : saldoComEntradasCentavos - totalSaidasMesCentavos;
+
+  const movSalario = estado.movimentos.find(
+    (m) => m.chaveOcorrencia === `salario:${competencia}` && m.estado !== 'cancelado',
+  );
+  const dataEntradaSalario =
+    movSalario?.dataPagamento ??
+    movSalario?.dataVencimento ??
+    movSalario?.dataOcorrencia ??
+    (estado.folha && mes.salarioConsideradoCentavos > 0
+      ? calcularDataCreditoSalarioCompetencia(estado.folha, competencia)
+      : null);
+
+  const possuiCartaoParcialSemMedia = mes.faturasDetalhe.some(
+    (f) => f.modoCalculo === 'incompleta',
+  );
+
+  return {
+    competencia,
+    competenciaHoje: compHoje,
+    ehMesFuturo,
+    antesDoPrimeiroMesFinanciado,
+    indiceNaProjecao: idx,
+    competenciaAnterior,
+    saldoRealHojeCentavos: saldosHoje.saldoOperacionalRealCentavos,
+    saldoAberturaCentavos,
+    entradasMesCentavos,
+    saldoComEntradasCentavos,
+    faturasMesCentavos,
+    gastosMensaisCentavos,
+    outrasSaidasMesCentavos,
+    totalSaidasMesCentavos,
+    resultadoIsoladoMesCentavos,
+    saldoFinalProjetadoCentavos,
+    dataEntradaSalario,
+    possuiCartaoParcialSemMedia,
+    mes,
+    projecao,
+  };
 }
 
 // ============================================================================
