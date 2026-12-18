@@ -392,9 +392,16 @@ export function calcularValorQueCabeReservarAgora(
       const fat = calcularFaturaMes(card, comp, {
         hipotese: estado.planejamento.hipoteseFaturaNoCalendario,
       });
-      // Only block on incomplete invoices actually due inside the 30-day window (or with unknown due date)
+      // Only block on incomplete invoices due inside the 30-day window
+      // (or with unknown due date, or explicitly tracked as open/unpaid in card.faturas)
+      const temFaturaExplicitaAberta = card.faturas.some(
+        (f) => f.mesVencimento === comp && f.status !== 'paga',
+      );
       const venceDentroJanela =
-        !fat.dataVencimento || compararDatas(fat.dataVencimento, dataLimiteCheck) <= 0;
+        !fat.dataVencimento ||
+        (compararDatas(fat.dataVencimento, dataCivil) >= 0 &&
+          compararDatas(fat.dataVencimento, dataLimiteCheck) <= 0) ||
+        (compararDatas(fat.dataVencimento, dataCivil) < 0 && temFaturaExplicitaAberta);
       if (fat.incompleta && venceDentroJanela) {
         motivosBloqueio.push(fat.mensagemIncompleta ?? `o valor da fatura do ${card.nome}`);
       }

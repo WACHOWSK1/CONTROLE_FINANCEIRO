@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { apagarBase } from './storage/db';
 import { PLANO_DEMONSTRACAO_FICTICIO } from './domain/demoData';
 import App from './App';
@@ -507,5 +507,61 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     expect(inputSim.value).toBe('••••••');
     fireEvent.click(screen.getByRole('button', { name: /Mostrar valores monetários/i }));
     expect(inputSim.value).toBe(valorReal);
+  });
+
+  it('preserva o valor total da compra parcelada ao editar pela página de Cartões e pela conciliação bancária', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
+    await screen.findByRole('button', { name: /Sair da demonstração/i });
+
+    // Register a 3x R$ 300,00 purchase (R$ 100,00/installment) starting on 2031-01 (default card competence)
+    fireEvent.click(screen.getAllByRole('button', { name: /^Registrar$/i })[0]);
+    fireEvent.change(await screen.findByLabelText(/^Valor$/i), { target: { value: '300,00' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Cartão$/i }));
+    fireEvent.change(screen.getByLabelText(/^Parcelamento$/i), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText(/Mês da 1ª fatura/i), { target: { value: '2031-01' } });
+    fireEvent.change(screen.getByLabelText(/Descrição \(opcional\)/i), {
+      target: { value: 'Celular Novo' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Salvar lançamento/i }));
+    expect(await screen.findByText(/Compra registrada no Cartão 1/i)).toBeTruthy();
+
+    // Go to Cartões and verify 1st installment shows R$ 100,00
+    fireEvent.click(screen.getAllByRole('button', { name: /Cartões/i })[0]);
+    expect(await screen.findByText(/Celular Novo \(1\/3\)/i)).toBeTruthy();
+
+    // Open Edit modal for the 1/3 installment -> MUST pre-fill FULL total (300,00), NOT installment (100,00)
+    fireEvent.click(screen.getByRole('button', { name: /Editar Celular Novo \(1\/3\)/i }));
+    const modalEditar = await screen.findByRole('dialog', { name: /Editar parcela ou compra/i });
+    const inputDesc = within(modalEditar).getByLabelText(/Descrição \/ loja/i) as HTMLInputElement;
+    const inputTotal = within(modalEditar).getByLabelText(
+      /Valor total da compra \(R\$\)/i,
+    ) as HTMLInputElement;
+    expect(inputDesc.value).toBe('Celular Novo');
+    expect(inputTotal.value).toBe('300,00');
+
+    // Rename ONLY the description and save -> installment MUST remain R$ 100,00 (not shrink to R$ 33,33)
+    fireEvent.change(inputDesc, { target: { value: 'Celular Atualizado' } });
+    fireEvent.click(within(modalEditar).getByRole('button', { name: /^Salvar$/i }));
+    expect(await screen.findByText(/Celular Atualizado \(1\/3\)/i)).toBeTruthy();
+    const itemAtualizado = screen
+      .getByText(/Celular Atualizado \(1\/3\)/i)
+      .closest('.surface-subtle') as HTMLElement;
+    expect(within(itemAtualizado).getByText(/100,00/)).toBeTruthy();
+    expect(within(itemAtualizado).queryByText(/33,33/)).toBeNull();
+
+    // Verify inline editor inside "Atualizar total bancário" also pre-fills FULL total (300,00)
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar total bancário/i }));
+    const modalConciliar = await screen.findByRole('dialog', {
+      name: /Conferir e organizar fatura/i,
+    });
+    fireEvent.click(
+      within(modalConciliar).getByRole('button', { name: /Editar Celular Atualizado \(1\/3\)/i }),
+    );
+    const inputTotalInline = within(modalConciliar).getByLabelText(
+      /^Valor total$/i,
+    ) as HTMLInputElement;
+    expect(inputTotalInline.value).toBe('300,00');
+    fireEvent.click(within(modalConciliar).getByRole('button', { name: /^Cancelar$/i }));
   });
 });
