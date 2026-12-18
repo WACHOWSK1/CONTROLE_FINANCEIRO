@@ -545,4 +545,73 @@ describe('Regressões da Auditoria Profunda (Cálculo, Migração, Alertas e Pri
     ).toBe('nao_incluida');
     expect(atualizado.cartoes[0].compras[0].parcelas[0].incluidaNaReferencia).toBe(false);
   });
+
+  it('suporta múltipla seleção de objetivos e hábitos com sanitização de backup e recomendações combinadas', () => {
+    const r = criarRascunhoEntrevistaCompleta();
+    r.salarioLiquidoCentavos = 500000;
+    r.diaCreditoSalario = 5;
+    r.contas[0].valorSaldoAbsolutoCentavos = 200000;
+    r.perfil.focoPrincipal = 'fechar_mes';
+    r.perfil.focosSelecionados = ['fechar_mes', 'renda_irregular', 'construir_reserva'];
+    r.perfil.habitoDesafio = 'sem_destino';
+    r.perfil.habitosSelecionados = ['sem_destino', 'estouro_categoria', 'esquecimento', 'impulso'];
+
+    const estado = construirEstadoDaEntrevistaCompleta(r, { dataHoje: '2026-06-10' });
+    expect(estado.perfilFinanceiro?.focosSelecionados).toEqual([
+      'fechar_mes',
+      'renda_irregular',
+      'construir_reserva',
+    ]);
+    expect(estado.perfilFinanceiro?.habitosSelecionados).toEqual([
+      'sem_destino',
+      'estouro_categoria',
+      'esquecimento',
+      'impulso',
+    ]);
+
+    const analise = interpretarRealidadeFinanceira(estado);
+    // Secondary goal 'renda_irregular' activates rolling 13-week forecast method AND irregular income guide
+    expect(analise.metodoOrcamento.id).toBe('previsao_movel');
+    expect(analise.rendaIrregularGuia.aplicavel).toBe(true);
+    // All secondary habits (including 4th selection 'impulso') produce extra behavioral recommendations
+    expect(analise.planoMelhoria.some((rec) => rec.id === 'rec-habito-extra-estouro_categoria')).toBe(true);
+    expect(analise.planoMelhoria.some((rec) => rec.id === 'rec-habito-extra-esquecimento')).toBe(true);
+    expect(analise.planoMelhoria.some((rec) => rec.id === 'rec-habito-extra-impulso')).toBe(true);
+
+    // Backup mixing 'controle_ok' with a real challenge prioritizes the real challenge
+    const estadoConflito = {
+      ...estado,
+      perfilFinanceiro: {
+        ...estado.perfilFinanceiro!,
+        habitoDesafio: 'controle_ok' as const,
+        habitosSelecionados: ['controle_ok', 'impulso'] as ('controle_ok' | 'impulso')[],
+      },
+    };
+    const analiseConflito = interpretarRealidadeFinanceira(estadoConflito);
+    expect(analiseConflito.intervencaoComportamental.desafio).toMatch(/impulso/i);
+
+    // Backup sanitization removes unknown/duplicate entries and hydrates missing arrays safely
+    const corrompido = {
+      ...estado,
+      perfilFinanceiro: {
+        ...estado.perfilFinanceiro,
+        focoPrincipal: 'desconhecido',
+        focosSelecionados: ['invalido', 'quitar_dividas', 'quitar_dividas', 'construir_reserva'],
+        habitoDesafio: 'impulso',
+        habitosSelecionados: ['estouro_categoria', 'invalido', 'impulso'],
+      },
+    } as unknown as ReturnType<typeof criarEstadoVazio>;
+
+    const migrado = migrarEstadoSeNecessario(corrompido, false);
+    expect(migrado.perfilFinanceiro?.focoPrincipal).toBe('quitar_dividas');
+    expect(migrado.perfilFinanceiro?.focosSelecionados).toEqual([
+      'quitar_dividas',
+      'construir_reserva',
+    ]);
+    expect(migrado.perfilFinanceiro?.habitoDesafio).toBe('impulso');
+    expect(migrado.perfilFinanceiro?.habitosSelecionados).toEqual([
+      'impulso',
+      'estouro_categoria',
+    ]);
+  });
 });

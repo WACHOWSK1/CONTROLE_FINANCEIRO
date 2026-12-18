@@ -512,6 +512,8 @@ export type HabitoDesafioFinanceiro =
 
 export interface PerfilFinanceiroUsuario {
   focoPrincipal: FocoFinanceiroPrincipal;
+  /** Multi-select goals chosen in the interview (index 0 stays synced with focoPrincipal) */
+  focosSelecionados?: FocoFinanceiroPrincipal[];
   estabilidadeRenda: EstabilidadeRenda;
   /** Conservative monthly net income in a weak month (1st-quartile reference for irregular income) */
   rendaMesFracoCentavos: Centavos | null;
@@ -519,6 +521,8 @@ export interface PerfilFinanceiroUsuario {
   possuiSegundaRendaCasa: boolean;
   valorSegundaRendaCentavos: Centavos | null;
   habitoDesafio: HabitoDesafioFinanceiro;
+  /** Multi-select behavioral challenges chosen in the interview (index 0 stays synced with habitoDesafio) */
+  habitosSelecionados?: HabitoDesafioFinanceiro[];
   /** True when housing, vehicle or indispensable service is at risk of default/repossession */
   temGarantiaEmRisco: boolean;
   usaChequeEspecialOuRotativo: boolean;

@@ -80,12 +80,14 @@ export const AssistenteEducacaoPage: React.FC = () => {
     const baseP = estado.perfilFinanceiro ?? criarPerfilFinanceiroPadrao();
     return {
       focoPrincipal: baseP.focoPrincipal,
+      focosSelecionados: baseP.focosSelecionados ?? [baseP.focoPrincipal],
       estabilidadeRenda: baseP.estabilidadeRenda,
       rendaMesFracoCentavos: baseP.rendaMesFracoCentavos,
       possuiDependentes: baseP.possuiDependentes,
       possuiSegundaRendaCasa: baseP.possuiSegundaRendaCasa,
       valorSegundaRendaCentavos: baseP.valorSegundaRendaCentavos,
       habitoDesafio: baseP.habitoDesafio,
+      habitosSelecionados: baseP.habitosSelecionados ?? [baseP.habitoDesafio],
       temGarantiaEmRisco: baseP.temGarantiaEmRisco,
       usaChequeEspecialOuRotativo: baseP.usaChequeEspecialOuRotativo,
       parcelasNaoCabemNaRenda: baseP.parcelasNaoCabemNaRenda,
@@ -132,12 +134,14 @@ export const AssistenteEducacaoPage: React.FC = () => {
     const baseP = estado.perfilFinanceiro ?? criarPerfilFinanceiroPadrao();
     setPerfilDraft({
       focoPrincipal: baseP.focoPrincipal,
+      focosSelecionados: baseP.focosSelecionados ?? [baseP.focoPrincipal],
       estabilidadeRenda: baseP.estabilidadeRenda,
       rendaMesFracoCentavos: baseP.rendaMesFracoCentavos,
       possuiDependentes: baseP.possuiDependentes,
       possuiSegundaRendaCasa: baseP.possuiSegundaRendaCasa,
       valorSegundaRendaCentavos: baseP.valorSegundaRendaCentavos,
       habitoDesafio: baseP.habitoDesafio,
+      habitosSelecionados: baseP.habitosSelecionados ?? [baseP.habitoDesafio],
       temGarantiaEmRisco: baseP.temGarantiaEmRisco,
       usaChequeEspecialOuRotativo: baseP.usaChequeEspecialOuRotativo,
       parcelasNaoCabemNaRenda: baseP.parcelasNaoCabemNaRenda,

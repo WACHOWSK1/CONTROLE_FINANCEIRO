@@ -142,21 +142,34 @@ export const HojePage: React.FC = () => {
 
   const slicesDonut = useMemo(() => {
     if (!mesRef) return [];
-    const cores = ['#0F766E', 'var(--color-chart-navy)', '#2563EB', '#B45309', '#047857', '#64748B'];
-    const items = mesRef.categoriasDetalhe
+    const cores = [
+      'var(--color-chart-1)',
+      'var(--color-chart-2)',
+      'var(--color-chart-3)',
+      'var(--color-chart-4)',
+      'var(--color-chart-5)',
+      'var(--color-chart-6)',
+      'var(--color-chart-7)',
+      'var(--color-chart-8)',
+      'var(--color-chart-9)',
+      'var(--color-chart-10)',
+      'var(--color-chart-11)',
+    ];
+    const categoriasOrdenadas = mesRef.categoriasDetalhe
       .filter((c) => c.efetivoProjetadoCentavos > 0)
-      .map((c, idx) => ({
-        id: c.categoriaId,
-        label: c.nome,
-        valueCentavos: c.efetivoProjetadoCentavos,
-        color: cores[idx % cores.length],
-      }));
+      .sort((a, b) => b.efetivoProjetadoCentavos - a.efetivoProjetadoCentavos);
+    const items = categoriasOrdenadas.map((c, idx) => ({
+      id: c.categoriaId,
+      label: c.nome,
+      valueCentavos: c.efetivoProjetadoCentavos,
+      color: cores[idx % cores.length],
+    }));
     if (mesRef.faturasCartoesPrevistasCentavos > 0) {
       items.unshift({
         id: 'faturas-cartoes',
         label: 'Faturas dos cartões',
         valueCentavos: mesRef.faturasCartoesPrevistasCentavos,
-        color: '#B91C1C',
+        color: 'var(--color-danger)',
       });
     }
     return items;

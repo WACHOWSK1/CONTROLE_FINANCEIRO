@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { BarChart3, Table as TableIcon } from 'lucide-react';
 import type { Centavos } from '../../domain/types';
 import { formatBRL } from '../../domain/money';
@@ -13,22 +13,22 @@ const ChartHeader: React.FC<{
   showTable: boolean;
   onToggleTable: () => void;
 }> = ({ title, subtitle, showTable, onToggleTable }) => (
-  <div className="flex flex-wrap items-start justify-between gap-2 mb-4">
-    <div>
-      <h3 className="font-display font-bold text-base" style={{ color: 'var(--color-text)' }}>
+  <div className="flex items-start justify-between gap-3 mb-4">
+    <div className="min-w-0 flex-1">
+      <h3 className="font-display font-bold text-base leading-snug" style={{ color: 'var(--color-text)' }}>
         {title}
       </h3>
-      <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+      <p className="text-xs mt-0.5 leading-snug" style={{ color: 'var(--color-text-secondary)' }}>
         {subtitle}
       </p>
     </div>
     <button
       type="button"
       onClick={onToggleTable}
-      className="btn-base btn-sm btn-secondary"
+      className="btn-base btn-sm btn-secondary shrink-0 whitespace-nowrap"
       aria-pressed={showTable}
     >
-      {showTable ? <BarChart3 className="w-4 h-4" /> : <TableIcon className="w-4 h-4" />}
+      {showTable ? <BarChart3 className="w-4 h-4 shrink-0" /> : <TableIcon className="w-4 h-4 shrink-0" />}
       {showTable ? 'Ver gráfico' : 'Ver tabela'}
     </button>
   </div>
@@ -44,7 +44,8 @@ export const CashflowEvolutionChart: React.FC<{
 }> = ({ meses, titulo = 'Evolução mensal e projeção de caixa' }) => {
   const { privacidade } = useApp();
   const [showTable, setShowTable] = useState(false);
-  const [ativoIdx, setAtivoIdx] = useState<number | null>(null);
+  const [ativoIdx, setAtivoIdx] = useState<number>(0);
+  const colRefs = useRef<Array<SVGGElement | null>>([]);
 
   if (meses.length === 0) return null;
 
@@ -87,7 +88,8 @@ export const CashflowEvolutionChart: React.FC<{
     .map((m, i) => `${padL + i * colW + colW / 2},${yOf(m.caixaAcumuladoCentavos)}`)
     .join(' ');
 
-  const ativo = ativoIdx !== null ? meses[ativoIdx] : null;
+  const idxSeguro = Math.min(Math.max(0, ativoIdx), meses.length - 1);
+  const ativo = meses[idxSeguro];
 
   return (
     <div>
@@ -139,38 +141,66 @@ export const CashflowEvolutionChart: React.FC<{
                 const despesasTotais = saidasTotaisMes(m);
                 const yRec = yOf(m.receitasPrevistasCentavos);
                 const yDesp = yOf(despesasTotais);
-                const isSelected = ativoIdx === i;
+                const isSelected = idxSeguro === i;
 
                 return (
                   <g
                     key={m.competencia}
+                    ref={(el) => {
+                      colRefs.current[i] = el;
+                    }}
                     tabIndex={0}
                     role="button"
                     aria-pressed={isSelected}
                     aria-label={`${formatarCompetenciaBR(m.competencia)}: Receitas ${fmt(m.receitasPrevistasCentavos)}, Saídas ${fmt(despesasTotais)}, Acumulado ${fmt(m.caixaAcumuladoCentavos)}`}
-                    onClick={() => setAtivoIdx((prev) => (prev === i ? null : i))}
+                    onClick={() => setAtivoIdx(i)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        setAtivoIdx((prev) => (prev === i ? null : i));
+                        setAtivoIdx(i);
+                      } else if (e.key === 'ArrowLeft') {
+                        e.preventDefault();
+                        const prox = Math.max(0, i - 1);
+                        setAtivoIdx(prox);
+                        colRefs.current[prox]?.focus();
+                      } else if (e.key === 'ArrowRight') {
+                        e.preventDefault();
+                        const prox = Math.min(meses.length - 1, i + 1);
+                        setAtivoIdx(prox);
+                        colRefs.current[prox]?.focus();
+                      } else if (e.key === 'Home') {
+                        e.preventDefault();
+                        setAtivoIdx(0);
+                        colRefs.current[0]?.focus();
+                      } else if (e.key === 'End') {
+                        e.preventDefault();
+                        const ultimo = meses.length - 1;
+                        setAtivoIdx(ultimo);
+                        colRefs.current[ultimo]?.focus();
                       }
                     }}
                     onMouseEnter={() => setAtivoIdx(i)}
-                    onMouseLeave={() => setAtivoIdx(null)}
                     onFocus={() => setAtivoIdx(i)}
-                    onBlur={() => setAtivoIdx(null)}
                     style={{ cursor: 'pointer' }}
                   >
-                    {isSelected && (
-                      <rect
-                        x={padL + i * colW + 4}
-                        y={padT - 6}
-                        width={colW - 8}
-                        height={chartH + 12}
-                        rx="8"
-                        fill="var(--color-surface-subtle)"
-                      />
-                    )}
+                    {/* Edge-to-edge transparent hit target prevents hover gaps/flicker between bars */}
+                    <rect
+                      x={padL + i * colW}
+                      y={padT - 8}
+                      width={colW}
+                      height={H - padT + 8}
+                      fill="transparent"
+                    />
+                    <rect
+                      x={padL + i * colW + 4}
+                      y={padT - 6}
+                      width={Math.max(0, colW - 8)}
+                      height={chartH + 12}
+                      rx="8"
+                      fill="var(--color-surface-subtle)"
+                      opacity={isSelected ? 1 : 0}
+                      style={{ transition: 'opacity 140ms ease' }}
+                    />
                     <rect
                       x={cx - barW - 2}
                       y={yRec}
@@ -195,7 +225,7 @@ export const CashflowEvolutionChart: React.FC<{
                       textAnchor="middle"
                       fontSize="11"
                       fontWeight={isSelected ? '700' : '500'}
-                      fill="var(--color-text-secondary)"
+                      fill={isSelected ? 'var(--color-text)' : 'var(--color-text-secondary)'}
                     >
                       {formatarCompetenciaBR(m.competencia, true)}
                       {m.incompleto ? '*' : ''}
@@ -210,6 +240,7 @@ export const CashflowEvolutionChart: React.FC<{
                 strokeWidth="2.5"
                 strokeDasharray="6 4"
                 points={linePoints}
+                style={{ pointerEvents: 'none' }}
               />
               {meses.map((m, i) => {
                 const cx = padL + i * colW + colW / 2;
@@ -219,50 +250,53 @@ export const CashflowEvolutionChart: React.FC<{
                     key={`pt-${m.competencia}`}
                     cx={cx}
                     cy={cy}
-                    r={ativoIdx === i ? 6 : 4}
+                    r={idxSeguro === i ? 6 : 4}
                     fill={
                       m.caixaAcumuladoCentavos < 0 ? 'var(--color-danger)' : 'var(--color-info)'
                     }
                     stroke="var(--color-surface)"
                     strokeWidth="2"
+                    style={{ pointerEvents: 'none' }}
                   />
                 );
               })}
             </svg>
           </div>
 
-          {ativo ? (
-            <div className="surface-subtle px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-              <strong style={{ color: 'var(--color-text)' }}>
+          <div className="surface-subtle px-3.5 py-2.5 min-h-[68px] flex flex-col justify-center gap-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <strong className="truncate" style={{ color: 'var(--color-text)' }}>
                 {formatarCompetenciaBR(ativo.competencia)}
                 {ativo.incompleto ? ' (parcial — fatura a informar)' : ''}
               </strong>
-              <div className="flex flex-wrap gap-3 tabular-nums">
-                <span>Receitas: {fmt(ativo.receitasPrevistasCentavos)}</span>
-                <span>
-                  Saídas: {fmt(saidasTotaisMes(ativo))}
-                </span>
+              {meses.some((m) => m.incompleto) && (
                 <span
-                  style={{
-                    color:
-                      ativo.resultadoMesCentavos < 0
-                        ? 'var(--color-danger)'
-                        : 'var(--color-success)',
-                    fontWeight: 600,
-                  }}
+                  className="hidden sm:inline text-[11px] shrink-0"
+                  style={{ color: 'var(--color-text-muted)' }}
                 >
-                  Resultado: {formatBRL(ativo.resultadoMesCentavos, { privacidade, mostrarSinal: true })}
+                  * Fatura a informar
                 </span>
-                <span style={{ color: 'var(--color-info)', fontWeight: 600 }}>
-                  Acumulado: {fmt(ativo.caixaAcumuladoCentavos)}
-                </span>
-              </div>
+              )}
             </div>
-          ) : (
-            <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-              Passe o mouse ou navegue por teclado sobre um mês para inspecionar os valores. * Indica mês com fatura a informar.
-            </p>
-          )}
+            <div className="flex flex-wrap gap-x-3 gap-y-1 tabular-nums">
+              <span>Receitas: {fmt(ativo.receitasPrevistasCentavos)}</span>
+              <span>Saídas: {fmt(saidasTotaisMes(ativo))}</span>
+              <span
+                style={{
+                  color:
+                    ativo.resultadoMesCentavos < 0
+                      ? 'var(--color-danger)'
+                      : 'var(--color-success)',
+                  fontWeight: 600,
+                }}
+              >
+                Resultado: {formatBRL(ativo.resultadoMesCentavos, { privacidade, mostrarSinal: true })}
+              </span>
+              <span style={{ color: 'var(--color-info)', fontWeight: 600 }}>
+                Acumulado: {fmt(ativo.caixaAcumuladoCentavos)}
+              </span>
+            </div>
+          </div>
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -364,8 +398,13 @@ export const ExpenseDistributionDonut: React.FC<{
 }> = ({ titulo, subtitulo, slices }) => {
   const { privacidade } = useApp();
   const [showTable, setShowTable] = useState(false);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [pinnedId, setPinnedId] = useState<string | null>(null);
+  const [mostrarTodas, setMostrarTodas] = useState(false);
 
-  const ativos = slices.filter((s) => s.valueCentavos > 0);
+  const ativos = [...slices]
+    .filter((s) => s.valueCentavos > 0)
+    .sort((a, b) => b.valueCentavos - a.valueCentavos);
   const total = ativos.reduce((acc, s) => acc + s.valueCentavos, 0);
 
   if (total <= 0) {
@@ -376,12 +415,26 @@ export const ExpenseDistributionDonut: React.FC<{
     );
   }
 
-  const radius = 58;
+  const radius = 68;
   const circ = 2 * Math.PI * radius;
   let offset = 0;
 
+  const ativoId = hoveredId ?? pinnedId;
+  const ativoSlice = ativos.find((s) => s.id === ativoId) ?? null;
+
+  const formatarPctCurto = (valor: Centavos): string => {
+    const pct = (valor / total) * 100;
+    if (pct > 0 && pct < 1) return '<1%';
+    return `${Math.round(pct)}%`;
+  };
+
+  const LIMITE_INICIAL = 6;
+  const excedentes = ativos.length > LIMITE_INICIAL ? ativos.slice(LIMITE_INICIAL) : [];
+  const visiveis = mostrarTodas || excedentes.length === 0 ? ativos : ativos.slice(0, LIMITE_INICIAL);
+  const totalExcedentes = excedentes.reduce((acc, s) => acc + s.valueCentavos, 0);
+
   return (
-    <div>
+    <div className="min-w-0">
       <ChartHeader
         title={titulo}
         subtitle={subtitulo}
@@ -390,61 +443,186 @@ export const ExpenseDistributionDonut: React.FC<{
       />
 
       {!showTable ? (
-        <div className="flex flex-col sm:flex-row items-center gap-5">
-          <div className="relative w-40 h-40 shrink-0">
-            <svg viewBox="0 0 160 160" role="img" aria-label={titulo} className="w-full h-full -rotate-90">
+        <div
+          className="flex flex-col items-center gap-4 min-w-0"
+          onMouseLeave={() => setHoveredId(null)}
+        >
+          <div className="relative w-44 h-44 shrink-0">
+            <svg
+              viewBox="0 0 180 180"
+              role="img"
+              aria-label={titulo}
+              className="w-full h-full -rotate-90"
+            >
+              <circle
+                cx="90"
+                cy="90"
+                r={radius}
+                fill="transparent"
+                stroke="var(--color-surface-muted)"
+                strokeWidth="22"
+              />
               {ativos.map((s) => {
                 const frac = s.valueCentavos / total;
                 const dash = frac * circ;
                 const currentOffset = offset;
                 offset += dash;
+                const gap = ativos.length > 1 ? Math.min(2, dash * 0.25) : 0;
+                const visibleDash = Math.max(1.5, dash - gap);
+                const apagada = ativoSlice !== null && ativoSlice.id !== s.id;
+
                 return (
                   <circle
                     key={s.id}
-                    cx="80"
-                    cy="80"
+                    cx="90"
+                    cy="90"
                     r={radius}
                     fill="transparent"
                     stroke={s.color}
                     strokeWidth="22"
-                    strokeDasharray={`${dash} ${circ - dash}`}
+                    strokeLinecap="butt"
+                    strokeDasharray={`${visibleDash} ${Math.max(0, circ - visibleDash)}`}
                     strokeDashoffset={-currentOffset}
+                    opacity={apagada ? 0.28 : 1}
+                    onMouseEnter={() => setHoveredId(s.id)}
+                    onClick={() => {
+                      const seraFixada = pinnedId !== s.id;
+                      setPinnedId(seraFixada ? s.id : null);
+                      if (seraFixada && excedentes.some((e) => e.id === s.id)) {
+                        setMostrarTodas(true);
+                      }
+                    }}
+                    style={{ cursor: 'pointer', transition: 'opacity 150ms ease' }}
                   />
                 );
               })}
             </svg>
-            <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-3">
-              <span className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
-                Total
+            <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-6 pointer-events-none">
+              <span
+                className="inline-flex items-center justify-center gap-1 text-[11px] font-medium max-w-[108px]"
+                style={{ color: 'var(--color-text-muted)' }}
+              >
+                {ativoSlice && (
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: ativoSlice.color }}
+                  />
+                )}
+                <span className="truncate">{ativoSlice ? ativoSlice.label : 'Total'}</span>
               </span>
-              <span className="font-display font-bold text-sm tabular-nums">
-                {formatBRL(total, { privacidade })}
+              <span className="font-display font-extrabold text-sm tabular-nums mt-0.5 max-w-[108px] truncate whitespace-nowrap">
+                {formatBRL(ativoSlice ? ativoSlice.valueCentavos : total, { privacidade })}
+              </span>
+              <span
+                className="text-[11px] font-semibold tabular-nums h-4 leading-4 mt-0.5 max-w-[108px] truncate whitespace-nowrap"
+                style={{ color: 'var(--color-text-secondary)' }}
+              >
+                {ativoSlice
+                  ? `${((ativoSlice.valueCentavos / total) * 100).toFixed(1).replace('.', ',')}% do total`
+                  : `${ativos.length} ${ativos.length === 1 ? 'grupo' : 'grupos'}`}
               </span>
             </div>
           </div>
 
-          <ul className="flex-1 w-full space-y-2 text-sm">
-            {ativos.map((s) => {
-              const pct = Math.round((s.valueCentavos / total) * 100);
-              return (
-                <li key={s.id} className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-3 h-3 rounded-sm shrink-0"
-                      style={{ backgroundColor: s.color }}
-                    />
-                    <span className="truncate">{s.label}</span>
-                  </span>
-                  <span className="tabular-nums font-medium shrink-0">
-                    {formatBRL(s.valueCentavos, { privacidade })}{' '}
-                    <span className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                      ({pct}%)
-                    </span>
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+          <div className="w-full min-w-0 space-y-1">
+            <ul className="w-full min-w-0 space-y-1">
+              {visiveis.map((s) => {
+                const selecionada = ativoSlice?.id === s.id;
+                const pctBar = Math.max(2, (s.valueCentavos / total) * 100);
+                return (
+                  <li key={s.id} className="min-w-0">
+                    <button
+                      type="button"
+                      onMouseEnter={() => setHoveredId(s.id)}
+                      onFocus={() => setHoveredId(s.id)}
+                      onBlur={() => setHoveredId(null)}
+                      onClick={() => setPinnedId((prev) => (prev === s.id ? null : s.id))}
+                      aria-pressed={pinnedId === s.id}
+                      className="w-full min-w-0 text-left rounded-lg px-2 py-1.5 transition-colors"
+                      style={{
+                        backgroundColor: selecionada
+                          ? 'var(--color-surface-subtle)'
+                          : 'transparent',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2 min-w-0">
+                        <span className="inline-flex items-center gap-2 min-w-0 flex-1">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: s.color }}
+                          />
+                          <span
+                            className="text-xs font-medium truncate"
+                            style={{ color: 'var(--color-text)' }}
+                            title={s.label}
+                          >
+                            {s.label}
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 shrink-0 tabular-nums">
+                          <span
+                            className="text-xs font-semibold"
+                            style={{ color: 'var(--color-text)' }}
+                          >
+                            {formatBRL(s.valueCentavos, { privacidade })}
+                          </span>
+                          <span
+                            className="text-[11px] font-semibold px-1.5 py-0.5 rounded-md min-w-[36px] text-center"
+                            style={{
+                              backgroundColor: 'var(--color-surface-muted)',
+                              color: 'var(--color-text-secondary)',
+                            }}
+                          >
+                            {formatarPctCurto(s.valueCentavos)}
+                          </span>
+                        </span>
+                      </div>
+                      <div
+                        className="mt-1.5 h-1 w-full rounded-full overflow-hidden"
+                        style={{ backgroundColor: 'var(--color-surface-muted)' }}
+                        aria-hidden="true"
+                      >
+                        <div
+                          className="h-full rounded-full"
+                          style={{
+                            width: `${pctBar}%`,
+                            backgroundColor: s.color,
+                            opacity: ativoSlice && !selecionada ? 0.4 : 1,
+                            transition: 'opacity 150ms ease',
+                          }}
+                        />
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {excedentes.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMostrarTodas((prev) => {
+                    const proximo = !prev;
+                    if (!proximo && pinnedId && excedentes.some((e) => e.id === pinnedId)) {
+                      setPinnedId(null);
+                    }
+                    return proximo;
+                  });
+                }}
+                aria-expanded={mostrarTodas}
+                className="w-full text-center text-xs font-semibold py-2 px-3 rounded-lg transition-colors"
+                style={{
+                  color: 'var(--color-primary)',
+                  backgroundColor: 'var(--color-surface-subtle)',
+                }}
+              >
+                {mostrarTodas
+                  ? 'Mostrar apenas os principais grupos'
+                  : `Ver mais ${excedentes.length} ${excedentes.length === 1 ? 'categoria' : 'categorias'} (${formatBRL(totalExcedentes, { privacidade })} • ${formatarPctCurto(totalExcedentes)})`}
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="overflow-x-auto">
@@ -462,16 +640,33 @@ export const ExpenseDistributionDonut: React.FC<{
             <tbody>
               {ativos.map((s) => (
                 <tr key={s.id} className="border-b" style={{ borderColor: 'var(--color-border)' }}>
-                  <td className="py-2">{s.label}</td>
+                  <td className="py-2">
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full shrink-0"
+                        style={{ backgroundColor: s.color }}
+                      />
+                      <span>{s.label}</span>
+                    </span>
+                  </td>
                   <td className="py-2 text-right tabular-nums">
                     {formatBRL(s.valueCentavos, { privacidade })}
                   </td>
                   <td className="py-2 text-right tabular-nums">
-                    {((s.valueCentavos / total) * 100).toFixed(1)}%
+                    {((s.valueCentavos / total) * 100).toFixed(1).replace('.', ',')}%
                   </td>
                 </tr>
               ))}
             </tbody>
+            <tfoot>
+              <tr className="font-semibold">
+                <td className="pt-2.5">Total</td>
+                <td className="pt-2.5 text-right tabular-nums">
+                  {formatBRL(total, { privacidade })}
+                </td>
+                <td className="pt-2.5 text-right tabular-nums">100,0%</td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       )}

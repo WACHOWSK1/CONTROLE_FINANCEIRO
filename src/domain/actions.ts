@@ -1966,12 +1966,14 @@ export function atualizarEstadoAlerta(
 export function criarPerfilFinanceiroPadrao(): PerfilFinanceiroUsuario {
   return {
     focoPrincipal: 'fechar_mes',
+    focosSelecionados: ['fechar_mes'],
     estabilidadeRenda: 'estavel',
     rendaMesFracoCentavos: null,
     possuiDependentes: false,
     possuiSegundaRendaCasa: false,
     valorSegundaRendaCentavos: null,
     habitoDesafio: 'sem_destino',
+    habitosSelecionados: ['sem_destino'],
     temGarantiaEmRisco: false,
     usaChequeEspecialOuRotativo: false,
     parcelasNaoCabemNaRenda: false,
@@ -1992,6 +1994,36 @@ export function atualizarPerfilFinanceiro(
   const base = criarPerfilFinanceiroPadrao();
   const atual = { ...base, ...(estado.perfilFinanceiro ?? {}) };
   const mesclado: PerfilFinanceiroUsuario = { ...atual, ...patch };
+
+  const focosLimpos = (() => {
+    if (patch.focosSelecionados !== undefined) {
+      const dedup = Array.from(new Set(patch.focosSelecionados));
+      if (dedup.length > 0) return dedup;
+      return [patch.focoPrincipal ?? atual.focoPrincipal];
+    }
+    if (patch.focoPrincipal !== undefined) {
+      return [patch.focoPrincipal];
+    }
+    const exist = atual.focosSelecionados?.length
+      ? Array.from(new Set([atual.focoPrincipal, ...atual.focosSelecionados]))
+      : [atual.focoPrincipal];
+    return exist;
+  })();
+
+  const habitosLimpos = (() => {
+    if (patch.habitosSelecionados !== undefined) {
+      const dedup = Array.from(new Set(patch.habitosSelecionados));
+      if (dedup.length > 0) return dedup;
+      return [patch.habitoDesafio ?? atual.habitoDesafio];
+    }
+    if (patch.habitoDesafio !== undefined) {
+      return [patch.habitoDesafio];
+    }
+    const exist = atual.habitosSelecionados?.length
+      ? Array.from(new Set([atual.habitoDesafio, ...atual.habitosSelecionados]))
+      : [atual.habitoDesafio];
+    return exist;
+  })();
 
   const pisoLimpo =
     typeof mesclado.pisoCaixaDesejadoCentavos === 'number' &&
@@ -2025,6 +2057,10 @@ export function atualizarPerfilFinanceiro(
     ...estado,
     perfilFinanceiro: {
       ...mesclado,
+      focoPrincipal: focosLimpos[0],
+      focosSelecionados: focosLimpos,
+      habitoDesafio: habitosLimpos[0],
+      habitosSelecionados: habitosLimpos,
       pisoCaixaDesejadoCentavos: pisoLimpo,
       valorGatilhoImpulsoCentavos: gatilhoLimpo,
       rendaMesFracoCentavos:

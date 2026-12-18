@@ -18,12 +18,14 @@ import { Badge, Card, MoneyInput } from '../ui/Primitives';
 
 export interface RealityProfileDraft {
   focoPrincipal: FocoFinanceiroPrincipal;
+  focosSelecionados?: FocoFinanceiroPrincipal[];
   estabilidadeRenda: EstabilidadeRenda;
   rendaMesFracoCentavos: Centavos | null;
   possuiDependentes: boolean;
   possuiSegundaRendaCasa: boolean;
   valorSegundaRendaCentavos: Centavos | null;
   habitoDesafio: HabitoDesafioFinanceiro;
+  habitosSelecionados?: HabitoDesafioFinanceiro[];
   temGarantiaEmRisco: boolean;
   usaChequeEspecialOuRotativo: boolean;
   parcelasNaoCabemNaRenda: boolean;
@@ -154,8 +156,66 @@ export const RealityProfileStep: React.FC<RealityProfileStepProps> = ({
   const [investStr, setInvestStr] = useState(() =>
     value.patrimonioInvestidoCentavos ? centavosParaInput(value.patrimonioInvestidoCentavos) : '',
   );
+  const [avisoMinFoco, setAvisoMinFoco] = useState(false);
+  const [avisoMinHabito, setAvisoMinHabito] = useState(false);
 
   const HeadingTag = headingAs;
+
+  const focosAtivos: FocoFinanceiroPrincipal[] =
+    value.focosSelecionados && value.focosSelecionados.length > 0
+      ? Array.from(new Set(value.focosSelecionados))
+      : [value.focoPrincipal];
+
+  const habitosAtivos: HabitoDesafioFinanceiro[] =
+    value.habitosSelecionados && value.habitosSelecionados.length > 0
+      ? Array.from(new Set(value.habitosSelecionados))
+      : [value.habitoDesafio];
+
+  const alternarFoco = (id: FocoFinanceiroPrincipal) => {
+    const jaMarcado = focosAtivos.includes(id);
+    if (jaMarcado) {
+      if (focosAtivos.length <= 1) {
+        setAvisoMinFoco(true);
+        return;
+      }
+      setAvisoMinFoco(false);
+      const prox = focosAtivos.filter((f) => f !== id);
+      onChange({ focosSelecionados: prox, focoPrincipal: prox[0] });
+    } else {
+      setAvisoMinFoco(false);
+      const prox = [...focosAtivos, id];
+      onChange({ focosSelecionados: prox, focoPrincipal: prox[0] });
+    }
+  };
+
+  const alternarHabito = (id: HabitoDesafioFinanceiro) => {
+    // 'controle_ok' is mutually exclusive with active behavioral challenges
+    if (id === 'controle_ok') {
+      if (habitosAtivos.length === 1 && habitosAtivos[0] === 'controle_ok') {
+        setAvisoMinHabito(true);
+        return;
+      }
+      setAvisoMinHabito(false);
+      onChange({ habitosSelecionados: ['controle_ok'], habitoDesafio: 'controle_ok' });
+      return;
+    }
+
+    const semControleOk = habitosAtivos.filter((h) => h !== 'controle_ok');
+    const jaMarcado = semControleOk.includes(id);
+    if (jaMarcado) {
+      if (semControleOk.length <= 1) {
+        setAvisoMinHabito(true);
+        return;
+      }
+      setAvisoMinHabito(false);
+      const prox = semControleOk.filter((h) => h !== id);
+      onChange({ habitosSelecionados: prox, habitoDesafio: prox[0] });
+    } else {
+      setAvisoMinHabito(false);
+      const prox = [...semControleOk, id];
+      onChange({ habitosSelecionados: prox, habitoDesafio: prox[0] });
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -179,34 +239,50 @@ export const RealityProfileStep: React.FC<RealityProfileStepProps> = ({
         </p>
       </div>
 
-      {/* 1. Primary Goal */}
+      {/* 1. Primary & Secondary Goals (Multi-Select) */}
       <div className="space-y-2.5">
-        <p className="text-sm font-bold flex items-center gap-1.5">
-          <Target className="w-4 h-4" style={{ color: 'var(--color-primary)' }} />
-          1. Qual é o seu principal objetivo agora?
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-bold flex items-center gap-1.5">
+            <Target className="w-4 h-4 shrink-0" style={{ color: 'var(--color-primary)' }} />
+            1. Quais são os seus objetivos agora?
+          </p>
+          <div className="flex items-center gap-1.5">
+            <span
+              className="text-[11px]"
+              style={{ color: avisoMinFoco ? 'var(--color-warning)' : 'var(--color-text-muted)' }}
+            >
+              {avisoMinFoco
+                ? 'Marque outra opção antes de desmarcar esta'
+                : 'Pode marcar mais de um (mín. 1)'}
+            </span>
+            {focosAtivos.length >= 2 && (
+              <Badge variant="info">{focosAtivos.length} selecionados</Badge>
+            )}
+          </div>
+        </div>
         <div
           className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-          role="radiogroup"
-          aria-label="Principal objetivo financeiro"
+          role="group"
+          aria-label="Objetivos financeiros"
         >
           {FOCOS.map((item) => {
-            const ativo = value.focoPrincipal === item.id;
+            const ativo = focosAtivos.includes(item.id);
+            const ehPrincipal = focosAtivos.length >= 2 && focosAtivos[0] === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
-                role="radio"
+                role="checkbox"
                 aria-checked={ativo}
-                onClick={() => onChange({ focoPrincipal: item.id })}
-                className="text-left rounded-2xl p-3.5 border-2 transition-all flex items-start gap-2.5 min-h-[72px]"
+                onClick={() => alternarFoco(item.id)}
+                className="text-left rounded-2xl p-3.5 border-2 transition-colors flex items-start gap-2.5 min-h-[72px]"
                 style={{
                   backgroundColor: ativo ? 'var(--color-primary-soft)' : 'var(--color-surface)',
                   borderColor: ativo ? 'var(--color-primary)' : 'var(--color-border-strong)',
                 }}
               >
                 <span
-                  className="w-5 h-5 rounded-full shrink-0 mt-0.5 flex items-center justify-center border-2"
+                  className="w-5 h-5 rounded-md shrink-0 mt-0.5 flex items-center justify-center border-2"
                   style={{
                     backgroundColor: ativo ? 'var(--color-primary)' : 'transparent',
                     borderColor: ativo ? 'var(--color-primary)' : 'var(--color-border-strong)',
@@ -216,8 +292,11 @@ export const RealityProfileStep: React.FC<RealityProfileStepProps> = ({
                 >
                   {ativo && <Check className="w-3 h-3 stroke-[3]" />}
                 </span>
-                <span className="min-w-0">
-                  <strong className="block text-sm leading-snug">{item.titulo}</strong>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center justify-between gap-1.5">
+                    <strong className="text-sm leading-snug">{item.titulo}</strong>
+                    {ehPrincipal && <Badge variant="info">Principal</Badge>}
+                  </span>
                   <span
                     className="block text-xs mt-0.5 leading-snug"
                     style={{ color: 'var(--color-text-secondary)' }}
@@ -231,45 +310,80 @@ export const RealityProfileStep: React.FC<RealityProfileStepProps> = ({
         </div>
       </div>
 
-      {/* 2. Behavioral Habit Challenge (PDF p. 05 & p. 11) */}
+      {/* 2. Behavioral Habit Challenges (Multi-Select — PDF p. 05 & p. 11) */}
       <div className="space-y-2.5">
-        <p className="text-sm font-bold flex items-center gap-1.5">
-          <Sparkles className="w-4 h-4" style={{ color: 'var(--color-primary)' }} />
-          2. O que mais costuma atrapalhar seu controle no dia a dia?
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-sm font-bold flex items-center gap-1.5">
+            <Sparkles className="w-4 h-4 shrink-0" style={{ color: 'var(--color-primary)' }} />
+            2. O que mais costuma atrapalhar seu controle no dia a dia?
+          </p>
+          <div className="flex items-center gap-1.5">
+            <span
+              className="text-[11px]"
+              style={{ color: avisoMinHabito ? 'var(--color-warning)' : 'var(--color-text-muted)' }}
+            >
+              {avisoMinHabito
+                ? 'Marque outra opção antes de desmarcar esta'
+                : 'Pode marcar mais de um (mín. 1)'}
+            </span>
+            {habitosAtivos.length >= 2 && (
+              <Badge variant="info">{habitosAtivos.length} selecionados</Badge>
+            )}
+          </div>
+        </div>
         <div
           className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
-          role="radiogroup"
-          aria-label="Principal hábito desafiador"
+          role="group"
+          aria-label="Hábitos desafiadores"
         >
           {HABITOS.map((h) => {
-            const ativo = value.habitoDesafio === h.id;
+            const ativo = habitosAtivos.includes(h.id);
+            const ehPrincipal = habitosAtivos.length >= 2 && habitosAtivos[0] === h.id;
             return (
               <button
                 key={h.id}
                 type="button"
-                role="radio"
+                role="checkbox"
                 aria-checked={ativo}
-                onClick={() => onChange({ habitoDesafio: h.id })}
-                className="text-left rounded-2xl p-3.5 border-2 transition-all space-y-1.5"
+                onClick={() => alternarHabito(h.id)}
+                className="text-left rounded-2xl p-3.5 border-2 transition-colors flex items-start gap-2.5"
                 style={{
                   backgroundColor: ativo ? 'var(--color-primary-soft)' : 'var(--color-surface)',
                   borderColor: ativo ? 'var(--color-primary)' : 'var(--color-border-strong)',
                 }}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <strong className="text-sm leading-snug">{h.titulo}</strong>
-                  {ativo && <Badge variant="positivo">{h.metodoDica}</Badge>}
-                </div>
-                <p className="text-xs leading-snug" style={{ color: 'var(--color-text-secondary)' }}>
-                  {h.desc}
-                </p>
+                <span
+                  className="w-5 h-5 rounded-md shrink-0 mt-0.5 flex items-center justify-center border-2"
+                  style={{
+                    backgroundColor: ativo ? 'var(--color-primary)' : 'transparent',
+                    borderColor: ativo ? 'var(--color-primary)' : 'var(--color-border-strong)',
+                    color: 'var(--color-on-primary)',
+                  }}
+                  aria-hidden="true"
+                >
+                  {ativo && <Check className="w-3 h-3 stroke-[3]" />}
+                </span>
+                <span className="min-w-0 flex-1 block space-y-1.5">
+                  <span className="flex flex-wrap items-start justify-between gap-1.5">
+                    <strong className="text-sm leading-snug">{h.titulo}</strong>
+                    <span className="inline-flex flex-wrap items-center gap-1">
+                      {ehPrincipal && <Badge variant="info">Principal</Badge>}
+                      {ativo && <Badge variant="positivo">{h.metodoDica}</Badge>}
+                    </span>
+                  </span>
+                  <span
+                    className="block text-xs leading-snug"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                  >
+                    {h.desc}
+                  </span>
+                </span>
               </button>
             );
           })}
         </div>
 
-        {value.habitoDesafio === 'impulso' && (
+        {habitosAtivos.includes('impulso') && (
           <div className="surface-subtle p-3">
             <MoneyInput
               label="A partir de qual valor você quer ativar o lembrete de pausa (24h)? (opcional)"

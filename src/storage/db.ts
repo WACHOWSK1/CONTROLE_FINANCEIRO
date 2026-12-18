@@ -147,10 +147,47 @@ function sanitizarPerfilFinanceiro(raw: unknown): PerfilFinanceiroUsuario | null
   const possuiSegunda = Boolean(raw.possuiSegundaRendaCasa);
   const possuiInv = Boolean(raw.possuiInvestimentos);
 
+  const focoPrincipalRawValido = FOCOS_VALIDOS.has(raw.focoPrincipal as FocoFinanceiroPrincipal)
+    ? (raw.focoPrincipal as FocoFinanceiroPrincipal)
+    : null;
+  const focosArrayValidos = Array.isArray(raw.focosSelecionados)
+    ? Array.from(
+        new Set(
+          raw.focosSelecionados.filter((f): f is FocoFinanceiroPrincipal =>
+            FOCOS_VALIDOS.has(f as FocoFinanceiroPrincipal),
+          ),
+        ),
+      )
+    : [];
+  const focosSelecionados: FocoFinanceiroPrincipal[] = focoPrincipalRawValido
+    ? Array.from(new Set([focoPrincipalRawValido, ...focosArrayValidos]))
+    : focosArrayValidos.length > 0
+      ? focosArrayValidos
+      : [def.focoPrincipal];
+  const focoPrincipal = focosSelecionados[0];
+
+  const habitoRawValido = HABITOS_VALIDOS.has(raw.habitoDesafio as HabitoDesafioFinanceiro)
+    ? (raw.habitoDesafio as HabitoDesafioFinanceiro)
+    : null;
+  const habitosArrayValidos = Array.isArray(raw.habitosSelecionados)
+    ? Array.from(
+        new Set(
+          raw.habitosSelecionados.filter((h): h is HabitoDesafioFinanceiro =>
+            HABITOS_VALIDOS.has(h as HabitoDesafioFinanceiro),
+          ),
+        ),
+      )
+    : [];
+  const habitosSelecionados: HabitoDesafioFinanceiro[] = habitoRawValido
+    ? Array.from(new Set([habitoRawValido, ...habitosArrayValidos]))
+    : habitosArrayValidos.length > 0
+      ? habitosArrayValidos
+      : [def.habitoDesafio];
+  const habitoDesafio = habitosSelecionados[0];
+
   return {
-    focoPrincipal: FOCOS_VALIDOS.has(raw.focoPrincipal as FocoFinanceiroPrincipal)
-      ? (raw.focoPrincipal as FocoFinanceiroPrincipal)
-      : def.focoPrincipal,
+    focoPrincipal,
+    focosSelecionados,
     estabilidadeRenda: estabilidade,
     rendaMesFracoCentavos:
       estabilidade === 'estavel' ? null : inteiroPositivoOuNull(raw.rendaMesFracoCentavos),
@@ -159,9 +196,8 @@ function sanitizarPerfilFinanceiro(raw: unknown): PerfilFinanceiroUsuario | null
     valorSegundaRendaCentavos: possuiSegunda
       ? inteiroPositivoOuNull(raw.valorSegundaRendaCentavos)
       : null,
-    habitoDesafio: HABITOS_VALIDOS.has(raw.habitoDesafio as HabitoDesafioFinanceiro)
-      ? (raw.habitoDesafio as HabitoDesafioFinanceiro)
-      : def.habitoDesafio,
+    habitoDesafio,
+    habitosSelecionados,
     temGarantiaEmRisco: Boolean(raw.temGarantiaEmRisco),
     usaChequeEspecialOuRotativo: Boolean(raw.usaChequeEspecialOuRotativo),
     parcelasNaoCabemNaRenda: Boolean(raw.parcelasNaoCabemNaRenda),

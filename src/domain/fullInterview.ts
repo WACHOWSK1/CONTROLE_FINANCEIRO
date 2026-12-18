@@ -151,12 +151,14 @@ export interface RascunhoEntrevistaCompleta {
   // 7. Reality, Habits, Protection & Goals (PDF Guide integration)
   perfil: {
     focoPrincipal: FocoFinanceiroPrincipal;
+    focosSelecionados?: FocoFinanceiroPrincipal[];
     estabilidadeRenda: EstabilidadeRenda;
     rendaMesFracoCentavos: Centavos | null;
     possuiDependentes: boolean;
     possuiSegundaRendaCasa: boolean;
     valorSegundaRendaCentavos: Centavos | null;
     habitoDesafio: HabitoDesafioFinanceiro;
+    habitosSelecionados?: HabitoDesafioFinanceiro[];
     temGarantiaEmRisco: boolean;
     usaChequeEspecialOuRotativo: boolean;
     parcelasNaoCabemNaRenda: boolean;
@@ -949,9 +951,21 @@ export function construirEstadoDaEntrevistaCompleta(
       : metaReservaPadrao;
 
   const temContaNegativa = contasOp.some((c) => c.saldoInicialSemLimiteCentavos < 0);
+  const focosPerfilFinal: FocoFinanceiroPrincipal[] =
+    rascunho.perfil.focosSelecionados && rascunho.perfil.focosSelecionados.length > 0
+      ? Array.from(new Set(rascunho.perfil.focosSelecionados))
+      : [rascunho.perfil.focoPrincipal];
+  const habitosPerfilFinal: HabitoDesafioFinanceiro[] =
+    rascunho.perfil.habitosSelecionados && rascunho.perfil.habitosSelecionados.length > 0
+      ? Array.from(new Set(rascunho.perfil.habitosSelecionados))
+      : [rascunho.perfil.habitoDesafio];
   const perfilFinanceiro: PerfilFinanceiroUsuario = {
     ...criarPerfilFinanceiroPadrao(),
     ...rascunho.perfil,
+    focoPrincipal: focosPerfilFinal[0],
+    focosSelecionados: focosPerfilFinal,
+    habitoDesafio: habitosPerfilFinal[0],
+    habitosSelecionados: habitosPerfilFinal,
     rendaMesFracoCentavos:
       rascunho.perfil.estabilidadeRenda === 'estavel'
         ? null

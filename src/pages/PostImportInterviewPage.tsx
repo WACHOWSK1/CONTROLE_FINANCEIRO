@@ -487,12 +487,14 @@ export const PostImportInterviewPage: React.FC = () => {
     );
     return {
       focoPrincipal: baseP.focoPrincipal,
+      focosSelecionados: baseP.focosSelecionados ?? [baseP.focoPrincipal],
       estabilidadeRenda: baseP.estabilidadeRenda,
       rendaMesFracoCentavos: baseP.rendaMesFracoCentavos,
       possuiDependentes: baseP.possuiDependentes,
       possuiSegundaRendaCasa: baseP.possuiSegundaRendaCasa,
       valorSegundaRendaCentavos: baseP.valorSegundaRendaCentavos,
       habitoDesafio: baseP.habitoDesafio,
+      habitosSelecionados: baseP.habitosSelecionados ?? [baseP.habitoDesafio],
       temGarantiaEmRisco: baseP.temGarantiaEmRisco,
       usaChequeEspecialOuRotativo: baseP.usaChequeEspecialOuRotativo || temNeg,
       parcelasNaoCabemNaRenda: baseP.parcelasNaoCabemNaRenda,

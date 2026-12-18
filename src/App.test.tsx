@@ -203,11 +203,25 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     fireEvent.click(screen.getByRole('radio', { name: /Modo Assistente/i }));
     fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
 
-    // Step 12: Reality, habits & protection profile (PDF Guide)
+    // Step 12: Reality, habits & protection profile (multi-select goals & habits)
     expect(
       await screen.findByText(/Para te orientar melhor: qual é o seu momento hoje/i),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole('radio', { name: /Sair de dívidas e juros caros/i }));
+    const chkDividas = screen.getByRole('checkbox', { name: /Sair de dívidas e juros caros/i });
+    const chkReserva = screen.getByRole('checkbox', { name: /Montar reserva e contas anuais/i });
+    fireEvent.click(chkDividas);
+    fireEvent.click(chkReserva);
+    expect(chkDividas.getAttribute('aria-checked')).toBe('true');
+    expect(chkReserva.getAttribute('aria-checked')).toBe('true');
+
+    // Selecting 'impulso' alongside default habit opens the 24h pause threshold input
+    const chkImpulso = screen.getByRole('checkbox', { name: /Compras por impulso no cartão ou Pix/i });
+    fireEvent.click(chkImpulso);
+    expect(chkImpulso.getAttribute('aria-checked')).toBe('true');
+    expect(
+      screen.getByLabelText(/A partir de qual valor você quer ativar o lembrete de pausa/i),
+    ).toBeTruthy();
+
     fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
 
     // Step 13: Final summary shows personalized Reality Diagnosis & opens dashboard!
@@ -320,11 +334,15 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     ).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
 
-    // Step 8: Reality, habits & protection profile (PDF Guide)
+    // Step 8: Reality, habits & protection profile (multi-select goals & habits)
     expect(
       await screen.findByText(/Para te orientar melhor: qual é o seu momento hoje/i),
     ).toBeTruthy();
-    fireEvent.click(screen.getByRole('radio', { name: /Montar reserva e contas anuais/i }));
+    const chkReservaFull = screen.getByRole('checkbox', { name: /Montar reserva e contas anuais/i });
+    fireEvent.click(chkReservaFull);
+    expect(chkReservaFull.getAttribute('aria-checked')).toBe('true');
+    // Default 'Fechar o mês no azul' remains checked alongside 'Montar reserva e contas anuais'
+    expect(screen.getByText(/2 selecionados/i)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
 
     // Step 9: Panel style -> Modo Assistente (default)
@@ -927,5 +945,47 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     // Advance one month forward (2031-01 -> 2031-02) and confirm hero updates to fev/2031!
     fireEvent.click(screen.getAllByRole('button', { name: /Próximo mês/i })[0]);
     expect(await screen.findByText(/Saldo projetado em fev\/2031/i)).toBeTruthy();
+  });
+
+  it('mantém gráficos estáveis ao passar o cursor (sem pulos) e permite inspecionar fatias no gráfico de pizza', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
+    await screen.findByRole('button', { name: /Sair da demonstração/i });
+
+    // Switch to full panel to see CashflowEvolutionChart + ExpenseDistributionDonut side-by-side
+    fireEvent.click(screen.getByRole('button', { name: /Mudar para painel completo/i }));
+    expect(await screen.findByText(/Evolução mensal e projeção de caixa/i)).toBeTruthy();
+    expect(screen.getByText(/Composição das despesas/i)).toBeTruthy();
+
+    // CashflowEvolutionChart inspection panel is permanently mounted from initial render (no hover jump!)
+    expect(screen.getByText(/Receitas:/i)).toBeTruthy();
+    expect(screen.getByText(/Acumulado:/i)).toBeTruthy();
+    const barras = screen
+      .getAllByRole('button')
+      .filter((btn) => /Receitas R\$.*Saídas R\$/i.test(btn.getAttribute('aria-label') ?? ''));
+    expect(barras.length).toBeGreaterThanOrEqual(3);
+    fireEvent.mouseEnter(barras[1]);
+    fireEvent.mouseLeave(barras[1]);
+    // After mouseLeave, the inspection bar remains mounted (never collapses!)
+    expect(screen.getByText(/Receitas:/i)).toBeTruthy();
+    expect(screen.getByText(/Acumulado:/i)).toBeTruthy();
+
+    // Keyboard ArrowRight advances focus & active bar cleanly beyond 1st step
+    barras[0].focus();
+    fireEvent.keyDown(barras[0], { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(barras[1]);
+    fireEvent.keyDown(barras[1], { key: 'ArrowRight' });
+    expect(document.activeElement).toBe(barras[2]);
+    expect(barras[2].getAttribute('aria-pressed')).toBe('true');
+
+    // ExpenseDistributionDonut: clicking a legend item pins it into the center readout without hiding Total option
+    const btnFaturasSlice = screen.getByRole('button', { name: /Faturas dos cartões/i });
+    fireEvent.click(btnFaturasSlice);
+    expect(btnFaturasSlice.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText(/% do total/i)).toBeTruthy();
+
+    // Unpinning returns center readout back to Total
+    fireEvent.click(btnFaturasSlice);
+    expect(btnFaturasSlice.getAttribute('aria-pressed')).toBe('false');
   });
 });

@@ -2,6 +2,7 @@ import type {
   Centavos,
   Competencia,
   EstadoApp,
+  FocoFinanceiroPrincipal,
   HabitoDesafioFinanceiro,
   PerfilFinanceiroUsuario,
 } from './types';
@@ -489,6 +490,20 @@ export function interpretarRealidadeFinanceira(
       'Defina prazo, liquidez e perda tolerável por objetivo; compare aplicações pelo rendimento líquido acima da inflação e use novos aportes para rebalancear antes de vender ativos.';
   }
 
+  const focosAtivos: FocoFinanceiroPrincipal[] =
+    perfil?.focosSelecionados && perfil.focosSelecionados.length > 0
+      ? Array.from(new Set([perfil.focoPrincipal, ...perfil.focosSelecionados]))
+      : [perfil?.focoPrincipal ?? 'fechar_mes'];
+  const habitosBrutos: HabitoDesafioFinanceiro[] =
+    perfil?.habitosSelecionados && perfil.habitosSelecionados.length > 0
+      ? Array.from(new Set([perfil.habitoDesafio, ...perfil.habitosSelecionados]))
+      : [perfil?.habitoDesafio ?? 'sem_destino'];
+  // If a backup mixes 'controle_ok' with active challenges, prioritize the real challenges
+  const habitosAtivos: HabitoDesafioFinanceiro[] =
+    habitosBrutos.length > 1
+      ? habitosBrutos.filter((h) => h !== 'controle_ok')
+      : habitosBrutos;
+
   // =========================================================================
   // 2. Adaptive Budgeting Method (PDF p. 05)
   // =========================================================================
@@ -498,27 +513,28 @@ export function interpretarRealidadeFinanceira(
   if (
     perfil?.estabilidadeRenda === 'variavel' ||
     perfil?.estabilidadeRenda === 'negocio_proprio' ||
-    perfil?.focoPrincipal === 'renda_irregular'
+    focosAtivos.includes('renda_irregular')
   ) {
     metodoId = 'previsao_movel';
     motivoMetodo =
       'Como sua renda varia (comissões, autônomo ou negócio), o faturamento médio engana nos meses fracos. A previsão móvel de 13 semanas protege seu caixa.';
-  } else if (perfil?.habitoDesafio === 'estouro_categoria') {
+  } else if (habitosAtivos.includes('estouro_categoria')) {
     metodoId = 'envelopes';
     motivoMetodo =
       'Como 1 ou 2 categorias costumam passar do teto, separar envelopes claros e registrar qualquer transferência entre eles traz controle imediato.';
   } else if (
     (situacaoId === 'base_equilibrada' || situacaoId === 'sobra_sem_destino') &&
-    perfil?.habitoDesafio === 'controle_ok' &&
+    habitosAtivos.length === 1 &&
+    habitosAtivos[0] === 'controle_ok' &&
     folgaRecorrenteCentavos > 0
   ) {
     metodoId = 'poupanca_automatica';
     motivoMetodo =
       'Como há excedente estável e as contas estão cobertas, automatizar o aporte logo após o crédito da renda garante constância sem atrito.';
-  } else if (situacaoId === 'descasamento_datas') {
+  } else if (situacaoId === 'descasamento_datas' || focosAtivos.includes('organizar_datas')) {
     metodoId = 'previsao_movel';
     motivoMetodo =
-      'Quando o problema é o dia do vencimento, percentuais fixos por categoria não evitam o negativo. Acompanhar o menor saldo em 13 semanas resolve a raiz.';
+      'Quando o objetivo é alinhar datas e não ficar negativo no meio do mês, acompanhar o menor saldo diário nas próximas 13 semanas resolve a raiz.';
   }
 
   const METODOS_META: Record<
@@ -637,7 +653,7 @@ export function interpretarRealidadeFinanceira(
   // =========================================================================
   // 3. Behavioral Habit Intervention (PDF p. 11 — Karlan & Kettle studies)
   // =========================================================================
-  const habitoKey: HabitoDesafioFinanceiro = perfil?.habitoDesafio ?? 'sem_destino';
+  const habitoKey: HabitoDesafioFinanceiro = habitosAtivos[0] ?? 'sem_destino';
   const gatilhoImpulso = perfil?.valorGatilhoImpulsoCentavos ?? 15000;
   const HABITOS_MAP: Record<
     HabitoDesafioFinanceiro,
@@ -699,7 +715,8 @@ export function interpretarRealidadeFinanceira(
   const ehRendaIrregular =
     perfil?.estabilidadeRenda === 'variavel' ||
     perfil?.estabilidadeRenda === 'negocio_proprio' ||
-    perfil?.estabilidadeRenda === 'mista';
+    perfil?.estabilidadeRenda === 'mista' ||
+    focosAtivos.includes('renda_irregular');
   const rendaIrregularGuia = {
     aplicavel: ehRendaIrregular,
     retiradaPrudenteCentavos:
@@ -970,7 +987,11 @@ export function interpretarRealidadeFinanceira(
     });
   }
 
-  if (situacaoId === 'base_equilibrada' || perfil?.possuiInvestimentos) {
+  if (
+    situacaoId === 'base_equilibrada' ||
+    perfil?.possuiInvestimentos ||
+    (focosAtivos.includes('investir_patrimonio') && situacaoId === 'sobra_sem_destino')
+  ) {
     planoMelhoria.push({
       id: 'rec-politica-investimento',
       prioridade: 10,
@@ -988,7 +1009,7 @@ export function interpretarRealidadeFinanceira(
     });
   }
 
-  // Always include the tailored behavioral intervention
+  // Always include the tailored behavioral intervention (plus extra habits selected in multi-select)
   planoMelhoria.push({
     id: 'rec-habito-comportamental',
     prioridade: 11,
@@ -1001,6 +1022,25 @@ export function interpretarRealidadeFinanceira(
     referenciaGuia: 'Guia p. 11 — Comportamento e proteção',
     acaoRotulo: 'Fazer revisão semanal',
     destino: 'revisao',
+  });
+
+  const habitosExtras = habitosAtivos.slice(1).filter((h) => h !== 'controle_ok');
+  habitosExtras.forEach((hExtra, idx) => {
+    const intervExtra = HABITOS_MAP[hExtra];
+    if (!intervExtra) return;
+    planoMelhoria.push({
+      id: `rec-habito-extra-${hExtra}`,
+      prioridade: 12 + idx,
+      categoria: 'habito',
+      severidade: 'info',
+      titulo: `Atenção complementar: ${intervExtra.desafio}`,
+      porQueImporta:
+        'Você também marcou esse ponto na entrevista — combinar hábitos simples acelera o equilíbrio.',
+      oQueFazer: intervExtra.mudancaRotina,
+      referenciaGuia: 'Guia p. 11 — Comportamento e proteção',
+      acaoRotulo: hExtra === 'impulso' ? 'Abrir Posso Comprar?' : 'Fazer revisão semanal',
+      destino: hExtra === 'impulso' ? 'simular' : 'revisao',
+    });
   });
 
   planoMelhoria.sort((a, b) => a.prioridade - b.prioridade);
