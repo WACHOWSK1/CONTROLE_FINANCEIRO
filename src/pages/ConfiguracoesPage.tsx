@@ -40,6 +40,7 @@ export const ConfiguracoesPage: React.FC = () => {
     alternarPrivacidade,
     setTema,
     atualizarEstado,
+    navegarPara,
     exportarBackupJSON,
     salvarNoArquivoLocal,
     arquivoVinculadoNome,
@@ -177,6 +178,52 @@ export const ConfiguracoesPage: React.FC = () => {
             {estado.planejamento.modoRecuperacaoAtivo
               ? 'Desativar assistente (Painel Completo)'
               : 'Ativar Modo Assistente'}
+          </button>
+        </div>
+      </Card>
+
+      {/* Quick Shortcuts to Edit Expenses, Accounts & Cards Configured in the Interview */}
+      <Card padding="lg" className="space-y-3">
+        <div className="flex items-start gap-3">
+          <span
+            className="w-10 h-10 rounded-2xl inline-flex items-center justify-center shrink-0"
+            style={{
+              backgroundColor: 'var(--color-primary-subtle)',
+              color: 'var(--color-primary)',
+            }}
+          >
+            <Sliders className="w-5 h-5" />
+          </span>
+          <div className="min-w-0">
+            <h2 className="font-display font-bold text-base">
+              Editar gastos, contas e cartões da entrevista
+            </h2>
+            <p className="text-xs sm:text-sm mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+              Você pode alterar, adicionar ou remover qualquer valor informado na entrevista sem precisar começar do zero.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => navegarPara('plano', 'envelopes')}
+            className="btn-base btn-sm btn-primary"
+          >
+            Editar gastos mensais ({estado.categorias.filter((c) => c.ativa).length})
+          </button>
+          <button
+            type="button"
+            onClick={() => navegarPara('calendario', 'calendario')}
+            className="btn-base btn-sm btn-secondary"
+          >
+            Contas bancárias e datas de salário
+          </button>
+          <button
+            type="button"
+            onClick={() => navegarPara('cartoes')}
+            className="btn-base btn-sm btn-secondary"
+          >
+            Cartões, assinaturas e parcelas
           </button>
         </div>
       </Card>

@@ -5,12 +5,18 @@ import {
   criarRascunhoEntrevistaCompleta,
   resumirRascunhoEntrevista,
 } from './fullInterview';
-import { calcularQuantoCabeGastarHoje, calcularSaldosContas } from './cashflow';
-import { calcularFaturaMes } from './cards';
-import { avaliarAlertasFinanceiros } from './alerts';
 import {
+  calcularDataCreditoSalarioCompetencia,
+  calcularQuantoCabeGastarHoje,
+  calcularSaldosContas,
+} from './cashflow';
+import { calcularFaturaMes } from './cards';
+import { avaliarAlertasFinanceiros, calcularValorQueCabeReservarAgora } from './alerts';
+import {
+  atualizarCicloSalarioEPrimeiroMes,
   marcarFaturaJaPagaSemDebitarSaldo,
   reabrirFaturaCartao,
+  registrarCompraCartao,
 } from './actions';
 import { calcularFluxo13Semanas } from './calculators';
 import {
@@ -448,5 +454,258 @@ describe('Entrevista Completa (Sem JSON) — Dados Flexíveis e Sem Invenção',
     const fluxo13 = calcularFluxo13Semanas(estado, { dataHoje: '2026-12-18' });
     // Week 1 (Dec 18..24) must NOT have phantom Nov R$ 600 outflow!
     expect(fluxo13.semanas[0].saidasCentavos).toBe(0);
+  });
+
+  it('gastosMesAtualJaPagos com salário no fim do mês mantém saldo livre em dezembro e projeta salários no mês anterior (dez 30 -> jan, jan 30 -> fev, fev 28 -> mar)', () => {
+    const r = criarRascunhoEntrevistaCompleta();
+    r.contas[0].situacaoSaldo = 'positivo';
+    r.contas[0].valorSaldoAbsolutoCentavos = 80000; // R$ 800,00
+    r.tipoRenda = 'fixa';
+    r.salarioLiquidoCentavos = 500000; // R$ 5.000,00
+    r.diaCreditoSalario = 30;
+    r.gastosMesAtualJaPagos = true;
+    r.categorias = r.categorias.map((c) => {
+      if (c.id === 'contas') return { ...c, ativa: true, valorMensalCentavos: 50000 };
+      if (c.id === 'alimentacao') return { ...c, ativa: true, valorMensalCentavos: 150000 };
+      if (c.id === 'transporte') return { ...c, ativa: true, valorMensalCentavos: 50000 };
+      return { ...c, ativa: false, valorMensalCentavos: 0 };
+    });
+
+    const card = criarCartaoRascunho(1);
+    card.nome = 'Cartão Principal';
+    card.modoValor = 'atual';
+    card.mesVencimentoFaturaAtual = 'proximo_mes';
+    card.faturaAtualCentavos = 180000;
+    card.diaVencimento = 10;
+    r.usaCartaoCredito = true;
+    r.cartoes = [card];
+
+    const estado = construirEstadoDaEntrevistaCompleta(r, { dataHoje: '2026-12-18' });
+
+    expect(estado.folha?.primeiroMesFinanciado).toBe('2027-01');
+    expect(estado.folha?.dataPrimeiroCreditoPrevisto).toBe('2026-12-30');
+    expect(calcularDataCreditoSalarioCompetencia(estado.folha!, '2027-01')).toBe('2026-12-30');
+    expect(calcularDataCreditoSalarioCompetencia(estado.folha!, '2027-02')).toBe('2027-01-30');
+    expect(calcularDataCreditoSalarioCompetencia(estado.folha!, '2027-03')).toBe('2027-02-28');
+
+    // No phantom current-month deduction before Dec 30 salary!
+    const hoje = calcularQuantoCabeGastarHoje(estado, '2026-12-18');
+    expect(hoje.proximaEntradaSalarialData).toBe('2026-12-30');
+    expect(hoje.orcamentoEssencialRestanteCentavos).toBe(0);
+    expect(hoje.menorSaldoProjetadoCentavos).toBe(80000);
+    expect(hoje.disponivelParaExtrasHojeCentavos).toBe(80000);
+
+    // 13-week forecast: Week 1 (Dec 18..24) must have zero phantom December outflows,
+    // and Jan 30 salary must credit Feb cleanly!
+    const fluxo13 = calcularFluxo13Semanas(estado, { dataHoje: '2026-12-18' });
+    expect(fluxo13.semanas[0].saidasCentavos).toBe(0);
+    expect(fluxo13.semanas[0].minimoDiarioCentavos).toBe(80000);
+    // Week 2 (Dec 25..31) receives Dec 30 salary (+R$ 5.000)
+    expect(fluxo13.semanas[1].entradasCentavos).toBe(500000);
+    // Week 7 (Jan 29..Feb 4) receives Jan 30 salary (+R$ 5.000)
+    expect(fluxo13.semanas[6].entradasCentavos).toBe(500000);
+
+    // Reserve capacity over next 30 days (Dec 18 -> Jan 17) sees Dec 30 salary and Jan 10 invoice cleanly
+    const res30 = calcularValorQueCabeReservarAgora(estado, '2026-12-18');
+    expect(res30.completo).toBe(true);
+    expect(res30.valorCentavos).toBe(80000);
+  });
+
+  it('atualizarCicloSalarioEPrimeiroMes alterna mesAtualJaPago com ida e volta limpa e respeita dia de salário no início do mês', () => {
+    const r = criarRascunhoEntrevistaCompleta();
+    r.contas[0].situacaoSaldo = 'positivo';
+    r.contas[0].valorSaldoAbsolutoCentavos = 80000;
+    r.tipoRenda = 'fixa';
+    r.salarioLiquidoCentavos = 500000;
+    r.diaCreditoSalario = 30;
+    r.gastosMesAtualJaPagos = false;
+    r.categorias = r.categorias.map((c) =>
+      c.id === 'alimentacao'
+        ? { ...c, ativa: true, valorMensalCentavos: 250000 }
+        : { ...c, ativa: false, valorMensalCentavos: 0 },
+    );
+
+    const estadoInicial = construirEstadoDaEntrevistaCompleta(r, { dataHoje: '2026-12-18' });
+    expect(calcularQuantoCabeGastarHoje(estadoInicial, '2026-12-18').menorSaldoProjetadoCentavos).toBe(
+      -170000,
+    );
+
+    // 1-click flip: December already paid -> balance becomes +R$ 800,00
+    const estadoJaPago = atualizarCicloSalarioEPrimeiroMes(estadoInicial, {
+      mesAtualJaPago: true,
+    });
+    expect(estadoJaPago.folha?.primeiroMesFinanciado).toBe('2027-01');
+    expect(estadoJaPago.folha?.dataPrimeiroCreditoPrevisto).toBe('2026-12-30');
+    expect(estadoJaPago.movimentos.some((m) => m.id === 'mov-salario-ciclo:2027-01')).toBe(true);
+    expect(calcularQuantoCabeGastarHoje(estadoJaPago, '2026-12-18').menorSaldoProjetadoCentavos).toBe(
+      80000,
+    );
+
+    // Changing salary day to early-month (day 5) on Dec 18 -> first credit lands Jan 5 (same month as 2027-01, no -1 shift!)
+    const estadoDia5 = atualizarCicloSalarioEPrimeiroMes(estadoJaPago, {
+      diaHabitualCredito: 5,
+      mesAtualJaPago: true,
+    });
+    expect(estadoDia5.folha?.dataPrimeiroCreditoPrevisto).toBe('2027-01-05');
+    expect(calcularDataCreditoSalarioCompetencia(estadoDia5.folha!, '2027-02')).toBe('2027-02-05');
+
+    // Flipping back to current month removes auto-managed salary prediction cleanly
+    const estadoVoltou = atualizarCicloSalarioEPrimeiroMes(estadoDia5, {
+      mesAtualJaPago: false,
+    });
+    expect(estadoVoltou.folha?.primeiroMesFinanciado).toBe('2026-12');
+    expect(estadoVoltou.folha?.dataPrimeiroCreditoPrevisto).toBeNull();
+    expect(estadoVoltou.movimentos.some((m) => m.id.startsWith('mov-salario-ciclo:'))).toBe(false);
+  });
+
+  it('registrarCompraCartao marca incluidaNaReferencia apenas na 1ª parcela (nunca nas parcelas futuras)', () => {
+    const r = criarRascunhoEntrevistaCompleta();
+    r.contas[0].valorSaldoAbsolutoCentavos = 100000;
+    const card = criarCartaoRascunho(1);
+    card.nome = 'Cartão Teste';
+    card.modoValor = 'atual';
+    card.faturaAtualCentavos = 50000;
+    card.diaVencimento = 10;
+    r.usaCartaoCredito = true;
+    r.cartoes = [card];
+
+    const base = construirEstadoDaEntrevistaCompleta(r, { dataHoje: '2026-12-18' });
+    const { estado } = registrarCompraCartao(base, {
+      cartaoId: base.cartoes[0].id,
+      descricao: 'Compra parcelada 4x',
+      categoriaId: null,
+      dataCompra: '2026-12-18',
+      valorTotalCentavos: 40000,
+      quantidadeParcelas: 4,
+      primeiroMesVencimento: '2026-12',
+      incluidaNaReferencia: true,
+    });
+
+    const compra = estado.cartoes[0].compras[0];
+    expect(compra.parcelas).toHaveLength(4);
+    expect(compra.parcelas[0].incluidaNaReferencia).toBe(true);
+    expect(compra.parcelas[1].incluidaNaReferencia).toBe(false);
+    expect(compra.parcelas[2].incluidaNaReferencia).toBe(false);
+    expect(compra.parcelas[3].incluidaNaReferencia).toBe(false);
+  });
+
+  it('preserva rollover de fim de mês ao editar dia no mês seguinte, preserva dataPrimeiroCreditoPrevisto importada e remove movimento legado ao limpar dia (Auditoria #1)', () => {
+    // 1. Setup rollover on Dec 18 -> Jan 2027 funded by Dec 30 salary
+    const r = criarRascunhoEntrevistaCompleta();
+    r.contas[0].valorSaldoAbsolutoCentavos = 100000;
+    r.tipoRenda = 'fixa';
+    r.salarioLiquidoCentavos = 500000;
+    r.diaCreditoSalario = 30;
+    r.gastosMesAtualJaPagos = true;
+    const baseDez = construirEstadoDaEntrevistaCompleta(r, { dataHoje: '2026-12-18' });
+
+    // Advance calendar to Jan 15 (compHoje === primeiroMesFinanciado === '2027-01') and edit day 30 -> 28
+    const emJan = { ...baseDez, dataReferenciaHoje: '2027-01-15' };
+    const editadoJan = atualizarCicloSalarioEPrimeiroMes(emJan, {
+      diaHabitualCredito: 28,
+      mesAtualJaPago: false,
+    });
+    expect(editadoJan.folha?.primeiroMesFinanciado).toBe('2027-01');
+    expect(editadoJan.folha?.dataPrimeiroCreditoPrevisto).toBe('2026-12-28');
+    // Rollover MUST stay active: Feb salary falls on Jan 28!
+    expect(calcularDataCreditoSalarioCompetencia(editadoJan.folha!, '2027-02')).toBe('2027-01-28');
+
+    // 2. Imported plan with diaHabitualCredito: null & dataPrimeiroCreditoPrevisto: '2030-12-29' + mov-salario-2031-01
+    const importado = {
+      ...baseDez,
+      dataReferenciaHoje: '2030-12-15',
+      folha: {
+        ...baseDez.folha!,
+        primeiroMesFinanciado: '2031-01',
+        dataPrimeiroCreditoPrevisto: '2030-12-29',
+        diaHabitualCredito: null,
+      },
+      ajudaMensal: {
+        valorCentavos: 50000,
+        aPartirDe: '2031-01',
+        diaCredito: null,
+        ativa: true,
+      },
+      movimentos: [
+        {
+          ...baseDez.movimentos[0],
+          id: 'mov-salario-2031-01',
+          chaveOcorrencia: 'salario:2031-01',
+          dataOcorrencia: '2030-12-29',
+          dataVencimento: '2030-12-29',
+          mesFinanciado: '2031-01',
+        },
+      ],
+    };
+
+    // Editing only diaAjuda without touching null diaHabitualCredito MUST preserve dataPrimeiroCreditoPrevisto!
+    const aposAjuda = atualizarCicloSalarioEPrimeiroMes(importado, {
+      diaHabitualCredito: null,
+      diaAjuda: 10,
+    });
+    expect(aposAjuda.folha?.dataPrimeiroCreditoPrevisto).toBe('2030-12-29');
+    expect(aposAjuda.ajudaMensal?.diaCredito).toBe(10);
+
+    // Setting day 29 and then explicitly clearing it to null MUST remove legacy mov-salario-2031-01!
+    const comDia29 = atualizarCicloSalarioEPrimeiroMes(aposAjuda, { diaHabitualCredito: 29 });
+    expect(comDia29.folha?.diaHabitualCredito).toBe(29);
+    const aposLimparDia = atualizarCicloSalarioEPrimeiroMes(comDia29, { diaHabitualCredito: null });
+    expect(aposLimparDia.folha?.dataPrimeiroCreditoPrevisto).toBeNull();
+    expect(aposLimparDia.movimentos.some((m) => m.id === 'mov-salario-2031-01')).toBe(false);
+  });
+
+  it('calcularQuantoCabeGastarHoje avança para próximo salário quando salário de jan/2027 é confirmado antecipadamente (Auditoria #2)', () => {
+    const r = criarRascunhoEntrevistaCompleta();
+    r.contas[0].valorSaldoAbsolutoCentavos = 50000;
+    r.tipoRenda = 'fixa';
+    r.salarioLiquidoCentavos = 500000;
+    r.diaCreditoSalario = 30;
+    r.gastosMesAtualJaPagos = true;
+    const card = criarCartaoRascunho(1);
+    card.nome = 'Cartão Principal';
+    card.modoValor = 'atual';
+    card.mesVencimentoFaturaAtual = 'proximo_mes';
+    card.faturaAtualCentavos = 200000;
+    card.diaVencimento = 10;
+    r.usaCartaoCredito = true;
+    r.cartoes = [card];
+
+    const estado = construirEstadoDaEntrevistaCompleta(r, { dataHoje: '2026-12-18' });
+    // Confirm Dec 30 salary 2 days early (on Dec 28)
+    const confirmadoAntecipado = {
+      ...estado,
+      dataReferenciaHoje: '2026-12-28',
+      movimentos: estado.movimentos.map((m) =>
+        m.chaveOcorrencia === 'salario:2027-01'
+          ? {
+              ...m,
+              estado: 'confirmado' as const,
+              valorRealizadoCentavos: 500000,
+              dataPagamento: '2026-12-28',
+            }
+          : m,
+      ),
+    };
+
+    const hoje = calcularQuantoCabeGastarHoje(confirmadoAntecipado, '2026-12-28');
+    // Next salary MUST advance to Jan 30 (for Feb), NOT stay stuck on Dec 30!
+    expect(hoje.proximaEntradaSalarialData).toBe('2027-01-30');
+    // And the Jan 10 R$ 2.000 card invoice MUST be protected inside the horizon!
+    expect(hoje.compromissosNoHorizonteCentavos).toBeGreaterThanOrEqual(200000);
+  });
+
+  it('sem renda fixa principal (folha null), gastosMesAtualJaPagos não dessincroniza ajudaMensal das despesas do mês atual (Auditoria #3)', () => {
+    const r = criarRascunhoEntrevistaCompleta();
+    r.contas[0].valorSaldoAbsolutoCentavos = 100000;
+    r.tipoRenda = 'nenhuma';
+    r.salarioLiquidoCentavos = 0;
+    r.temAjudaMensal = true;
+    r.valorAjudaMensalCentavos = 80000;
+    r.gastosMesAtualJaPagos = true;
+
+    const estado = construirEstadoDaEntrevistaCompleta(r, { dataHoje: '2026-12-18' });
+    expect(estado.folha).toBeNull();
+    // ajudaMensal stays aligned with current month when folha is null
+    expect(estado.ajudaMensal?.aPartirDe).toBe('2026-12');
   });
 });

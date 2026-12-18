@@ -28,7 +28,16 @@ import type {
   TipoMeioPagamento,
   TipoRecorrencia,
 } from './types';
-import { adicionarMeses, extrairCompetencia, formatarDataBR, hojeSaoPaulo } from './date';
+import {
+  adicionarMeses,
+  compararCompetencias,
+  compararDatas,
+  extrairCompetencia,
+  formatarCompetenciaBR,
+  formatarDataBR,
+  hojeSaoPaulo,
+  resolverDiaNoMes,
+} from './date';
 import { distribuirParcelas, formatBRL } from './money';
 import { calcularRendaExtra } from './cashflow';
 
@@ -401,7 +410,8 @@ export function registrarCompraCartao(
     totalParcelas: qtd,
     mesVencimento: adicionarMeses(params.primeiroMesVencimento, idx),
     valorCentavos,
-    incluidaNaReferencia: Boolean(params.incluidaNaReferencia),
+    // Only the first installment can already be inside the current bank reference; future months start unchecked
+    incluidaNaReferencia: idx === 0 ? Boolean(params.incluidaNaReferencia) : false,
     dataLancamento: idx === 0 ? params.dataCompra : null,
   }));
 
@@ -2199,4 +2209,206 @@ export function gerarICSRevisaoSemanal(diaSemana: number, hora: string): string 
     'END:VEVENT',
     'END:VCALENDAR',
   ].join('\r\n');
+}
+
+/**
+ * Updates payroll credit day, optional monthly help credit day, and whether the current
+ * calendar month's bills are already paid (so the next salary funds the following month).
+ * Synchronizes the predicted salary movement cleanly without touching confirmed movements.
+ */
+export function atualizarCicloSalarioEPrimeiroMes(
+  estado: EstadoApp,
+  params: {
+    diaHabitualCredito?: number | null;
+    diaAjuda?: number | null;
+    mesAtualJaPago?: boolean;
+  },
+): EstadoApp {
+  const hoje = estado.dataReferenciaHoje;
+  const compHoje = extrairCompetencia(hoje);
+  const proximaComp = adicionarMeses(compHoje, 1);
+
+  const folhaAnterior = estado.folha;
+  const estavaNoMesFuturo = Boolean(
+    folhaAnterior && compararCompetencias(folhaAnterior.primeiroMesFinanciado, compHoje) > 0,
+  );
+  const revertendoMesFuturoParaAtual =
+    params.mesAtualJaPago === false && estavaNoMesFuturo;
+
+  const ajudaAnterior = estado.ajudaMensal;
+  const novaAjuda = ajudaAnterior
+    ? {
+        ...ajudaAnterior,
+        diaCredito:
+          params.diaAjuda !== undefined ? params.diaAjuda : ajudaAnterior.diaCredito,
+        aPartirDe:
+          params.mesAtualJaPago === true && folhaAnterior !== null
+            ? compararCompetencias(ajudaAnterior.aPartirDe, proximaComp) > 0
+              ? ajudaAnterior.aPartirDe
+              : proximaComp
+            : revertendoMesFuturoParaAtual &&
+                compararCompetencias(ajudaAnterior.aPartirDe, compHoje) > 0
+              ? compHoje
+              : ajudaAnterior.aPartirDe,
+      }
+    : null;
+
+  const ajudaMudou =
+    novaAjuda !== null &&
+    ajudaAnterior !== null &&
+    (novaAjuda.diaCredito !== ajudaAnterior.diaCredito ||
+      novaAjuda.aPartirDe !== ajudaAnterior.aPartirDe);
+
+  if (!folhaAnterior) {
+    if (!ajudaMudou) return estado;
+    return avancarRevisao({
+      ...estado,
+      ajudaMensal: novaAjuda,
+    });
+  }
+
+  const novoDia =
+    params.diaHabitualCredito !== undefined
+      ? params.diaHabitualCredito
+      : folhaAnterior.diaHabitualCredito;
+
+  const novoPrimeiroMes: Competencia =
+    params.mesAtualJaPago === true
+      ? compararCompetencias(folhaAnterior.primeiroMesFinanciado, proximaComp) > 0
+        ? folhaAnterior.primeiroMesFinanciado
+        : proximaComp
+      : revertendoMesFuturoParaAtual
+        ? compHoje
+        : folhaAnterior.primeiroMesFinanciado;
+
+  let novaDataPrimeiroCredito: DataCivil | null = folhaAnterior.dataPrimeiroCreditoPrevisto;
+
+  if (revertendoMesFuturoParaAtual) {
+    novaDataPrimeiroCredito = null;
+  } else if (compararCompetencias(novoPrimeiroMes, compHoje) > 0) {
+    if (novoDia !== null) {
+      const candidatoMesAtual = resolverDiaNoMes(compHoje, novoDia);
+      novaDataPrimeiroCredito =
+        compararDatas(candidatoMesAtual, hoje) > 0
+          ? candidatoMesAtual
+          : resolverDiaNoMes(novoPrimeiroMes, novoDia);
+    } else if (
+      folhaAnterior.diaHabitualCredito === null &&
+      folhaAnterior.dataPrimeiroCreditoPrevisto &&
+      novoPrimeiroMes === folhaAnterior.primeiroMesFinanciado
+    ) {
+      // User never had a habitual day and did not alter it: preserve imported first credit date
+      novaDataPrimeiroCredito = folhaAnterior.dataPrimeiroCreditoPrevisto;
+    } else {
+      novaDataPrimeiroCredito = null;
+    }
+  } else if (novoDia !== null && folhaAnterior.dataPrimeiroCreditoPrevisto) {
+    // Preserve rollover competence (e.g., Dec -> Jan) while updating the credit day
+    novaDataPrimeiroCredito = resolverDiaNoMes(
+      extrairCompetencia(folhaAnterior.dataPrimeiroCreditoPrevisto),
+      novoDia,
+    );
+  } else if (novoDia === null && folhaAnterior.diaHabitualCredito !== null) {
+    novaDataPrimeiroCredito = null;
+  }
+
+  const contaPrincipalId =
+    estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ??
+    estado.contas[0]?.id ??
+    'principal';
+
+  const chaveAlvo = `salario:${novoPrimeiroMes}`;
+  const chaveAnterior = `salario:${folhaAnterior.primeiroMesFinanciado}`;
+  const precisaMovimentoPrevisto =
+    compararCompetencias(novoPrimeiroMes, compHoje) > 0 &&
+    novaDataPrimeiroCredito !== null &&
+    folhaAnterior.liquidoCreditadoCentavos > 0;
+
+  const jaConfirmadoAlvo = estado.movimentos.some(
+    (m) => m.chaveOcorrencia === chaveAlvo && m.estado === 'confirmado',
+  );
+
+  // Strip stale auto-managed unconfirmed salary predictions (and legacy unconfirmed future salary when reverting)
+  let movimentosAtualizados = estado.movimentos.filter((m) => {
+    if (m.estado !== 'previsto') return true;
+    if (m.id.startsWith('mov-salario-ciclo:') && m.chaveOcorrencia !== chaveAlvo) {
+      return false;
+    }
+    if (
+      revertendoMesFuturoParaAtual &&
+      m.chaveOcorrencia === chaveAnterior &&
+      (m.id.startsWith('mov-salario-ciclo:') ||
+        m.id === `mov-salario-${folhaAnterior.primeiroMesFinanciado}`)
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  if (precisaMovimentoPrevisto && novaDataPrimeiroCredito && !jaConfirmadoAlvo) {
+    const existePrevistoAlvo = movimentosAtualizados.some(
+      (m) => m.chaveOcorrencia === chaveAlvo && m.estado === 'previsto',
+    );
+    if (existePrevistoAlvo) {
+      movimentosAtualizados = movimentosAtualizados.map((m) =>
+        m.chaveOcorrencia === chaveAlvo && m.estado === 'previsto'
+          ? {
+              ...m,
+              valorPrevistoCentavos: folhaAnterior.liquidoCreditadoCentavos,
+              dataOcorrencia: novaDataPrimeiroCredito,
+              dataVencimento: novaDataPrimeiroCredito,
+              mesFinanciado: novoPrimeiroMes,
+              origem: 'informado',
+            }
+          : m,
+      );
+    } else {
+      const novoMov: MovimentoCaixa = {
+        id: `mov-salario-ciclo:${novoPrimeiroMes}`,
+        chaveOcorrencia: chaveAlvo,
+        tipo: 'entrada',
+        descricao: `Salário líquido (${formatarCompetenciaBR(novoPrimeiroMes, true)})`,
+        contaId: contaPrincipalId,
+        categoriaId: null,
+        meioPagamento: 'folha',
+        estado: 'previsto',
+        origem: 'informado',
+        valorPrevistoCentavos: folhaAnterior.liquidoCreditadoCentavos,
+        valorRealizadoCentavos: null,
+        desvioCentavos: 0,
+        dataOcorrencia: novaDataPrimeiroCredito,
+        dataVencimento: novaDataPrimeiroCredito,
+        dataPagamento: null,
+        mesFinanciado: novoPrimeiroMes,
+        essencial: true,
+        criadoEm: new Date().toISOString(),
+      };
+      movimentosAtualizados = [novoMov, ...movimentosAtualizados];
+    }
+  } else if (!precisaMovimentoPrevisto) {
+    movimentosAtualizados = movimentosAtualizados.filter((m) => {
+      if (m.estado !== 'previsto') return true;
+      if (m.id.startsWith('mov-salario-ciclo:')) return false;
+      if (
+        novaDataPrimeiroCredito === null &&
+        m.id === `mov-salario-${novoPrimeiroMes}` &&
+        m.chaveOcorrencia === chaveAlvo
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  return avancarRevisao({
+    ...estado,
+    folha: {
+      ...folhaAnterior,
+      diaHabitualCredito: novoDia,
+      primeiroMesFinanciado: novoPrimeiroMes,
+      dataPrimeiroCreditoPrevisto: novaDataPrimeiroCredito,
+    },
+    ajudaMensal: novaAjuda,
+    movimentos: movimentosAtualizados,
+  });
 }

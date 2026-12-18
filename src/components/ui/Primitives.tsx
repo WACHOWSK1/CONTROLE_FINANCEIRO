@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertCircle,
   AlertTriangle,
@@ -545,68 +546,71 @@ export const GlossaryTooltip: React.FC<{
       >
         <HelpCircle className="w-4 h-4" aria-hidden="true" />
       </button>
-      {aberto && (
-        <span
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          style={{ backgroundColor: 'rgba(11, 18, 32, 0.56)', backdropFilter: 'blur(3px)' }}
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setAberto(false);
-          }}
-        >
+      {aberto &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <span
-            role="dialog"
-            aria-modal="true"
-            aria-label={termo.termo}
-            className={`w-full sm:max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain ${
-              plataforma.ehIOS ? 'rounded-t-[20px]' : 'rounded-t-[28px]'
-            } sm:rounded-2xl p-5 pb-safe text-left block`}
-            style={{
-              backgroundColor: 'var(--color-surface)',
-              border: '1px solid var(--color-border-strong)',
-              boxShadow: 'var(--shadow-modal)',
+            className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+            style={{ backgroundColor: 'rgba(11, 18, 32, 0.56)', backdropFilter: 'blur(3px)' }}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setAberto(false);
             }}
           >
-            {/* Platform-native bottom-sheet grabber cue */}
             <span
-              className={`sm:hidden block rounded-full mx-auto mb-3.5 ${
-                plataforma.ehIOS ? 'w-9 h-[5px] opacity-70' : 'w-10 h-1'
-              }`}
-              style={{ backgroundColor: 'var(--color-border-strong)' }}
-              aria-hidden="true"
-            />
-            <span className="flex items-start justify-between gap-2 mb-2">
-              <span className="font-display font-bold text-base" style={{ color: 'var(--color-text)' }}>
-                {termo.termo}
-              </span>
-              <button
-                type="button"
-                onClick={() => setAberto(false)}
-                aria-label="Fechar explicação"
-                className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-xl"
-                style={{ color: 'var(--color-text-muted)' }}
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </span>
-            <span className="block text-sm font-medium mb-2" style={{ color: 'var(--color-primary)' }}>
-              {termo.resumoCurto}
-            </span>
-            <span className="block text-sm leading-relaxed mb-3" style={{ color: 'var(--color-text-secondary)' }}>
-              {termo.explicacaoPratica}
-            </span>
-            <span
-              className="block text-xs sm:text-sm rounded-xl p-3"
+              role="dialog"
+              aria-modal="true"
+              aria-label={termo.termo}
+              className={`w-full sm:max-w-md max-h-[85dvh] overflow-y-auto overscroll-contain ${
+                plataforma.ehIOS ? 'rounded-t-[20px]' : 'rounded-t-[28px]'
+              } sm:rounded-2xl p-5 pb-safe text-left block`}
               style={{
-                backgroundColor: 'var(--color-surface-subtle)',
-                border: '1px solid var(--color-border)',
-                color: 'var(--color-text)',
+                backgroundColor: 'var(--color-surface)',
+                border: '1px solid var(--color-border-strong)',
+                boxShadow: 'var(--shadow-modal)',
               }}
             >
-              <strong>No Prumo:</strong> {termo.comoAplicarAqui}
+              {/* Platform-native bottom-sheet grabber cue */}
+              <span
+                className={`sm:hidden block rounded-full mx-auto mb-3.5 ${
+                  plataforma.ehIOS ? 'w-9 h-[5px] opacity-70' : 'w-10 h-1'
+                }`}
+                style={{ backgroundColor: 'var(--color-border-strong)' }}
+                aria-hidden="true"
+              />
+              <span className="flex items-start justify-between gap-2 mb-2">
+                <span className="font-display font-bold text-base" style={{ color: 'var(--color-text)' }}>
+                  {termo.termo}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAberto(false)}
+                  aria-label="Fechar explicação"
+                  className="min-w-[44px] min-h-[44px] -mr-2 -mt-2 inline-flex items-center justify-center rounded-xl"
+                  style={{ color: 'var(--color-text-muted)' }}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </span>
+              <span className="block text-sm font-medium mb-2" style={{ color: 'var(--color-primary)' }}>
+                {termo.resumoCurto}
+              </span>
+              <span className="block text-sm leading-relaxed mb-3" style={{ color: 'var(--color-text-secondary)' }}>
+                {termo.explicacaoPratica}
+              </span>
+              <span
+                className="block text-xs sm:text-sm rounded-xl p-3"
+                style={{
+                  backgroundColor: 'var(--color-surface-subtle)',
+                  border: '1px solid var(--color-border)',
+                  color: 'var(--color-text)',
+                }}
+              >
+                <strong>No Prumo:</strong> {termo.comoAplicarAqui}
+              </span>
             </span>
-          </span>
-        </span>
-      )}
+          </span>,
+          document.body,
+        )}
     </span>
   );
 };
@@ -717,7 +721,7 @@ export const Modal: React.FC<{
     xl: 'max-w-4xl',
   };
 
-  return (
+  const modalContent = (
     <div
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
       style={{ backgroundColor: 'rgba(11, 18, 32, 0.58)', backdropFilter: 'blur(3px)' }}
@@ -731,7 +735,7 @@ export const Modal: React.FC<{
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`w-full ${maxMap[maxWidth]} max-h-[88dvh] flex flex-col ${
+        className={`w-full ${maxMap[maxWidth]} max-h-[90dvh] flex flex-col ${
           plataforma.ehIOS ? 'rounded-t-[20px]' : 'rounded-t-[28px]'
         } sm:rounded-2xl overflow-hidden`}
         style={{
@@ -798,6 +802,8 @@ export const Modal: React.FC<{
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 };
 
 // ============================================================================

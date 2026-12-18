@@ -26,6 +26,7 @@ const PISOS_RAPIDOS: Array<{ valor: Centavos; label: string }> = [
  */
 export const Weekly13ForecastPanel: React.FC = () => {
   const { estado, atualizarEstado, privacidade } = useApp();
+  const modoAssistente = estado.planejamento.modoRecuperacaoAtivo;
   const fmt = (c: Centavos) => formatBRL(c, { privacidade });
 
   const [pisoLocal, setPisoLocal] = useState<Centavos>(
@@ -100,12 +101,19 @@ export const Weekly13ForecastPanel: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-display font-bold text-lg">Previsão móvel de 13 semanas</h2>
               <Badge variant={fluxo.reforcoNecessarioCentavos > 0 ? 'atencao' : 'positivo'}>
-                {fluxo.reforcoNecessarioCentavos > 0 ? 'Atenção ao piso' : 'Piso protegido'}
+                {fluxo.reforcoNecessarioCentavos > 0
+                  ? modoAssistente
+                    ? 'Fica abaixo da folga'
+                    : 'Atenção ao piso'
+                  : modoAssistente
+                    ? 'Folga mantida'
+                    : 'Piso protegido'}
               </Badge>
             </div>
             <p className="text-xs sm:text-sm" style={{ color: 'var(--color-text-secondary)' }}>
-              Enxergue o menor saldo diário em cada semana dos próximos 91 dias para agir antes de a
-              conta ficar negativa ou abaixo do seu piso de segurança.
+              {modoAssistente
+                ? 'Veja como seu saldo deve se comportar semana a semana nos próximos 3 meses, contando seu saldo de hoje, salários, faturas e gastos mensais.'
+                : 'Enxergue o menor saldo diário em cada semana dos próximos 91 dias para agir antes de a conta ficar negativa ou abaixo do seu piso de segurança.'}
             </p>
           </div>
         </div>
@@ -114,19 +122,22 @@ export const Weekly13ForecastPanel: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div className="surface-subtle p-3.5 space-y-0.5">
             <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
-              Menor saldo nos próximos 91 dias
+              {modoAssistente ? 'Menor saldo nos próximos 3 meses' : 'Menor saldo nos próximos 91 dias'}
             </p>
             <p className="font-display font-extrabold text-xl tabular-nums">
               <MoneyText value={fluxo.menorSaldoProjetadoCentavos} colorize />
             </p>
             <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
-              Data do vale: <strong>{formatarDataBR(fluxo.dataMenorSaldo)}</strong>
+              {modoAssistente ? 'Dia mais apertado:' : 'Data do vale:'}{' '}
+              <strong>{formatarDataBR(fluxo.dataMenorSaldo)}</strong>
             </p>
           </div>
 
           <div className="surface-subtle p-3.5 space-y-0.5">
             <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
-              1ª data abaixo do piso ({fmt(pisoLocal)})
+              {modoAssistente
+                ? `Quando fica abaixo de ${fmt(pisoLocal)}`
+                : `1ª data abaixo do piso (${fmt(pisoLocal)})`}
             </p>
             <p
               className="font-display font-extrabold text-xl tabular-nums"
@@ -140,20 +151,28 @@ export const Weekly13ForecastPanel: React.FC = () => {
             </p>
             <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
               {fluxo.primeiraDataAbaixoPiso
-                ? 'Teste mudar vencimentos ou reservar antes'
-                : 'Saldo respeita o piso em todas as semanas'}
+                ? modoAssistente
+                  ? 'Vale ajustar datas, reduzir gastos ou guardar antes'
+                  : 'Teste mudar vencimentos ou reservar antes'
+                : modoAssistente
+                  ? 'Sua conta não fica abaixo dessa folga'
+                  : 'Saldo respeita o piso em todas as semanas'}
             </p>
           </div>
 
           <div className="surface-subtle p-3.5 space-y-0.5">
             <p className="text-xs font-medium" style={{ color: 'var(--color-text-muted)' }}>
-              Reforço necessário p/ manter o piso
+              {modoAssistente
+                ? 'Quanto falta guardar de folga'
+                : 'Reforço necessário p/ manter o piso'}
             </p>
             <p className="font-display font-extrabold text-xl tabular-nums">
               <MoneyText value={fluxo.reforcoNecessarioCentavos} />
             </p>
             <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
-              Fórmula: máx(0; piso − menor saldo)
+              {modoAssistente
+                ? `Para manter pelo menos ${fmt(pisoLocal)} sempre livres na conta`
+                : 'Fórmula: máx(0; piso − menor saldo)'}
             </p>
           </div>
         </div>
@@ -169,14 +188,20 @@ export const Weekly13ForecastPanel: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold inline-flex items-center gap-1.5">
               <SlidersHorizontal className="w-3.5 h-3.5" style={{ color: 'var(--color-primary)' }} />
-              Piso de caixa desejado & Teste de Estresse
+              {modoAssistente
+                ? 'Folga mínima na conta e simulações'
+                : 'Piso de caixa desejado & Teste de Estresse'}
             </span>
-            {fluxo.estresseAtivo && <Badge variant="atencao">Estresse simulado ativo</Badge>}
+            {fluxo.estresseAtivo && (
+              <Badge variant="atencao">
+                {modoAssistente ? 'Simulação ativa' : 'Estresse simulado ativo'}
+              </Badge>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-              Piso:
+              {modoAssistente ? 'Deixar sempre livre:' : 'Piso:'}
             </span>
             {PISOS_RAPIDOS.map((p) => {
               const ativo = !privacidade && pisoLocal === p.valor;

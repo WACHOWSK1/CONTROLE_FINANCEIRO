@@ -10,6 +10,7 @@ import type {
   PropostaEmprestimo,
 } from './types';
 import {
+  calcularDataCreditoSalarioCompetencia,
   calcularEnvelopeSemanal,
   calcularPrevisaoMensal,
   calcularProjecaoMultiMeses,
@@ -375,22 +376,23 @@ function listarEntradasFirmesAgenda(
     }
   }
 
-  // Include scheduled monthly salary from estado.folha when habitual credit day is known (e.g., FullSetupInterview)
+  // Include scheduled monthly salary from estado.folha when credit date/day is known (e.g., FullSetupInterview)
   if (
     estado.folha &&
-    estado.folha.diaHabitualCredito !== null &&
+    (estado.folha.diaHabitualCredito !== null || estado.folha.dataPrimeiroCreditoPrevisto !== null) &&
     estado.folha.liquidoCreditadoCentavos > 0
   ) {
     let cur = extrairCompetencia(dataCivil);
-    const compFim = extrairCompetencia(dataFim);
-    for (let i = 0; i < 16; i++) {
+    // Include +1 competence so end-of-month rollover salaries (e.g., Jan 30 paying Feb) fall inside a Jan 31 window
+    const compFim = adicionarMeses(extrairCompetencia(dataFim), 1);
+    for (let i = 0; i < 18; i++) {
       const chave = `salario:${cur}`;
       if (
         compararCompetencias(cur, estado.folha.primeiroMesFinanciado) >= 0 &&
         !chavesSalarioRegistradas.has(chave)
       ) {
-        const dtSal = resolverDiaNoMes(cur, estado.folha.diaHabitualCredito);
-        if (compararDatas(dtSal, dataCivil) > 0 && compararDatas(dtSal, dataFim) <= 0) {
+        const dtSal = calcularDataCreditoSalarioCompetencia(estado.folha, cur);
+        if (dtSal && compararDatas(dtSal, dataCivil) > 0 && compararDatas(dtSal, dataFim) <= 0) {
           resultado.push({
             dataVencimento: dtSal,
             contaId: contaPadraoId,
@@ -1716,16 +1718,19 @@ export function avaliarAlertasFinanceiros(
         .filter((e) => compararDatas(e.dataVencimento!, dataAlvo) < 0)
         .map((e) => e.dataVencimento!),
     );
-    if (estado.folha && estado.folha.diaHabitualCredito !== null) {
+    if (
+      estado.folha &&
+      (estado.folha.diaHabitualCredito !== null || estado.folha.dataPrimeiroCreditoPrevisto !== null)
+    ) {
       let cur = compAtual;
-      for (let i = 0; i < 60; i++) {
-        const dtSal = resolverDiaNoMes(cur, estado.folha.diaHabitualCredito);
-        if (compararDatas(dtSal, dataAlvo) >= 0) break;
-        if (
-          compararDatas(dtSal, dataCivil) > 0 &&
-          compararCompetencias(cur, estado.folha.primeiroMesFinanciado) >= 0
-        ) {
-          datasSet.add(dtSal);
+      for (let i = 0; i < 62; i++) {
+        if (compararCompetencias(cur, estado.folha.primeiroMesFinanciado) >= 0) {
+          const dtSal = calcularDataCreditoSalarioCompetencia(estado.folha, cur);
+          if (!dtSal) break;
+          if (compararDatas(dtSal, dataAlvo) >= 0) break;
+          if (compararDatas(dtSal, dataCivil) > 0) {
+            datasSet.add(dtSal);
+          }
         }
         cur = adicionarMeses(cur, 1);
       }

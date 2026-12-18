@@ -4,19 +4,24 @@ import {
   Calendar,
   Check,
   Clock,
+  CreditCard,
   Edit3,
   Plus,
+  SlidersHorizontal,
   Trash2,
   Wallet,
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import {
+  calcularDataCreditoSalarioCompetencia,
+  calcularPrevisaoMensal,
   calcularQuantoCabeGastarHoje,
   calcularSaldosContas,
   calcularVirada,
 } from '../domain/cashflow';
 import {
   adicionarContaBancaria,
+  atualizarCicloSalarioEPrimeiroMes,
   cancelarOuExcluirMovimento,
   confirmarMovimentoPrevisto,
   debitarEncargosPendentesNoExtrato,
@@ -25,9 +30,16 @@ import {
   excluirContaBancaria,
   transferirEntreContas,
 } from '../domain/actions';
-import { formatarCompetenciaBR, formatarDataBR } from '../domain/date';
+import {
+  adicionarMeses,
+  compararCompetencias,
+  extrairCompetencia,
+  formatarCompetenciaBR,
+  formatarDataBR,
+  resolverDiaNoMes,
+} from '../domain/date';
 import { centavosParaInput, formatBRL } from '../domain/money';
-import type { Centavos, Conta, MovimentoCaixa } from '../domain/types';
+import type { Centavos, Conta, DataCivil, MovimentoCaixa } from '../domain/types';
 import {
   AlertBanner,
   Badge,
@@ -50,6 +62,7 @@ export const CalendarioPage: React.FC = () => {
     abrirRegistroRapido,
     abrirEntrevistaGuiada,
     setRota,
+    navegarPara,
     subAbaAlvo,
     consumirSubAbaAlvo,
     privacidade,
@@ -76,6 +89,15 @@ export const CalendarioPage: React.FC = () => {
   const [modalDatasRenda, setModalDatasRenda] = useState(false);
   const [diaSalInput, setDiaSalInput] = useState(() => estado.folha?.diaHabitualCredito?.toString() ?? '');
   const [diaAjudaInput, setDiaAjudaInput] = useState(() => estado.ajudaMensal?.diaCredito?.toString() ?? '');
+  const [mesAtualJaPagoInput, setMesAtualJaPagoInput] = useState(() =>
+    Boolean(
+      estado.folha &&
+        compararCompetencias(
+          estado.folha.primeiroMesFinanciado,
+          extrairCompetencia(estado.dataReferenciaHoje),
+        ) > 0,
+    ),
+  );
 
   // Confirm predicted event modal state
   const [movConfirmar, setMovConfirmar] = useState<MovimentoCaixa | null>(null);
@@ -133,6 +155,291 @@ export const CalendarioPage: React.FC = () => {
   const virada = useMemo(() => calcularVirada(estado), [estado]);
   const hojeCalc = useMemo(() => calcularQuantoCabeGastarHoje(estado), [estado]);
 
+  const compHoje = extrairCompetencia(estado.dataReferenciaHoje);
+  const compProximoMes = adicionarMeses(compHoje, 1);
+  const visualizandoMesAtual = competenciaSelecionada === compHoje;
+  const mesAtualJaPagoAtivo = Boolean(
+    estado.folha && compararCompetencias(estado.folha.primeiroMesFinanciado, compHoje) > 0,
+  );
+  const precisaAjustarMesAtualPago =
+    saldos.saldoOperacionalRealCentavos >= 0 &&
+    hojeCalc.menorSaldoProjetadoCentavos < 0 &&
+    hojeCalc.orcamentoEssencialRestanteCentavos > 0 &&
+    Boolean(estado.folha && estado.folha.primeiroMesFinanciado === compHoje);
+
+  const previsaoMesSelecionado = useMemo(
+    () => calcularPrevisaoMensal(estado, competenciaSelecionada, 0),
+    [estado, competenciaSelecionada],
+  );
+
+  // Derive the exact competence funded by the next expected salary credit (prevents showing old primeiroMesFinanciado!)
+  const compProximoSalarioFinanciado = useMemo(() => {
+    if (!estado.folha || !hojeCalc.proximaEntradaSalarialData) {
+      return virada.primeiroMesFinanciado;
+    }
+    const dt = hojeCalc.proximaEntradaSalarialData;
+    const movMatch = estado.movimentos.find(
+      (m) =>
+        m.estado === 'previsto' &&
+        m.tipo === 'entrada' &&
+        m.meioPagamento === 'folha' &&
+        m.dataOcorrencia === dt,
+    );
+    if (movMatch) return movMatch.mesFinanciado;
+    const salarioCaiNoMesAnterior = Boolean(
+      estado.folha.dataPrimeiroCreditoPrevisto &&
+        compararCompetencias(
+          extrairCompetencia(estado.folha.dataPrimeiroCreditoPrevisto),
+          estado.folha.primeiroMesFinanciado,
+        ) < 0,
+    );
+    return salarioCaiNoMesAnterior
+      ? adicionarMeses(extrairCompetencia(dt), 1)
+      : extrairCompetencia(dt);
+  }, [estado.folha, estado.movimentos, hojeCalc.proximaEntradaSalarialData, virada.primeiroMesFinanciado]);
+
+  // Unified competence-aware timeline for the selected month (< dez/2026 | jan/2027 >)
+  interface ItemAgendaMes {
+    id: string;
+    data: DataCivil | null;
+    titulo: string;
+    subtitulo: string;
+    valorAssinadoCentavos: Centavos;
+    badge: string;
+    badgeVariant: 'projetado' | 'estimativa' | 'positivo' | 'atencao' | 'neutro' | 'info';
+    kind: 'movimento' | 'salario' | 'ajuda' | 'fatura' | 'categoria' | 'provisao';
+    movimento?: MovimentoCaixa;
+    cartaoId?: string;
+    jaPaga?: boolean;
+  }
+
+  const { agendaMesSelecionado, categoriasSemDiaNoMes, faturasSemDataNoMes } = useMemo(() => {
+    const itens: ItemAgendaMes[] = [];
+    const semDiaCats: Array<{
+      id: string;
+      nome: string;
+      valorCentavos: Centavos;
+      essencial: boolean;
+    }> = [];
+    const semDataFats: Array<{
+      id: string;
+      titulo: string;
+      valorCentavos: Centavos;
+      cartaoId: string;
+    }> = [];
+
+    // 1. Predicted cash movements belonging to the selected competence (either financed or occurring in it)
+    const chavesMovNoMes = new Set<string>();
+    for (const m of estado.movimentos) {
+      if (m.estado === 'cancelado') continue;
+      if (m.chaveOcorrencia) chavesMovNoMes.add(m.chaveOcorrencia);
+      if (m.estado !== 'previsto') continue;
+      const dtMov = m.dataVencimento ?? m.dataOcorrencia;
+      const compDt = dtMov ? extrairCompetencia(dtMov) : null;
+      const pertenceAoMes =
+        m.mesFinanciado === competenciaSelecionada ||
+        compDt === competenciaSelecionada ||
+        (visualizandoMesAtual && compDt !== null && compararCompetencias(compDt, compHoje) < 0);
+      if (!pertenceAoMes) continue;
+
+      const valorAssinado =
+        m.tipo === 'saida' || m.tipo === 'transferencia_saida'
+          ? -m.valorPrevistoCentavos
+          : m.valorPrevistoCentavos;
+
+      itens.push({
+        id: `mov:${m.id}`,
+        data: dtMov,
+        titulo: m.descricao,
+        subtitulo:
+          m.mesFinanciado !== compDt && dtMov
+            ? `Cai em ${formatarDataBR(dtMov)} • paga ${formatarCompetenciaBR(m.mesFinanciado, true)}`
+            : dtMov
+              ? `Data prevista: ${formatarDataBR(dtMov)}`
+              : 'Data a informar',
+        valorAssinadoCentavos: valorAssinado,
+        badge: m.origem === 'estimativa' ? 'Estimativa' : 'Previsto',
+        badgeVariant: m.origem === 'estimativa' ? 'estimativa' : 'projetado',
+        kind: 'movimento',
+        movimento: m,
+      });
+    }
+
+    // 2. Planned monthly salary for the selected competence (when not already represented by a movement)
+    if (
+      estado.folha &&
+      previsaoMesSelecionado.salarioConsideradoCentavos > 0 &&
+      !chavesMovNoMes.has(`salario:${competenciaSelecionada}`)
+    ) {
+      const dtSal = calcularDataCreditoSalarioCompetencia(estado.folha, competenciaSelecionada);
+      itens.push({
+        id: `plan-sal:${competenciaSelecionada}`,
+        data: dtSal,
+        titulo: `Salário líquido (${formatarCompetenciaBR(competenciaSelecionada, true)})`,
+        subtitulo: dtSal
+          ? `Previsto para cair em ${formatarDataBR(dtSal)}`
+          : 'Dia do salário não informado ainda',
+        valorAssinadoCentavos: previsaoMesSelecionado.salarioConsideradoCentavos,
+        badge: 'Salário previsto',
+        badgeVariant: 'positivo',
+        kind: 'salario',
+      });
+    }
+
+    // 3. Planned monthly help for the selected competence
+    if (
+      estado.ajudaMensal &&
+      previsaoMesSelecionado.ajudaConsideradaCentavos > 0 &&
+      !chavesMovNoMes.has(`ajuda:${competenciaSelecionada}`)
+    ) {
+      const dtAj =
+        estado.ajudaMensal.diaCredito !== null
+          ? resolverDiaNoMes(competenciaSelecionada, estado.ajudaMensal.diaCredito)
+          : null;
+      itens.push({
+        id: `plan-ajuda:${competenciaSelecionada}`,
+        data: dtAj,
+        titulo: 'Ajuda mensal prevista',
+        subtitulo: dtAj ? `Previsto para ${formatarDataBR(dtAj)}` : 'Sem dia fixo informado',
+        valorAssinadoCentavos: previsaoMesSelecionado.ajudaConsideradaCentavos,
+        badge: 'Entrada mensal',
+        badgeVariant: 'info',
+        kind: 'ajuda',
+      });
+    }
+
+    // 4. Credit card invoices due in the selected competence
+    for (const fat of previsaoMesSelecionado.faturasDetalhe) {
+      const pagaIntegralmente =
+        fat.status === 'paga' || (fat.totalPagoCentavos > 0 && fat.saldoPendenteCentavos === 0);
+      if (fat.totalSelecionadoCentavos <= 0 && !pagaIntegralmente && !fat.incompleta) continue;
+
+      if (!fat.dataVencimento && !pagaIntegralmente) {
+        semDataFats.push({
+          id: `fat-sem-data:${fat.cartaoId}:${competenciaSelecionada}`,
+          titulo: `Fatura ${fat.cartaoNome}`,
+          valorCentavos: fat.saldoPendenteCentavos > 0 ? fat.saldoPendenteCentavos : fat.totalSelecionadoCentavos,
+          cartaoId: fat.cartaoId,
+        });
+      }
+
+      const valorExibido = pagaIntegralmente
+        ? fat.totalPagoCentavos > 0
+          ? fat.totalPagoCentavos
+          : fat.totalSelecionadoCentavos
+        : fat.saldoPendenteCentavos > 0
+          ? fat.saldoPendenteCentavos
+          : fat.totalSelecionadoCentavos;
+
+      itens.push({
+        id: `fat:${fat.cartaoId}:${competenciaSelecionada}`,
+        data: fat.dataVencimento,
+        titulo: `Fatura ${fat.cartaoNome}`,
+        subtitulo: fat.dataVencimento
+          ? `Vencimento: ${formatarDataBR(fat.dataVencimento)}${pagaIntegralmente ? ' • já paga' : fat.modoCalculo === 'media' ? ' • estimativa pela média' : ''}`
+          : 'Vencimento a informar no cartão',
+        valorAssinadoCentavos: -valorExibido,
+        badge: pagaIntegralmente
+          ? 'Paga'
+          : fat.incompleta
+            ? 'Falta valor'
+            : fat.modoCalculo === 'fechada'
+              ? 'Fechada'
+              : fat.modoCalculo === 'media'
+                ? 'Média'
+                : 'Aberta',
+        badgeVariant: pagaIntegralmente
+          ? 'positivo'
+          : fat.incompleta
+            ? 'atencao'
+            : fat.modoCalculo === 'media'
+              ? 'estimativa'
+              : 'projetado',
+        kind: 'fatura',
+        cartaoId: fat.cartaoId,
+        jaPaga: pagaIntegralmente,
+      });
+    }
+
+    // 5. Monthly categories still remaining for this competence (uses restanteCentavos to avoid duplicating scheduled/paid bills!)
+    for (const catDet of previsaoMesSelecionado.categoriasDetalhe) {
+      if (catDet.restanteCentavos <= 0) continue;
+      const catObj = estado.categorias.find((c) => c.id === catDet.categoriaId);
+      if (catObj && catObj.diaVencimento !== null) {
+        const dtCat = resolverDiaNoMes(competenciaSelecionada, catObj.diaVencimento);
+        itens.push({
+          id: `cat:${catDet.categoriaId}:${competenciaSelecionada}`,
+          data: dtCat,
+          titulo: catDet.nome,
+          subtitulo: `Vence dia ${catObj.diaVencimento} (${formatarDataBR(dtCat)}) • gasto mensal restante`,
+          valorAssinadoCentavos: -catDet.restanteCentavos,
+          badge: catDet.essencial ? 'Essencial' : 'Gasto mensal',
+          badgeVariant: catDet.essencial ? 'info' : 'neutro',
+          kind: 'categoria',
+        });
+      } else {
+        semDiaCats.push({
+          id: catDet.categoriaId,
+          nome: catDet.nome,
+          valorCentavos: catDet.restanteCentavos,
+          essencial: catDet.essencial,
+        });
+      }
+    }
+
+    // 6. Annual provisions due in this competence
+    for (const prov of estado.provisoes) {
+      if (!prov.ativa || prov.liquidada) continue;
+      const compProv = prov.dataVencimento
+        ? extrairCompetencia(prov.dataVencimento)
+        : prov.mesVencimento;
+      if (compProv !== competenciaSelecionada) continue;
+      const falta = Math.max(0, prov.custoEsperadoCentavos - prov.reservadoCentavos);
+      itens.push({
+        id: `prov:${prov.id}`,
+        data: prov.dataVencimento,
+        titulo: `Conta anual: ${prov.nome}`,
+        subtitulo: prov.dataVencimento
+          ? prov.reservadoCentavos > 0
+            ? `Vence em ${formatarDataBR(prov.dataVencimento)} • já guardado: ${formatBRL(prov.reservadoCentavos, { privacidade })}`
+            : `Vence em ${formatarDataBR(prov.dataVencimento)}`
+          : prov.reservadoCentavos > 0
+            ? `Prevista para ${formatarCompetenciaBR(competenciaSelecionada, true)} • já guardado: ${formatBRL(prov.reservadoCentavos, { privacidade })}`
+            : `Prevista para ${formatarCompetenciaBR(competenciaSelecionada, true)}`,
+        valorAssinadoCentavos: -(falta > 0 ? falta : prov.custoEsperadoCentavos),
+        badge: 'Conta anual',
+        badgeVariant: 'atencao',
+        kind: 'provisao',
+      });
+    }
+
+    itens.sort((a, b) => {
+      const da = a.data ?? '9999-99-99';
+      const db = b.data ?? '9999-99-99';
+      if (da !== db) return da.localeCompare(db);
+      return b.valorAssinadoCentavos - a.valorAssinadoCentavos;
+    });
+
+    return {
+      agendaMesSelecionado: itens,
+      categoriasSemDiaNoMes: semDiaCats,
+      faturasSemDataNoMes: semDataFats,
+    };
+  }, [estado, competenciaSelecionada, previsaoMesSelecionado, privacidade, visualizandoMesAtual, compHoje]);
+
+  const totalCategoriasSemDiaNoMes = useMemo(
+    () => categoriasSemDiaNoMes.reduce((acc, c) => acc + c.valorCentavos, 0),
+    [categoriasSemDiaNoMes],
+  );
+  const qtdSemDataExibida = visualizandoMesAtual
+    ? hojeCalc.eventosSemData.length
+    : faturasSemDataNoMes.length;
+  const totalSaidasMesSelecionado =
+    previsaoMesSelecionado.faturasCartoesPrevistasCentavos +
+    previsaoMesSelecionado.despesasForaCartoesPrevistasCentavos +
+    previsaoMesSelecionado.provisoesMesCentavos +
+    previsaoMesSelecionado.extraAmortizacaoCentavos;
+
   const movimentosFiltrados = useMemo(() => {
     const q = buscaGlobal.trim().toLowerCase();
     return estado.movimentos
@@ -150,11 +457,6 @@ export const CalendarioPage: React.FC = () => {
         return db.localeCompare(da);
       });
   }, [estado.movimentos, filtroEstado, filtroContaId, buscaGlobal]);
-
-  const previstosPendentes = useMemo(
-    () => estado.movimentos.filter((m) => m.estado === 'previsto'),
-    [estado.movimentos],
-  );
 
   const abrirConfirmacao = (m: MovimentoCaixa) => {
     setMovConfirmar(m);
@@ -288,47 +590,76 @@ export const CalendarioPage: React.FC = () => {
       <AssistantPageGuide
         selo="Assistente • Minhas Contas"
         tom={
-          saldos.saldoOperacionalRealCentavos < 0 || hojeCalc.menorSaldoProjetadoCentavos < 0
+          saldos.saldoOperacionalRealCentavos < 0
             ? 'critico'
-            : hojeCalc.pendenciasBloqueantes.length > 0
+            : hojeCalc.menorSaldoProjetadoCentavos < 0 || hojeCalc.pendenciasBloqueantes.length > 0
               ? 'atencao'
               : 'positivo'
         }
         titulo={
           saldos.saldoOperacionalRealCentavos < 0
-            ? `Sua conta está em ${formatBRL(saldos.saldoOperacionalRealCentavos)} hoje.`
-            : hojeCalc.pendenciasBloqueantes.length > 0
-              ? `Faltam ${hojeCalc.pendenciasBloqueantes.length} informação(ões) para completar o calendário.`
-              : `Seu saldo atual é ${formatBRL(saldos.saldoOperacionalRealCentavos)} com as datas em ordem.`
+            ? `Sua conta está no negativo (${formatBRL(saldos.saldoOperacionalRealCentavos)}) hoje.`
+            : precisaAjustarMesAtualPago
+              ? `Você tem ${formatBRL(saldos.saldoOperacionalRealCentavos)} hoje, mas ${formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos)} de gastos de ${formatarCompetenciaBR(compHoje, true)} ainda estão sendo descontados.`
+              : hojeCalc.menorSaldoProjetadoCentavos < 0
+                ? `Você tem ${formatBRL(saldos.saldoOperacionalRealCentavos)} hoje, mas contas antes do próximo salário deixam o saldo em ${formatBRL(hojeCalc.menorSaldoProjetadoCentavos)}.`
+                : hojeCalc.pendenciasBloqueantes.length > 0
+                  ? `Faltam ${hojeCalc.pendenciasBloqueantes.length} informação(ões) para completar o calendário.`
+                  : `Você tem ${formatBRL(saldos.saldoOperacionalRealCentavos)} hoje e está tranquilo até o próximo salário.`
         }
         resumo={
-          previstosPendentes.length > 0
-            ? `Aqui você vê a ordem em que o dinheiro entra e sai. Há ${previstosPendentes.length} lançamento(s) previsto(s): quando o dinheiro cair ou você pagar, toque em "Confirmar" com o valor real.`
-            : 'Aqui você acompanha suas entradas e saídas por data. Toque no botão abaixo sempre que fizer um gasto ou receber dinheiro.'
+          precisaAjustarMesAtualPago
+            ? `Se você já pagou as contas de ${formatarCompetenciaBR(compHoje)} e só vai pagar novas contas em ${formatarCompetenciaBR(compProximoMes)}, toque no aviso abaixo para avisar o aplicativo em 1 clique.`
+            : `Use as setas do mês no topo (${formatarCompetenciaBR(competenciaSelecionada, true)}) para ver entradas, faturas e gastos previstos de cada mês.`
         }
         dicaEvitar={
           saldos.saldoOperacionalRealCentavos < 0
             ? 'Evite considerar o limite do cheque especial como dinheiro disponível.'
-            : 'Não confirme um pagamento ou salário antes de ele realmente aparecer no extrato do banco.'
+            : 'Só clique em "Confirmar" em um pagamento ou salário depois que ele aparecer no extrato real do banco.'
         }
         acaoPrincipal={
-          hojeCalc.pendenciasBloqueantes.length > 0
+          precisaAjustarMesAtualPago
             ? {
-                rotulo: 'Completar datas na entrevista',
-                onClick: () => void abrirEntrevistaGuiada(),
+                rotulo: `Já paguei ${formatarCompetenciaBR(compHoje, true)}`,
+                onClick: () =>
+                  void atualizarEstado(
+                    (atual) =>
+                      atualizarCicloSalarioEPrimeiroMes(atual, { mesAtualJaPago: true }),
+                    {
+                      permitirDesfazer: true,
+                      toast: {
+                        tipo: 'sucesso',
+                        titulo: `Contas de ${formatarCompetenciaBR(compHoje, true)} marcadas como já pagas`,
+                        descricao: `Seu saldo atual ficou livre e o próximo salário agora cobre ${formatarCompetenciaBR(compProximoMes, true)}.`,
+                      },
+                    },
+                  ),
               }
-            : {
-                rotulo: 'Anotar gasto ou entrada',
-                onClick: () => abrirRegistroRapido('saida'),
-              }
+            : hojeCalc.pendenciasBloqueantes.length > 0
+              ? {
+                  rotulo: 'Completar datas na entrevista',
+                  onClick: () => void abrirEntrevistaGuiada(),
+                }
+              : {
+                  rotulo: 'Anotar gasto ou entrada',
+                  onClick: () => abrirRegistroRapido('saida'),
+                }
         }
         acaoSecundaria={
-          hojeCalc.pendenciasBloqueantes.length > 0
+          precisaAjustarMesAtualPago
             ? {
-                rotulo: 'Anotar gasto agora',
-                onClick: () => abrirRegistroRapido('saida'),
+                rotulo: 'Editar gastos mensais',
+                onClick: () => navegarPara('plano', 'envelopes'),
               }
-            : undefined
+            : hojeCalc.pendenciasBloqueantes.length > 0
+              ? {
+                  rotulo: 'Anotar gasto agora',
+                  onClick: () => abrirRegistroRapido('saida'),
+                }
+              : {
+                  rotulo: 'Editar gastos mensais',
+                  onClick: () => navegarPara('plano', 'envelopes'),
+                }
         }
       />
 
@@ -397,17 +728,28 @@ export const CalendarioPage: React.FC = () => {
             <Wallet className="w-4 h-4" />
             Contas bancárias ({estado.contas.length})
           </button>
+          {(estado.folha !== null || estado.ajudaMensal !== null) && (
+            <button
+              type="button"
+              onClick={() => {
+                setDiaSalInput(estado.folha?.diaHabitualCredito?.toString() ?? '');
+                setDiaAjudaInput(estado.ajudaMensal?.diaCredito?.toString() ?? '');
+                setMesAtualJaPagoInput(mesAtualJaPagoAtivo);
+                setModalDatasRenda(true);
+              }}
+              className="btn-base btn-sm btn-secondary"
+            >
+              <Clock className="w-4 h-4" />
+              Datas de salário
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => {
-              setDiaSalInput(estado.folha?.diaHabitualCredito?.toString() ?? '');
-              setDiaAjudaInput(estado.ajudaMensal?.diaCredito?.toString() ?? '');
-              setModalDatasRenda(true);
-            }}
+            onClick={() => navegarPara('plano', 'envelopes')}
             className="btn-base btn-sm btn-secondary"
           >
-            <Clock className="w-4 h-4" />
-            Datas de salário
+            <SlidersHorizontal className="w-4 h-4" />
+            Editar gastos mensais
           </button>
           {estado.contas.length >= 2 && (
             <button
@@ -445,47 +787,150 @@ export const CalendarioPage: React.FC = () => {
         </div>
       </div>
 
-      {/* Summary Strip: Rollover & Lowest Projected Balance */}
+      {/* Summary Strip: Didactic in Assistant Mode, Technical in Full Mode */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
         <Card padding="md">
           <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
-            Saldo real na conta
+            {modoAssistente ? 'Dinheiro nas contas hoje' : 'Saldo real na conta'}
           </p>
           <p className="font-display font-extrabold text-2xl mt-1">
             <MoneyText value={saldos.saldoOperacionalRealCentavos} colorize />
           </p>
           <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            Salário reservado p/ {formatarCompetenciaBR(virada.primeiroMesFinanciado, true)}:{' '}
-            <strong className="tabular-nums">
-              <MoneyText value={virada.salarioReservadoProximoMesCentavos} />
-            </strong>
+            {modoAssistente ? (
+              'Soma do saldo real das suas contas do dia a dia (sem limite nem reserva).'
+            ) : (
+              <>
+                Salário reservado p/ {formatarCompetenciaBR(virada.primeiroMesFinanciado, true)}:{' '}
+                <strong className="tabular-nums">
+                  <MoneyText value={virada.salarioReservadoProximoMesCentavos} />
+                </strong>
+              </>
+            )}
           </p>
         </Card>
 
-        <Card padding="md">
-          <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
-            Caixa de transição (regra de virada)
-          </p>
-          <p className="font-display font-extrabold text-2xl mt-1">
-            <MoneyText value={virada.caixaTransicaoCentavos} colorize />
-          </p>
-          <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            Exclui o salário já reservado para {formatarCompetenciaBR(virada.primeiroMesFinanciado, true)}.
-          </p>
-        </Card>
+        {modoAssistente ? (
+          <Card padding="md">
+            <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
+              {estado.folha ? 'Próximo salário previsto' : 'Reserva separada'}
+            </p>
+            <p className="font-display font-extrabold text-2xl mt-1">
+              <MoneyText
+                value={
+                  estado.folha
+                    ? estado.folha.liquidoCreditadoCentavos
+                    : saldos.saldoReservaSeparadaCentavos
+                }
+                colorize={Boolean(estado.folha)}
+              />
+            </p>
+            <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+              {estado.folha ? (
+                hojeCalc.proximaEntradaSalarialData ? (
+                  <>
+                    Previsto para <strong>{formatarDataBR(hojeCalc.proximaEntradaSalarialData)}</strong> • paga{' '}
+                    <strong>{formatarCompetenciaBR(compProximoSalarioFinanciado, true)}</strong>
+                  </>
+                ) : (
+                  'Informe o dia em que cai no botão "Datas de salário".'
+                )
+              ) : (
+                'Dinheiro guardado fora das contas do dia a dia.'
+              )}
+            </p>
+          </Card>
+        ) : (
+          <Card padding="md">
+            <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
+              Caixa de transição (regra de virada)
+            </p>
+            <p className="font-display font-extrabold text-2xl mt-1">
+              <MoneyText value={virada.caixaTransicaoCentavos} colorize />
+            </p>
+            <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
+              Exclui o salário já reservado para {formatarCompetenciaBR(virada.primeiroMesFinanciado, true)}.
+            </p>
+          </Card>
+        )}
 
         <Card padding="md">
           <p className="text-xs font-semibold uppercase" style={{ color: 'var(--color-text-muted)' }}>
-            Menor saldo antes do próximo salário
+            {modoAssistente ? 'Quanto sobra até o salário' : 'Menor saldo antes do próximo salário'}
           </p>
           <p className="font-display font-extrabold text-2xl mt-1">
             <MoneyText value={hojeCalc.menorSaldoProjetadoCentavos} colorize />
           </p>
-          <p className="text-xs mt-1" style={{ color: 'var(--color-text-secondary)' }}>
-            Data crítica: <strong>{formatarDataBR(hojeCalc.primeiraDataCritica)}</strong> (débitos antes de créditos no mesmo dia).
+          <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+            {modoAssistente ? (
+              hojeCalc.orcamentoEssencialRestanteCentavos > 0 &&
+              hojeCalc.compromissosNoHorizonteCentavos > 0 ? (
+                <>
+                  Desconta{' '}
+                  <strong>{formatBRL(hojeCalc.compromissosNoHorizonteCentavos, { privacidade })}</strong>{' '}
+                  em contas/faturas e{' '}
+                  <strong>{formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos, { privacidade })}</strong>{' '}
+                  de gastos mensais de {formatarCompetenciaBR(compHoje, true)}.
+                </>
+              ) : hojeCalc.orcamentoEssencialRestanteCentavos > 0 ? (
+                <>
+                  Desconta{' '}
+                  <strong>{formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos, { privacidade })}</strong>{' '}
+                  de gastos mensais previstos para {formatarCompetenciaBR(compHoje, true)}.
+                </>
+              ) : hojeCalc.compromissosNoHorizonteCentavos > 0 ? (
+                <>
+                  Já desconta{' '}
+                  <strong>{formatBRL(hojeCalc.compromissosNoHorizonteCentavos, { privacidade })}</strong>{' '}
+                  em contas previstas até {formatarDataBR(hojeCalc.dataFimHorizonte)}.
+                </>
+              ) : (
+                <>
+                  Nenhuma conta prevista para vencer até{' '}
+                  <strong>{formatarDataBR(hojeCalc.dataFimHorizonte)}</strong>.
+                </>
+              )
+            ) : (
+              <>
+                Data crítica: <strong>{formatarDataBR(hojeCalc.primeiraDataCritica)}</strong>
+                {hojeCalc.orcamentoEssencialRestanteCentavos > 0
+                  ? ` (inclui ${formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos, { privacidade })} de essenciais de ${formatarCompetenciaBR(compHoje, true)}).`
+                  : ' (débitos antes de créditos no mesmo dia).'}
+              </>
+            )}
           </p>
         </Card>
       </div>
+
+      {/* 1-Click Fix Banner when current-month essential budget makes a positive balance look negative */}
+      {precisaAjustarMesAtualPago && (
+        <AlertBanner
+          severity="info"
+          title={`As contas de ${formatarCompetenciaBR(compHoje)} já estão pagas?`}
+          description={`O saldo antes do salário aparece negativo (${formatBRL(hojeCalc.menorSaldoProjetadoCentavos)}) porque o aplicativo está descontando ${formatBRL(hojeCalc.orcamentoEssencialRestanteCentavos)} de gastos mensais de ${formatarCompetenciaBR(compHoje, true)} do seu saldo de hoje (${formatBRL(saldos.saldoOperacionalRealCentavos)}). Se este mês já está pago e o próximo salário vai pagar ${formatarCompetenciaBR(compProximoMes, true)}, ajuste em 1 toque:`}
+          action={
+            <button
+              type="button"
+              onClick={() =>
+                void atualizarEstado(
+                  (atual) => atualizarCicloSalarioEPrimeiroMes(atual, { mesAtualJaPago: true }),
+                  {
+                    permitirDesfazer: true,
+                    toast: {
+                      tipo: 'sucesso',
+                      titulo: `Contas de ${formatarCompetenciaBR(compHoje, true)} marcadas como pagas`,
+                      descricao: `Agora seu saldo atual fica livre e o próximo salário cobre ${formatarCompetenciaBR(compProximoMes, true)}.`,
+                    },
+                  },
+                )
+              }
+              className="btn-base btn-sm btn-primary"
+            >
+              Já paguei {formatarCompetenciaBR(compHoje, true)} (próximo salário paga {formatarCompetenciaBR(compProximoMes, true)})
+            </button>
+          }
+        />
+      )}
 
       {/* Pending confirmations (Encargos & December contribution) */}
       {(virada.encargosPendentesIndefinidos ||
@@ -591,96 +1036,204 @@ export const CalendarioPage: React.FC = () => {
 
       {aba === 'calendario' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Scheduled Timeline */}
+          {/* Scheduled Timeline — reacts dynamically to competenciaSelecionada! */}
           <Card padding="lg" className="lg:col-span-7 space-y-4">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="font-display font-bold text-base">Linha do tempo até o próximo salário</h2>
+                <h2 className="font-display font-bold text-base">
+                  {modoAssistente
+                    ? `Entradas e contas de ${formatarCompetenciaBR(competenciaSelecionada)}`
+                    : `Agenda de ${formatarCompetenciaBR(competenciaSelecionada)}`}
+                </h2>
                 <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                  Competência em foco: {formatarCompetenciaBR(competenciaSelecionada)} • Previsões aguardando confirmação
+                  {visualizandoMesAtual
+                    ? 'Salário, faturas e vencimentos previstos para este mês.'
+                    : `Previsão de entradas, faturas de cartão e contas agendadas para ${formatarCompetenciaBR(competenciaSelecionada)}.`}
                 </p>
               </div>
-              <Badge variant="projetado">Ordem prudente</Badge>
+              <Badge variant="projetado">
+                {modoAssistente ? formatarCompetenciaBR(competenciaSelecionada, true) : 'Ordem prudente'}
+              </Badge>
             </div>
 
-            {previstosPendentes.length === 0 ? (
+            {/* Monthly Summary Strip for the Selected Month */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="surface-subtle p-2.5 rounded-xl">
+                <p className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                  Entradas
+                </p>
+                <p className="font-display font-bold text-sm sm:text-base tabular-nums">
+                  <MoneyText value={previsaoMesSelecionado.receitasPrevistasCentavos} />
+                </p>
+              </div>
+              <div className="surface-subtle p-2.5 rounded-xl">
+                <p className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                  Saídas do mês
+                </p>
+                <p className="font-display font-bold text-sm sm:text-base tabular-nums">
+                  <MoneyText value={totalSaidasMesSelecionado} />
+                </p>
+              </div>
+              <div className="surface-subtle p-2.5 rounded-xl">
+                <p className="text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                  Saldo do mês
+                </p>
+                <p className="font-display font-bold text-sm sm:text-base tabular-nums">
+                  <MoneyText value={previsaoMesSelecionado.resultadoMesCentavos} showSign colorize />
+                </p>
+              </div>
+            </div>
+
+            {agendaMesSelecionado.length === 0 && categoriasSemDiaNoMes.length === 0 ? (
               <EmptyState
                 icon={<Calendar className="w-6 h-6" />}
-                title="Sem previsões pendentes"
-                description="Todos os lançamentos previstos já foram confirmados ou não há vencimentos agendados."
+                title={`Sem contas agendadas em ${formatarCompetenciaBR(competenciaSelecionada, true)}`}
+                description="Não há entradas, faturas abertas ou lançamentos previstos para este mês."
               />
             ) : (
               <div className="space-y-2.5">
-                {previstosPendentes
-                  .slice()
-                  .sort((a, b) =>
-                    (a.dataVencimento ?? a.dataOcorrencia ?? '9999-99-99').localeCompare(
-                      b.dataVencimento ?? b.dataOcorrencia ?? '9999-99-99',
-                    ),
-                  )
-                  .map((m) => (
-                    <div
-                      key={m.id}
-                      className="surface-subtle p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-sm">{m.descricao}</span>
-                          <Badge variant={m.origem === 'estimativa' ? 'estimativa' : 'projetado'}>
-                            {m.origem === 'estimativa' ? 'Estimativa' : 'Previsto'}
-                          </Badge>
-                        </div>
-                        <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                          Data: <strong>{formatarDataBR(m.dataVencimento ?? m.dataOcorrencia)}</strong> •
-                          Financia {formatarCompetenciaBR(m.mesFinanciado, true)}
-                        </p>
+                {agendaMesSelecionado.map((item) => (
+                  <div
+                    key={item.id}
+                    className="surface-subtle p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {item.kind === 'fatura' && (
+                          <CreditCard className="w-4 h-4 shrink-0" style={{ color: 'var(--color-primary)' }} />
+                        )}
+                        <span className="font-semibold text-sm">{item.titulo}</span>
+                        <Badge variant={item.badgeVariant}>{item.badge}</Badge>
                       </div>
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <span className="font-display font-bold text-base mr-1">
-                          <MoneyText
-                            value={m.tipo === 'saida' ? -m.valorPrevistoCentavos : m.valorPrevistoCentavos}
-                            showSign
-                            colorize
-                          />
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => abrirEditarMovimento(m)}
-                          className="btn-base btn-sm btn-secondary"
-                          title="Editar valor, nome ou data"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" />
-                          Editar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => abrirConfirmacao(m)}
-                          className="btn-base btn-sm btn-primary"
-                        >
-                          <Check className="w-3.5 h-3.5" />
-                          Confirmar
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Excluir ${m.descricao}`}
-                          onClick={() => setMovExcluir(m)}
-                          className="btn-base btn-sm btn-ghost"
-                          style={{ color: 'var(--color-danger)' }}
-                          title="Excluir este valor previsto"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
+                      <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                        {item.subtitulo}
+                      </p>
                     </div>
-                  ))}
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <span className="font-display font-bold text-base mr-1">
+                        <MoneyText
+                          value={item.valorAssinadoCentavos}
+                          showSign={!item.jaPaga}
+                          colorize={!item.jaPaga}
+                        />
+                      </span>
+                      {item.kind === 'movimento' && item.movimento && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => abrirEditarMovimento(item.movimento!)}
+                            className="btn-base btn-sm btn-secondary"
+                            title="Editar valor, nome ou data"
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                            Editar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => abrirConfirmacao(item.movimento!)}
+                            className="btn-base btn-sm btn-primary"
+                          >
+                            <Check className="w-3.5 h-3.5" />
+                            Confirmar
+                          </button>
+                          <button
+                            type="button"
+                            aria-label={`Excluir ${item.movimento.descricao}`}
+                            onClick={() => setMovExcluir(item.movimento!)}
+                            className="btn-base btn-sm btn-ghost"
+                            style={{ color: 'var(--color-danger)' }}
+                            title="Excluir este valor previsto"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                      {item.kind === 'fatura' && (
+                        <button
+                          type="button"
+                          onClick={() => navegarPara('cartoes')}
+                          className="btn-base btn-sm btn-secondary"
+                        >
+                          Ver fatura
+                        </button>
+                      )}
+                      {(item.kind === 'salario' || item.kind === 'ajuda') && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDiaSalInput(estado.folha?.diaHabitualCredito?.toString() ?? '');
+                            setDiaAjudaInput(estado.ajudaMensal?.diaCredito?.toString() ?? '');
+                            setMesAtualJaPagoInput(mesAtualJaPagoAtivo);
+                            setModalDatasRenda(true);
+                          }}
+                          className="btn-base btn-sm btn-secondary"
+                        >
+                          Ajustar data
+                        </button>
+                      )}
+                      {item.kind === 'categoria' && (
+                        <button
+                          type="button"
+                          onClick={() => navegarPara('plano', 'envelopes')}
+                          className="btn-base btn-sm btn-secondary"
+                        >
+                          Editar gasto
+                        </button>
+                      )}
+                      {item.kind === 'provisao' && (
+                        <button
+                          type="button"
+                          onClick={() => navegarPara('plano', 'provisoes')}
+                          className="btn-base btn-sm btn-secondary"
+                        >
+                          Ver reserva
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+                {categoriasSemDiaNoMes.length > 0 && (
+                  <div
+                    className="rounded-xl p-3.5 border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                    style={{
+                      backgroundColor: 'var(--color-surface-subtle)',
+                      borderColor: 'var(--color-border)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-sm">
+                        Gastos mensais fora dos cartões ({categoriasSemDiaNoMes.length}{' '}
+                        {categoriasSemDiaNoMes.length === 1 ? 'item' : 'itens'} sem dia fixo)
+                      </p>
+                      <p className="text-xs mt-0.5 truncate" style={{ color: 'var(--color-text-secondary)' }}>
+                        {categoriasSemDiaNoMes.map((c) => c.nome).join(', ')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-display font-bold text-base">
+                        <MoneyText value={-totalCategoriasSemDiaNoMes} showSign colorize />
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => navegarPara('plano', 'envelopes')}
+                        className="btn-base btn-sm btn-secondary"
+                      >
+                        Editar gastos
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Daily Prudent Running-Balance Timeline (reveals intraday dips before salary!) */}
-            {hojeCalc.linhaDoTempo.length > 0 && (
+            {/* Daily Prudent Running-Balance Timeline (shown when viewing current month) */}
+            {visualizandoMesAtual && hojeCalc.linhaDoTempo.length > 0 && (
               <div className="pt-3 border-t space-y-2" style={{ borderColor: 'var(--color-border)' }}>
                 <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--color-text-muted)' }}>
-                  Evolução diária até {formatarDataBR(hojeCalc.dataFimHorizonte)}
+                  {modoAssistente
+                    ? `Saldo dia a dia até ${formatarDataBR(hojeCalc.dataFimHorizonte)}`
+                    : `Evolução diária até ${formatarDataBR(hojeCalc.dataFimHorizonte)}`}
                 </p>
                 <div className="space-y-1.5">
                   {hojeCalc.linhaDoTempo.map((pt) => (
@@ -726,74 +1279,144 @@ export const CalendarioPage: React.FC = () => {
             )}
           </Card>
 
-          {/* Items Missing Dates */}
-          <Card padding="lg" className="lg:col-span-5 space-y-4">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Clock className="w-5 h-5" style={{ color: 'var(--color-warning)' }} />
-                <h2 className="font-display font-bold text-base">Contas e faturas sem data</h2>
+          {/* Right Column: Items Missing Dates + Monthly Undated Expenses for Selected Month */}
+          <div className="lg:col-span-5 space-y-4">
+            <Card padding="lg" className="space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Clock className="w-5 h-5" style={{ color: 'var(--color-warning)' }} />
+                  <h2 className="font-display font-bold text-base">
+                    {modoAssistente ? 'Contas sem dia definido' : 'Contas e faturas sem data'}
+                  </h2>
+                </div>
+                <Badge variant={qtdSemDataExibida > 0 ? 'atencao' : 'positivo'}>
+                  {qtdSemDataExibida} item(ns)
+                </Badge>
               </div>
-              <Badge variant={hojeCalc.eventosSemData.length > 0 ? 'atencao' : 'positivo'}>
-                {hojeCalc.eventosSemData.length} item(ns)
-              </Badge>
-            </div>
-            <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-              Enquanto faltarem vencimentos, o total do mês pode fechar no azul e faltar saldo no dia do pagamento.
-            </p>
-
-            {hojeCalc.eventosSemData.length === 0 ? (
-              <p className="text-sm" style={{ color: 'var(--color-success)' }}>
-                Todas as contas e faturas do horizonte têm data definida.
+              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                {modoAssistente
+                  ? 'Colocar o dia de vencimento nas contas e cartões evita sustos de faltar saldo no dia de pagar.'
+                  : 'Enquanto faltarem vencimentos, o total do mês pode fechar no azul e faltar saldo no dia do pagamento.'}
               </p>
-            ) : (
-              <ul className="space-y-2.5">
-                {hojeCalc.eventosSemData.map((ev) => (
-                  <li
-                    key={ev.id}
-                    className="surface-subtle p-3 flex items-center justify-between gap-2 text-sm"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold truncate">{ev.titulo}</p>
-                      <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                        <MoneyText value={ev.valorCentavos} /> • Data a informar
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (ev.cartaoId) {
-                            setRota('cartoes');
-                          } else if (ev.movimentoId) {
-                            const mov = estado.movimentos.find((m) => m.id === ev.movimentoId);
-                            if (mov) abrirEditarMovimento(mov);
-                          }
-                        }}
-                        className="btn-base btn-sm btn-secondary shrink-0"
-                      >
-                        {ev.cartaoId ? 'Informar data' : 'Editar'}
-                      </button>
-                      {ev.movimentoId && (
-                        <button
-                          type="button"
-                          aria-label={`Excluir ${ev.titulo}`}
-                          onClick={() => {
-                            const mov = estado.movimentos.find((m) => m.id === ev.movimentoId);
-                            if (mov) setMovExcluir(mov);
-                          }}
-                          className="btn-base btn-sm btn-ghost shrink-0"
-                          style={{ color: 'var(--color-danger)' }}
-                          title="Excluir esta conta"
+
+              {(visualizandoMesAtual ? hojeCalc.eventosSemData.length === 0 : faturasSemDataNoMes.length === 0) ? (
+                <p className="text-sm" style={{ color: 'var(--color-success)' }}>
+                  Todas as faturas e contas com lançamento deste mês têm data definida.
+                </p>
+              ) : (
+                <ul className="space-y-2.5">
+                  {visualizandoMesAtual
+                    ? hojeCalc.eventosSemData.map((ev) => (
+                        <li
+                          key={ev.id}
+                          className="surface-subtle p-3 flex items-center justify-between gap-2 text-sm"
                         >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      )}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                          <div className="min-w-0">
+                            <p className="font-semibold truncate">{ev.titulo}</p>
+                            <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                              <MoneyText value={ev.valorCentavos} /> • Data a informar
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (ev.cartaoId) {
+                                  setRota('cartoes');
+                                } else if (ev.movimentoId) {
+                                  const mov = estado.movimentos.find((m) => m.id === ev.movimentoId);
+                                  if (mov) abrirEditarMovimento(mov);
+                                }
+                              }}
+                              className="btn-base btn-sm btn-secondary shrink-0"
+                            >
+                              {ev.cartaoId ? 'Informar data' : 'Editar'}
+                            </button>
+                            {ev.movimentoId && (
+                              <button
+                                type="button"
+                                aria-label={`Excluir ${ev.titulo}`}
+                                onClick={() => {
+                                  const mov = estado.movimentos.find((m) => m.id === ev.movimentoId);
+                                  if (mov) setMovExcluir(mov);
+                                }}
+                                className="btn-base btn-sm btn-ghost shrink-0"
+                                style={{ color: 'var(--color-danger)' }}
+                                title="Excluir esta conta"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
+                          </div>
+                        </li>
+                      ))
+                    : faturasSemDataNoMes.map((f) => (
+                        <li
+                          key={f.id}
+                          className="surface-subtle p-3 flex items-center justify-between gap-2 text-sm"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold truncate">{f.titulo}</p>
+                            <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                              <MoneyText value={f.valorCentavos} /> • Vencimento a informar
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => navegarPara('cartoes')}
+                            className="btn-base btn-sm btn-secondary shrink-0"
+                          >
+                            Informar data
+                          </button>
+                        </li>
+                      ))}
+                </ul>
+              )}
+            </Card>
+
+            {categoriasSemDiaNoMes.length > 0 && (
+              <Card padding="lg" className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display font-bold text-sm sm:text-base">
+                      Gastos mensais de {formatarCompetenciaBR(competenciaSelecionada, true)}
+                    </h3>
+                    <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                      Valores da entrevista fora dos cartões (sem dia fixo).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => navegarPara('plano', 'envelopes')}
+                    className="btn-base btn-sm btn-secondary shrink-0"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Editar
+                  </button>
+                </div>
+                <ul className="space-y-2">
+                  {categoriasSemDiaNoMes.map((cat) => (
+                    <li
+                      key={cat.id}
+                      className="surface-subtle px-3 py-2 flex items-center justify-between gap-2 text-sm"
+                    >
+                      <span className="truncate font-medium">
+                        {cat.nome}
+                        {cat.essencial && (
+                          <span className="ml-1.5 text-[11px]" style={{ color: 'var(--color-text-muted)' }}>
+                            (essencial)
+                          </span>
+                        )}
+                      </span>
+                      <strong className="font-display tabular-nums shrink-0">
+                        <MoneyText value={cat.valorCentavos} />
+                      </strong>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
             )}
-          </Card>
+          </div>
         </div>
       )}
 
@@ -1158,12 +1781,12 @@ export const CalendarioPage: React.FC = () => {
         </form>
       </Modal>
 
-      {/* Modal: Habitual Salary & Help Days */}
+      {/* Modal: Habitual Salary & Help Days + Current Month Already Paid */}
       <Modal
         open={modalDatasRenda}
         onClose={() => setModalDatasRenda(false)}
-        title="Datas habituais de crédito"
-        subtitle="Informar o dia habitual do salário ajuda a calcular o horizonte diário nos próximos meses."
+        title="Datas de salário e ciclo do mês"
+        subtitle="Configure em que dia seu salário costuma cair e qual mês ele vai pagar."
         maxWidth="sm"
       >
         <form
@@ -1176,37 +1799,100 @@ export const CalendarioPage: React.FC = () => {
             const dSal = parseDia(diaSalInput);
             const dAjuda = parseDia(diaAjudaInput);
             await atualizarEstado(
-              (atual) => ({
-                ...atual,
-                folha: atual.folha ? { ...atual.folha, diaHabitualCredito: dSal } : atual.folha,
-                ajudaMensal: atual.ajudaMensal
-                  ? { ...atual.ajudaMensal, diaCredito: dAjuda }
-                  : atual.ajudaMensal,
-              }),
+              (atual) =>
+                atualizarCicloSalarioEPrimeiroMes(atual, {
+                  diaHabitualCredito: atual.folha ? dSal : undefined,
+                  diaAjuda: atual.ajudaMensal ? dAjuda : undefined,
+                  mesAtualJaPago:
+                    mesAtualJaPagoInput !== mesAtualJaPagoAtivo
+                      ? mesAtualJaPagoInput
+                      : undefined,
+                }),
               {
-                toast: { tipo: 'sucesso', titulo: 'Datas habituais atualizadas' },
+                permitirDesfazer: true,
+                toast: {
+                  tipo: 'sucesso',
+                  titulo: 'Datas e ciclo de salário atualizados',
+                },
               },
             );
             setModalDatasRenda(false);
           }}
           className="space-y-4"
         >
-          <div>
-            <label htmlFor="dh-sal" className="block text-sm font-medium mb-1">
-              Dia habitual do salário (1 a 31)
-            </label>
-            <input
-              id="dh-sal"
-              type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
-              enterKeyHint="done"
-              value={diaSalInput}
-              onChange={(e) => setDiaSalInput(e.target.value.replace(/\D/g, '').slice(0, 2))}
-              placeholder="Ex.: 29 ou 5"
-              className="input-field tabular-nums"
-            />
-          </div>
+          {estado.folha && (
+            <div>
+              <label htmlFor="dh-sal" className="block text-sm font-medium mb-1">
+                Dia habitual do salário (1 a 31)
+              </label>
+              <input
+                id="dh-sal"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                enterKeyHint="done"
+                value={diaSalInput}
+                onChange={(e) => setDiaSalInput(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                placeholder="Ex.: 30 ou 5"
+                className="input-field tabular-nums"
+              />
+            </div>
+          )}
+
+          {estado.folha && (
+            <div className="space-y-2">
+              <span className="block text-sm font-medium">
+                Qual mês o seu próximo salário vai pagar?
+              </span>
+              <div className="grid grid-cols-1 gap-2">
+                <button
+                  type="button"
+                  aria-pressed={!mesAtualJaPagoInput}
+                  onClick={() => setMesAtualJaPagoInput(false)}
+                  className="text-left p-3 rounded-xl border transition-colors"
+                  style={{
+                    backgroundColor: !mesAtualJaPagoInput
+                      ? 'var(--color-primary-soft)'
+                      : 'var(--color-surface-subtle)',
+                    borderColor: !mesAtualJaPagoInput
+                      ? 'var(--color-primary)'
+                      : 'var(--color-border)',
+                  }}
+                >
+                  <strong className="block text-sm">
+                    Ainda tenho contas de {formatarCompetenciaBR(compHoje, true)}
+                  </strong>
+                  <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                    Os gastos mensais de {formatarCompetenciaBR(compHoje, true)} ainda são descontados do saldo atual.
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={mesAtualJaPagoInput}
+                  onClick={() => setMesAtualJaPagoInput(true)}
+                  className="text-left p-3 rounded-xl border transition-colors"
+                  style={{
+                    backgroundColor: mesAtualJaPagoInput
+                      ? 'var(--color-primary-soft)'
+                      : 'var(--color-surface-subtle)',
+                    borderColor: mesAtualJaPagoInput
+                      ? 'var(--color-primary)'
+                      : 'var(--color-border)',
+                  }}
+                >
+                  <strong className="block text-sm">
+                    {formatarCompetenciaBR(compHoje, true)} já está pago — próximo salário paga{' '}
+                    {formatarCompetenciaBR(compProximoMes, true)}
+                  </strong>
+                  <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                    Seu saldo atual fica livre e os gastos mensais passam a valer a partir de{' '}
+                    {formatarCompetenciaBR(compProximoMes, true)}.
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+
           {estado.ajudaMensal && (
             <div>
               <label htmlFor="dh-ajuda" className="block text-sm font-medium mb-1">

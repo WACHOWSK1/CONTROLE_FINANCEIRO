@@ -106,6 +106,31 @@ export interface ResumoVirada {
 }
 
 /**
+ * Resolves the expected salary credit date for a given financed competence (`comp`).
+ * If the payroll cycle is configured with end-of-month rollover (i.e. `dataPrimeiroCreditoPrevisto`
+ * falls in a calendar month strictly prior to `primeiroMesFinanciado`, such as Dec 30 paying Jan),
+ * subsequent competences resolve `diaHabitualCredito` in the preceding calendar month (`comp - 1`).
+ */
+export function calcularDataCreditoSalarioCompetencia(
+  folha: NonNullable<EstadoApp['folha']>,
+  comp: Competencia,
+): DataCivil | null {
+  if (comp === folha.primeiroMesFinanciado && folha.dataPrimeiroCreditoPrevisto) {
+    return folha.dataPrimeiroCreditoPrevisto;
+  }
+  if (folha.diaHabitualCredito === null) return null;
+  const salarioCaiNoMesAnterior = Boolean(
+    folha.dataPrimeiroCreditoPrevisto &&
+      compararCompetencias(
+        extrairCompetencia(folha.dataPrimeiroCreditoPrevisto),
+        folha.primeiroMesFinanciado,
+      ) < 0,
+  );
+  const compCredito = salarioCaiNoMesAnterior ? adicionarMeses(comp, -1) : comp;
+  return resolverDiaNoMes(compCredito, folha.diaHabitualCredito);
+}
+
+/**
  * Rollover Rule ("Regra de virada", Acceptance Test 2):
  * A salary paid in late December finances January. In the bank statement it appears in December,
  * but in planning it belongs to January. Transition cash excludes the salary earmarked for January
@@ -672,14 +697,35 @@ export function calcularQuantoCabeGastarHoje(
 
   let proximaEntradaSalarialData: DataCivil | null = salariosFuturos[0]?.dataOcorrencia ?? null;
 
-  // If no scheduled salary movement found, try habitual credit day in next month
-  if (!proximaEntradaSalarialData && estado.folha?.diaHabitualCredito !== null && estado.folha?.diaHabitualCredito !== undefined) {
+  // If no scheduled salary movement found, walk upcoming unconfirmed salary competences using
+  // calcularDataCreditoSalarioCompetencia (respecting early-confirmed salaries & end-of-month rollover)
+  if (!proximaEntradaSalarialData && estado.folha) {
+    const chavesSalarioConfirmadas = new Set(
+      estado.movimentos
+        .filter(
+          (m) =>
+            m.estado === 'confirmado' &&
+            m.tipo === 'entrada' &&
+            Boolean(m.chaveOcorrencia?.startsWith('salario:')),
+        )
+        .map((m) => m.chaveOcorrencia!),
+    );
     const compAtual = extrairCompetencia(dataHoje);
-    const candidatoAtual = resolverDiaNoMes(compAtual, estado.folha.diaHabitualCredito);
-    proximaEntradaSalarialData =
-      compararDatas(candidatoAtual, dataHoje) > 0
-        ? candidatoAtual
-        : resolverDiaNoMes(adicionarMeses(compAtual, 1), estado.folha.diaHabitualCredito);
+    const compInicioBusca =
+      compararCompetencias(compAtual, estado.folha.primeiroMesFinanciado) > 0
+        ? compAtual
+        : estado.folha.primeiroMesFinanciado;
+    let cursor = compInicioBusca;
+    for (let i = 0; i < 6; i++) {
+      if (!chavesSalarioConfirmadas.has(`salario:${cursor}`)) {
+        const dtSal = calcularDataCreditoSalarioCompetencia(estado.folha, cursor);
+        if (dtSal && compararDatas(dtSal, dataHoje) > 0) {
+          proximaEntradaSalarialData = dtSal;
+          break;
+        }
+      }
+      cursor = adicionarMeses(cursor, 1);
+    }
   }
 
   if (estado.folha !== null && !proximaEntradaSalarialData) {

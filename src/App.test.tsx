@@ -760,4 +760,122 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
       ).toBe(true);
     });
   });
+
+  it('renderiza Modal via portal no document.body, permite adicionar parcelas em Cartões, navegar de mês em Minhas Contas e acessar Editar gastos mensais', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
+    await screen.findByRole('button', { name: /Sair da demonstração/i });
+
+    // 1. Navigate to Cartões and verify Modal renders directly inside document.body (portal — never clipped by <main>!)
+    fireEvent.click(screen.getAllByRole('button', { name: /Cartões/i })[0]);
+    const btnConferir = await screen.findByRole('button', { name: /Atualizar total bancário/i });
+    fireEvent.click(btnConferir);
+    const dialogConferir = await screen.findByRole('dialog');
+    expect(dialogConferir.parentElement?.parentElement).toBe(document.body);
+
+    // 2. Add an installment purchase inline inside "Conferir e organizar fatura"
+    const btnNovaParcInline = within(dialogConferir).getByRole('button', {
+      name: /Nova parcela \/ compra/i,
+    });
+    fireEvent.click(btnNovaParcInline);
+    const inputDescInline = within(dialogConferir).getByLabelText(/Descrição da compra/i);
+    fireEvent.change(inputDescInline, {
+      target: { value: 'Liquidificador' },
+    });
+    // Pressing Enter inside the inline subform MUST NOT submit/close the outer modal (Auditoria #6)!
+    fireEvent.keyDown(inputDescInline, { key: 'Enter', code: 'Enter' });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    fireEvent.change(within(dialogConferir).getByLabelText(/Valor de cada parcela/i), {
+      target: { value: '75,00' },
+    });
+    fireEvent.change(within(dialogConferir).getByLabelText(/Quantidade de parcelas/i), {
+      target: { value: '3' },
+    });
+    fireEvent.click(within(dialogConferir).getByRole('button', { name: /Salvar parcela/i }));
+    expect(await within(dialogConferir).findByText(/Liquidificador \(1\/3\)/i)).toBeTruthy();
+    fireEvent.click(within(dialogConferir).getByRole('button', { name: /Cancelar/i }));
+
+    // 3. Add another installment purchase directly via "+ Nova parcela / compra" button on CartoesPage
+    const btnNovaParcMain = await screen.findByRole('button', { name: /Nova parcela \/ compra/i });
+    fireEvent.click(btnNovaParcMain);
+    const dialogNovaParc = await screen.findByRole('dialog');
+    fireEvent.change(within(dialogNovaParc).getByLabelText(/O que foi comprado\?/i), {
+      target: { value: 'Cadeira Escritório' },
+    });
+    fireEvent.change(within(dialogNovaParc).getByLabelText(/Valor da parcela/i), {
+      target: { value: '120,00' },
+    });
+    fireEvent.change(within(dialogNovaParc).getByLabelText(/Quantidade de parcelas/i), {
+      target: { value: '4' },
+    });
+    fireEvent.click(within(dialogNovaParc).getByRole('button', { name: /Salvar no cartão/i }));
+    expect(await screen.findByText(/Cadeira Escritório \(1\/4\)/i)).toBeTruthy();
+
+    // 4. Navigate to Minhas Contas, advance month selector (< >) and verify agenda updates dynamically
+    fireEvent.click(screen.getAllByRole('button', { name: /Minhas Contas/i })[0]);
+    expect(await screen.findByText(/Dinheiro nas contas hoje/i)).toBeTruthy();
+    const btnProximoMes = screen.getAllByRole('button', { name: /Próximo mês/i })[0];
+    fireEvent.click(btnProximoMes);
+    // Advancing month shows card invoices and planned entries for the next month!
+    expect(await screen.findAllByText(/Fatura Cartão 1/i)).toBeTruthy();
+
+    // 5. Shortcut "Editar gastos mensais" on Minhas Contas lands on Plano -> Limites por gasto (envelopes)
+    const btnEditarGastos = screen.getAllByRole('button', { name: /Editar gastos mensais/i })[0];
+    fireEvent.click(btnEditarGastos);
+    expect(await screen.findByText(/Nova categoria/i)).toBeTruthy();
+
+    // 6. Shortcut "Editar gastos mensais" in Ajustes also lands on Plano -> Limites por gasto
+    fireEvent.click(screen.getAllByRole('button', { name: /Ajustes/i })[0]);
+    const btnEditarAjustes = await screen.findByRole('button', { name: /Editar gastos mensais/i });
+    fireEvent.click(btnEditarAjustes);
+    expect(await screen.findByText(/Nova categoria/i)).toBeTruthy();
+  });
+
+  it('oferece opção de mês atual já pago na entrevista completa e botão de ajuste em 1 clique em Minhas Contas', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Fazer entrevista completa/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /Começar entrevista/i }));
+
+    // Step 2: Balance R$ 900,00
+    fireEvent.change(await screen.findByLabelText(/Qual o saldo disponível hoje nesta conta/i), {
+      target: { value: '900,00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 3: Income R$ 5.000,00, Dia 30
+    fireEvent.change(await screen.findByLabelText(/Quanto cai líquido na conta por mês/i), {
+      target: { value: '5.000,00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Dia 30$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 4: Leave "Ainda tenho contas..." selected with R$ 2.500,00 in quick expenses -> triggers 1-click fix banner later!
+    fireEvent.click(await screen.findByRole('button', { name: /Só valor total/i }));
+    fireEvent.change(screen.getByLabelText(/Estimativa total mensal fora dos cartões/i), {
+      target: { value: '2.500,00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 5..9: finish quickly without cards
+    for (let i = 0; i < 5; i++) {
+      await screen.findByRole('button', { name: /Continuar/i });
+      fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+    }
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir meu painel agora/i }));
+    await screen.findByText(/O que fazer agora/i);
+
+    // Go to Minhas Contas -> 1-click fix button appears and fixes projected balance cleanly!
+    fireEvent.click(screen.getAllByRole('button', { name: /Minhas Contas/i })[0]);
+    const btnJaPaguei = await screen.findByRole('button', {
+      name: /Já paguei .* \(próximo salário paga/i,
+    });
+    fireEvent.click(btnJaPaguei);
+
+    await waitFor(async () => {
+      const salvo = await carregarEstado(false);
+      expect(salvo?.folha?.primeiroMesFinanciado).not.toBe(
+        salvo?.dataReferenciaHoje.slice(0, 7),
+      );
+    });
+  });
 });

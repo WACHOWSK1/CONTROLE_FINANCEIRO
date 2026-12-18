@@ -6,7 +6,7 @@ import type {
   EstadoApp,
 } from './types';
 import { calcularFaturaMes } from './cards';
-import { calcularSaldosContas } from './cashflow';
+import { calcularDataCreditoSalarioCompetencia, calcularSaldosContas } from './cashflow';
 import {
   adicionarDias,
   adicionarMeses,
@@ -194,9 +194,9 @@ export function calcularFluxo13Semanas(
     }
   }
 
-  // 3) Recurring monthly flows across competences touching the 13-week window
+  // 3) Recurring monthly flows across competences touching the 13-week window (+1 extra month for end-of-month rollover salaries)
   const compInicio = extrairCompetencia(dataHoje);
-  const competencias = listarCompetencias(compInicio, 5);
+  const competencias = listarCompetencias(compInicio, 6);
   const usarMetasCorte = estado.planejamento.metasDeCorteAtivas;
 
   for (const comp of competencias) {
@@ -215,8 +215,8 @@ export function calcularFluxo13Semanas(
             ? Math.min(estado.folha.liquidoCreditadoCentavos, rendaMesFracoValida)
             : estado.folha.liquidoCreditadoCentavos;
 
-        if (estado.folha.diaHabitualCredito !== null) {
-          const dtSal = resolverDiaNoMes(comp, estado.folha.diaHabitualCredito);
+        const dtSal = calcularDataCreditoSalarioCompetencia(estado.folha, comp);
+        if (dtSal !== null) {
           if (compararDatas(dtSal, dataHoje) >= 0) {
             registrarEvento(dtSal, 'entrada', valorBase);
           }

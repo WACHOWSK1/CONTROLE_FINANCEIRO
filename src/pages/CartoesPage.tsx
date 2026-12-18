@@ -127,6 +127,23 @@ export const CartoesPage: React.FC = () => {
   const [novaAssinInlineNome, setNovaAssinInlineNome] = useState('');
   const [novaAssinInlineValStr, setNovaAssinInlineValStr] = useState('');
 
+  // Inline installment purchase form inside "Conferir e organizar fatura"
+  const [novaParcInlineAberto, setNovaParcInlineAberto] = useState(false);
+  const [novaParcInlineDesc, setNovaParcInlineDesc] = useState('');
+  const [novaParcInlineModoValor, setNovaParcInlineModoValor] = useState<'parcela' | 'total'>('parcela');
+  const [novaParcInlineValStr, setNovaParcInlineValStr] = useState('');
+  const [novaParcInlineQtd, setNovaParcInlineQtd] = useState<number>(2);
+  const [novaParcInlineJaNoBanco, setNovaParcInlineJaNoBanco] = useState(false);
+
+  // Dedicated modal to add an installment / card purchase directly from CartõesPage
+  const [modalNovaParcela, setModalNovaParcela] = useState(false);
+  const [novaParcDesc, setNovaParcDesc] = useState('');
+  const [novaParcModoValor, setNovaParcModoValor] = useState<'parcela' | 'total'>('parcela');
+  const [novaParcValStr, setNovaParcValStr] = useState('');
+  const [novaParcQtd, setNovaParcQtd] = useState<number>(2);
+  const [novaParcMes, setNovaParcMes] = useState(competenciaSelecionada);
+  const [novaParcJaNoBanco, setNovaParcJaNoBanco] = useState(false);
+
   // Confirm delete card / item states
   const [confirmarExcluirCartao, setConfirmarExcluirCartao] = useState(false);
   const [itemParcelaEditar, setItemParcelaEditar] = useState<{
@@ -360,7 +377,18 @@ export const CartoesPage: React.FC = () => {
     setBuscaConciliar('');
     setItemEditInlineChave(null);
     setNovaAssinInlineAberto(false);
+    setNovaParcInlineAberto(false);
     setModalConferirBanco(true);
+  };
+
+  const abrirModalNovaParcela = () => {
+    setNovaParcDesc('');
+    setNovaParcModoValor('parcela');
+    setNovaParcValStr('');
+    setNovaParcQtd(2);
+    setNovaParcMes(competenciaSelecionada);
+    setNovaParcJaNoBanco(false);
+    setModalNovaParcela(true);
   };
 
   const abrirEditarRecorrencia = (rec: RecorrenciaCartao) => {
@@ -1026,13 +1054,23 @@ export const CartoesPage: React.FC = () => {
 
         {/* Bucket B: Parcelas a lançar & Fila de revisão */}
         <Card padding="lg" className="space-y-4">
-          <div>
-            <h3 className="font-display font-bold text-base">
-              Parcelas e fila de conferência
-            </h3>
-            <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-              Compras parceladas confirmadas, compras à vista/estornos e parcelamentos antigos aguardando âncora.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="font-display font-bold text-base">
+                Parcelas e fila de conferência
+              </h3>
+              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                Compras parceladas confirmadas, compras à vista/estornos e parcelamentos antigos aguardando âncora.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={abrirModalNovaParcela}
+              className="btn-base btn-sm btn-secondary shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Nova parcela / compra
+            </button>
           </div>
 
           {/* Anchored installments & new purchases (with Edit & Delete!) */}
@@ -1697,6 +1735,24 @@ export const CartoesPage: React.FC = () => {
         title={`Conferir e organizar fatura — ${cartaoAtivo.nome}`}
         subtitle="Informe o valor que aparece hoje no app do banco e toque nos itens que JÁ caíram lá. Você também pode editar, adicionar ou apagar qualquer item aqui."
         maxWidth="lg"
+        footer={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setModalConferirBanco(false)}
+              className="btn-base btn-secondary"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              form="form-conferir-fatura"
+              className="btn-base btn-primary"
+            >
+              Salvar fatura organizada
+            </button>
+          </div>
+        }
       >
         {(() => {
           const totalBanco = Math.max(0, novoTotalBancoCentavos ?? 0);
@@ -1725,6 +1781,7 @@ export const CartoesPage: React.FC = () => {
 
           return (
             <form
+              id="form-conferir-fatura"
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (novoTotalBancoCentavos === null || novoTotalBancoCentavos < 0) return;
@@ -1904,6 +1961,9 @@ export const CartoesPage: React.FC = () => {
 
                 {novaAssinInlineAberto && (
                   <div
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) e.preventDefault();
+                    }}
                     className="p-3 rounded-xl border grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
                     style={{
                       backgroundColor: 'var(--color-surface-subtle)',
@@ -2079,6 +2139,9 @@ export const CartoesPage: React.FC = () => {
 
                           {editandoEste && recObj && (
                             <div
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) e.preventDefault();
+                              }}
                               className="pt-2 border-t grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
                               style={{ borderColor: 'var(--color-border)' }}
                             >
@@ -2141,39 +2204,199 @@ export const CartoesPage: React.FC = () => {
                 )}
               </div>
 
-              {/* STEP 2B: Parcelas e Compras do Mês */}
-              {parcItens.length > 0 && (
-                <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-bold">
-                        3. Parcelas e compras deste mês ({parcItens.length})
-                      </p>
-                      <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                        Marque as parcelas que já aparecem lançadas no app do banco.
-                      </p>
-                    </div>
+              {/* STEP 2B: Parcelas e Compras do Mês (always shown so user can add installments right here!) */}
+              <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--color-border)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold">
+                      3. Parcelas e compras deste mês ({parcItens.length})
+                    </p>
+                    <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                      Adicione compras parceladas neste cartão ou marque as que já caíram no banco.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {parcItens.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const obsChaves = parcItens
+                            .filter((i) => i.origem === 'parcelamento_observado')
+                            .map((i) => i.chave);
+                          const compIds = parcItens
+                            .filter((i) => i.origem !== 'parcelamento_observado')
+                            .map((i) => i.entidadeId);
+                          const todas =
+                            chavesParcIncluidas.length === obsChaves.length &&
+                            idsComprasIncluidas.length === compIds.length;
+                          setChavesParcIncluidas(todas ? [] : obsChaves);
+                          setIdsComprasIncluidas(todas ? [] : compIds);
+                        }}
+                        className="btn-base btn-sm btn-ghost text-xs"
+                      >
+                        Alternar todas
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {
-                        const obsChaves = parcItens
-                          .filter((i) => i.origem === 'parcelamento_observado')
-                          .map((i) => i.chave);
-                        const compIds = parcItens
-                          .filter((i) => i.origem !== 'parcelamento_observado')
-                          .map((i) => i.entidadeId);
-                        const todas =
-                          chavesParcIncluidas.length === obsChaves.length &&
-                          idsComprasIncluidas.length === compIds.length;
-                        setChavesParcIncluidas(todas ? [] : obsChaves);
-                        setIdsComprasIncluidas(todas ? [] : compIds);
+                        setNovaParcInlineDesc('');
+                        setNovaParcInlineModoValor('parcela');
+                        setNovaParcInlineValStr('');
+                        setNovaParcInlineQtd(2);
+                        setNovaParcInlineJaNoBanco(false);
+                        setNovaParcInlineAberto((v) => !v);
                       }}
-                      className="btn-base btn-sm btn-ghost text-xs"
+                      className="btn-base btn-sm btn-secondary text-xs"
                     >
-                      Alternar todas
+                      <Plus className="w-3.5 h-3.5" />
+                      Nova parcela / compra
                     </button>
                   </div>
+                </div>
 
+                {novaParcInlineAberto && (
+                  <div
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) e.preventDefault();
+                    }}
+                    className="p-3 rounded-xl border space-y-3"
+                    style={{
+                      backgroundColor: 'var(--color-surface-subtle)',
+                      borderColor: 'var(--color-primary-subtle)',
+                    }}
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                      <div className="sm:col-span-5">
+                        <label htmlFor="in-parc-desc" className="block text-[11px] font-semibold mb-1">
+                          Descrição da compra
+                        </label>
+                        <input
+                          id="in-parc-desc"
+                          type="text"
+                          value={novaParcInlineDesc}
+                          onChange={(e) => setNovaParcInlineDesc(e.target.value)}
+                          placeholder="Ex.: Celular, Mercado Livre, Tênis"
+                          className="input-field min-h-[42px] text-sm"
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <MoneyInput
+                          label={
+                            novaParcInlineModoValor === 'parcela'
+                              ? 'Valor de cada parcela'
+                              : 'Valor total da compra'
+                          }
+                          value={novaParcInlineValStr}
+                          onChange={(raw) => setNovaParcInlineValStr(raw)}
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label htmlFor="in-parc-qtd" className="block text-[11px] font-semibold mb-1">
+                          Parcelas (1–36)
+                        </label>
+                        <IntegerInput
+                          id="in-parc-qtd"
+                          ariaLabel="Quantidade de parcelas"
+                          min={1}
+                          max={36}
+                          value={novaParcInlineQtd}
+                          onChange={(v) => setNovaParcInlineQtd(Math.max(1, Math.min(36, v ?? 1)))}
+                          inputClassName="min-h-[42px] text-sm"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setNovaParcInlineModoValor('parcela')}
+                          className={`btn-base btn-sm text-xs ${
+                            novaParcInlineModoValor === 'parcela' ? 'btn-primary' : 'btn-ghost'
+                          }`}
+                        >
+                          Valor da parcela
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNovaParcInlineModoValor('total')}
+                          className={`btn-base btn-sm text-xs ${
+                            novaParcInlineModoValor === 'total' ? 'btn-primary' : 'btn-ghost'
+                          }`}
+                        >
+                          Valor total
+                        </button>
+                        <label className="inline-flex items-center gap-2 text-xs cursor-pointer pl-1">
+                          <input
+                            type="checkbox"
+                            checked={novaParcInlineJaNoBanco}
+                            onChange={(e) => setNovaParcInlineJaNoBanco(e.target.checked)}
+                            className="w-4 h-4 accent-[var(--color-primary)]"
+                          />
+                          <span>A parcela de {formatarCompetenciaBR(competenciaSelecionada, true)} já caiu no banco</span>
+                        </label>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const valDigitado = parseBRLParaCentavos(novaParcInlineValStr);
+                          const qtd = Math.max(1, Math.min(36, novaParcInlineQtd || 1));
+                          if (!novaParcInlineDesc.trim() || !valDigitado || valDigitado <= 0) return;
+                          const totalCentavos =
+                            novaParcInlineModoValor === 'parcela'
+                              ? valDigitado * qtd
+                              : valDigitado;
+                          let compraCriadaId = '';
+                          await atualizarEstado(
+                            (atual) => {
+                              const res = registrarCompraCartao(atual, {
+                                cartaoId: cartaoAtivo.id,
+                                descricao: novaParcInlineDesc.trim(),
+                                categoriaId: null,
+                                dataCompra: atual.dataReferenciaHoje,
+                                valorTotalCentavos: totalCentavos,
+                                quantidadeParcelas: qtd,
+                                primeiroMesVencimento: competenciaSelecionada,
+                                incluidaNaReferencia: novaParcInlineJaNoBanco,
+                              });
+                              compraCriadaId = res.compraId;
+                              return res.estado;
+                            },
+                            {
+                              permitirDesfazer: true,
+                              toast: {
+                                tipo: 'sucesso',
+                                titulo:
+                                  qtd > 1
+                                    ? `Compra parcelada (${qtd}x) adicionada`
+                                    : 'Compra adicionada à fatura',
+                              },
+                            },
+                          );
+                          if (compraCriadaId && novaParcInlineJaNoBanco) {
+                            setIdsComprasIncluidas((prev) =>
+                              prev.includes(compraCriadaId) ? prev : [...prev, compraCriadaId],
+                            );
+                          }
+                          setNovaParcInlineAberto(false);
+                        }}
+                        className="btn-base btn-sm btn-primary"
+                      >
+                        Salvar parcela
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {parcFiltradas.length === 0 ? (
+                  <p className="text-xs py-2" style={{ color: 'var(--color-text-muted)' }}>
+                    {parcItens.length === 0
+                      ? 'Nenhuma compra parcelada cadastrada nesta fatura ainda. Use "Nova parcela / compra" acima para lançar.'
+                      : 'Nenhuma parcela encontrada neste filtro.'}
+                  </p>
+                ) : (
                   <div className="space-y-2">
                     {parcFiltradas.map((i) => {
                       const ehObs = i.origem === 'parcelamento_observado';
@@ -2274,7 +2497,16 @@ export const CartoesPage: React.FC = () => {
                               <button
                                 type="button"
                                 aria-label={`Excluir ${i.titulo}`}
-                                onClick={() =>
+                                onClick={() => {
+                                  if (ehObs) {
+                                    setChavesParcIncluidas((prev) =>
+                                      prev.filter((c) => c !== i.chave),
+                                    );
+                                  } else {
+                                    setIdsComprasIncluidas((prev) =>
+                                      prev.filter((id) => id !== i.entidadeId),
+                                    );
+                                  }
                                   void atualizarEstado(
                                     (atual) =>
                                       ehObs
@@ -2288,8 +2520,8 @@ export const CartoesPage: React.FC = () => {
                                       permitirDesfazer: true,
                                       toast: { tipo: 'info', titulo: `"${i.titulo}" excluído` },
                                     },
-                                  )
-                                }
+                                  );
+                                }}
                                 className="btn-base btn-sm btn-ghost"
                                 style={{ color: 'var(--color-danger)' }}
                                 title="Excluir parcela/compra"
@@ -2301,6 +2533,9 @@ export const CartoesPage: React.FC = () => {
 
                           {editandoEste && (
                             <div
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) e.preventDefault();
+                              }}
                               className="pt-2 border-t grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
                               style={{ borderColor: 'var(--color-border)' }}
                             >
@@ -2357,27 +2592,220 @@ export const CartoesPage: React.FC = () => {
                       );
                     })}
                   </div>
+                )}
+              </div>
+            </form>
+          );
+        })()}
+      </Modal>
+
+      {/* Modal: Add Installment / Purchase Directly to Credit Card */}
+      <Modal
+        open={modalNovaParcela}
+        onClose={() => setModalNovaParcela(false)}
+        title={`Nova compra ou parcelamento — ${cartaoAtivo.nome}`}
+        subtitle="Informe o valor da parcela (ou o total) e quantas vezes foi parcelado. As parcelas entram automaticamente nas faturas dos meses seguintes."
+        maxWidth="md"
+        footer={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setModalNovaParcela(false)}
+              className="btn-base btn-secondary"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              form="form-nova-parcela-cartao"
+              className="btn-base btn-primary"
+            >
+              Salvar no cartão
+            </button>
+          </div>
+        }
+      >
+        {(() => {
+          const valNum = parseBRLParaCentavos(novaParcValStr) ?? 0;
+          const qtdSegura = Math.max(1, Math.min(36, novaParcQtd || 1));
+          const totalCalculado =
+            valNum > 0
+              ? novaParcModoValor === 'parcela'
+                ? valNum * qtdSegura
+                : valNum
+              : 0;
+          const parcelaCalculada =
+            totalCalculado > 0 ? Math.round(totalCalculado / qtdSegura) : 0;
+          const opcoesMeses = listarCompetencias(
+            adicionarMeses(competenciaSelecionada, -1),
+            12,
+          );
+
+          return (
+            <form
+              id="form-nova-parcela-cartao"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!novaParcDesc.trim() || totalCalculado <= 0) return;
+                await atualizarEstado(
+                  (atual) =>
+                    registrarCompraCartao(atual, {
+                      cartaoId: cartaoAtivo.id,
+                      descricao: novaParcDesc.trim(),
+                      categoriaId: null,
+                      dataCompra: atual.dataReferenciaHoje,
+                      valorTotalCentavos: totalCalculado,
+                      quantidadeParcelas: qtdSegura,
+                      primeiroMesVencimento: novaParcMes,
+                      incluidaNaReferencia: novaParcJaNoBanco,
+                    }).estado,
+                  {
+                    permitirDesfazer: true,
+                    toast: {
+                      tipo: 'sucesso',
+                      titulo:
+                        qtdSegura > 1
+                          ? `"${novaParcDesc.trim()}" cadastrada em ${qtdSegura}x`
+                          : `"${novaParcDesc.trim()}" cadastrada no cartão`,
+                      descricao: `A partir da fatura de ${formatarCompetenciaBR(novaParcMes, true)}.`,
+                    },
+                  },
+                );
+                setModalNovaParcela(false);
+              }}
+              className="space-y-4"
+            >
+              <div>
+                <label htmlFor="np-desc" className="block text-sm font-medium mb-1">
+                  O que foi comprado?
+                </label>
+                <input
+                  id="np-desc"
+                  type="text"
+                  value={novaParcDesc}
+                  onChange={(e) => setNovaParcDesc(e.target.value)}
+                  placeholder="Ex.: Geladeira, Tênis, Mercado Livre"
+                  className="input-field"
+                  required
+                  autoFocus
+                />
+              </div>
+
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold" style={{ color: 'var(--color-text-secondary)' }}>
+                  Como você prefere informar o valor?
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    aria-pressed={novaParcModoValor === 'parcela'}
+                    onClick={() => setNovaParcModoValor('parcela')}
+                    className={`btn-base btn-sm ${
+                      novaParcModoValor === 'parcela' ? 'btn-primary' : 'btn-secondary'
+                    }`}
+                  >
+                    Valor de cada parcela
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={novaParcModoValor === 'total'}
+                    onClick={() => setNovaParcModoValor('total')}
+                    className={`btn-base btn-sm ${
+                      novaParcModoValor === 'total' ? 'btn-primary' : 'btn-secondary'
+                    }`}
+                  >
+                    Valor total da compra
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <MoneyInput
+                  label={
+                    novaParcModoValor === 'parcela'
+                      ? 'Valor da parcela (R$)'
+                      : 'Valor total (R$)'
+                  }
+                  value={novaParcValStr}
+                  onChange={(raw) => setNovaParcValStr(raw)}
+                  placeholder="Ex.: 150,00"
+                />
+                <div>
+                  <label htmlFor="np-qtd" className="block text-sm font-medium mb-1">
+                    Quantas parcelas? (1 a 36)
+                  </label>
+                  <IntegerInput
+                    id="np-qtd"
+                    ariaLabel="Quantidade de parcelas"
+                    min={1}
+                    max={36}
+                    value={novaParcQtd}
+                    onChange={(v) => setNovaParcQtd(Math.max(1, Math.min(36, v ?? 1)))}
+                  />
+                  <p className="text-[11px] mt-1" style={{ color: 'var(--color-text-muted)' }}>
+                    Se já pagou algumas, informe só quantas parcelas ainda faltam.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="np-mes" className="block text-sm font-medium mb-1">
+                  Fatura da primeira parcela desta lista
+                </label>
+                <select
+                  id="np-mes"
+                  value={novaParcMes}
+                  onChange={(e) => setNovaParcMes(e.target.value)}
+                  className="input-field"
+                >
+                  {opcoesMeses.map((comp) => (
+                    <option key={comp} value={comp}>
+                      {formatarCompetenciaBR(comp)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {totalCalculado > 0 && (
+                <div className="surface-subtle p-3 rounded-xl text-sm">
+                  <p className="font-semibold">
+                    {qtdSegura > 1 ? (
+                      <>
+                        {qtdSegura}x de <MoneyText value={parcelaCalculada} />{' '}
+                        <span className="font-normal" style={{ color: 'var(--color-text-secondary)' }}>
+                          (total <MoneyText value={totalCalculado} />)
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        À vista: <MoneyText value={totalCalculado} />
+                      </>
+                    )}
+                  </p>
+                  <p className="text-xs mt-0.5" style={{ color: 'var(--color-text-secondary)' }}>
+                    {qtdSegura > 1
+                      ? `Entra nas faturas de ${formatarCompetenciaBR(novaParcMes, true)} até ${formatarCompetenciaBR(adicionarMeses(novaParcMes, qtdSegura - 1), true)}.`
+                      : `Entra na fatura de ${formatarCompetenciaBR(novaParcMes, true)}.`}
+                  </p>
                 </div>
               )}
 
-              <div
-                className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t sticky bottom-0 -mx-4 sm:-mx-5 px-4 sm:px-5 pb-1"
-                style={{
-                  borderColor: 'var(--color-border)',
-                  backgroundColor: 'var(--color-surface)',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setModalConferirBanco(false)}
-                  className="btn-base btn-secondary"
-                >
-                  Cancelar
-                </button>
-                <button type="submit" className="btn-base btn-primary">
-                  Salvar fatura organizada
-                </button>
-              </div>
+              <label className="flex items-start gap-2.5 text-sm cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={novaParcJaNoBanco}
+                  onChange={(e) => setNovaParcJaNoBanco(e.target.checked)}
+                  className="mt-1 w-4 h-4 accent-[var(--color-primary)]"
+                />
+                <span>
+                  <strong className="block text-sm">
+                    A parcela de {formatarCompetenciaBR(novaParcMes, true)} já aparece no valor da fatura no app do banco
+                  </strong>
+                  <span className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                    Marque se ela já está somada no valor atual do banco (evita somar duas vezes neste mês; os próximos meses continuam previstos normalmente).
+                  </span>
+                </span>
+              </label>
             </form>
           );
         })()}

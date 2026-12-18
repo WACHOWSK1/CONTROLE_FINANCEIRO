@@ -1169,6 +1169,44 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
               </p>
             </div>
 
+            {/* Question: Are current-month bills already paid? (Shown when user has primary monthly income) */}
+            {rascunho.tipoRenda !== 'nenhuma' && rascunho.salarioLiquidoCentavos > 0 && (
+              <Card padding="md" className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-sm font-bold">
+                    As contas mensais deste mês ({formatarCompetenciaBR(compHojeAtual)}) já estão pagas?
+                  </p>
+                  {rascunho.diaCreditoSalario !== null &&
+                    rascunho.diaCreditoSalario >= 25 &&
+                    diaHojeAtual >= 15 &&
+                    !rascunho.gastosMesAtualJaPagos && (
+                      <Badge variant="info">Salário no fim do mês</Badge>
+                    )}
+                </div>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                  Isso evita que o aplicativo cobre de novo contas que você já pagou neste mês antes do próximo salário cair.
+                </p>
+                <div
+                  role="radiogroup"
+                  aria-label="Situação das contas mensais deste mês"
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+                >
+                  <ChoiceCard
+                    selected={!rascunho.gastosMesAtualJaPagos}
+                    onClick={() => setRascunho((p) => ({ ...p, gastosMesAtualJaPagos: false }))}
+                    title={`Ainda tenho contas de ${formatarCompetenciaBR(compHojeAtual, true)}`}
+                    description="O saldo atual ainda precisa cobrir estes gastos neste mês."
+                  />
+                  <ChoiceCard
+                    selected={rascunho.gastosMesAtualJaPagos}
+                    onClick={() => setRascunho((p) => ({ ...p, gastosMesAtualJaPagos: true }))}
+                    title={`Sim, ${formatarCompetenciaBR(compHojeAtual, true)} já está pago`}
+                    description={`Meu saldo atual fica livre e o próximo salário vai pagar ${formatarCompetenciaBR(compProximoMes, true)}.`}
+                  />
+                </div>
+              </Card>
+            )}
+
             {/* Live running total + Mode Switch */}
             <div className="surface-subtle p-3.5 flex flex-wrap items-center justify-between gap-2">
               <div>

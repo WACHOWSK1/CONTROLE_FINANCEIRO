@@ -21,7 +21,14 @@ import type {
 } from './types';
 import { criarPerfilFinanceiroPadrao } from './actions';
 import { criarEstadoVazio } from './demoData';
-import { adicionarMeses, extrairCompetencia, hojeSaoPaulo } from './date';
+import {
+  adicionarMeses,
+  compararDatas,
+  extrairCompetencia,
+  formatarCompetenciaBR,
+  hojeSaoPaulo,
+  resolverDiaNoMes,
+} from './date';
 
 // ============================================================================
 // Draft Types for Complete Zero-JSON Guided Interview
@@ -113,6 +120,7 @@ export interface RascunhoEntrevistaCompleta {
   dataEntradaExtra: DataCivil | null;
 
   // 3. Monthly Expenses Outside Cards
+  gastosMesAtualJaPagos: boolean;
   modoGastosRapido: boolean;
   totalGastosRapidoCentavos: Centavos;
   categorias: CategoriaRascunho[];
@@ -187,6 +195,7 @@ export function criarRascunhoEntrevistaCompleta(): RascunhoEntrevistaCompleta {
     descricaoEntradaExtra: '13º salário ou entrada extra',
     valorEntradaExtraCentavos: 0,
     dataEntradaExtra: null,
+    gastosMesAtualJaPagos: false,
     modoGastosRapido: false,
     totalGastosRapidoCentavos: 0,
     categorias: [
@@ -522,6 +531,18 @@ export function construirEstadoDaEntrevistaCompleta(
     rascunho.emprestimoParcelaCentavos > 0 &&
     rascunho.consignadoJaDescontadoDoSalario;
 
+  const proximaComp = adicionarMeses(compAtual, 1);
+  const adiarParaProximoMes = rascunho.gastosMesAtualJaPagos && salarioLimpo > 0;
+  const primeiroMesFinanciado = adiarParaProximoMes ? proximaComp : compAtual;
+  let dataPrimeiroCreditoPrevisto: DataCivil | null = null;
+  if (adiarParaProximoMes && rascunho.diaCreditoSalario !== null) {
+    const candidatoMesAtual = resolverDiaNoMes(compAtual, rascunho.diaCreditoSalario);
+    dataPrimeiroCreditoPrevisto =
+      compararDatas(candidatoMesAtual, hoje) > 0
+        ? candidatoMesAtual
+        : resolverDiaNoMes(proximaComp, rascunho.diaCreditoSalario);
+  }
+
   const folha =
     salarioLimpo > 0
       ? {
@@ -531,8 +552,8 @@ export function construirEstadoDaEntrevistaCompleta(
             ? salarioLimpo + Math.max(0, rascunho.emprestimoParcelaCentavos)
             : salarioLimpo,
           consignadoJaRetido: temConsignadoRetido,
-          primeiroMesFinanciado: compAtual,
-          dataPrimeiroCreditoPrevisto: null,
+          primeiroMesFinanciado,
+          dataPrimeiroCreditoPrevisto,
           diaHabitualCredito: rascunho.diaCreditoSalario,
         }
       : null;
@@ -541,13 +562,40 @@ export function construirEstadoDaEntrevistaCompleta(
     rascunho.temAjudaMensal && rascunho.valorAjudaMensalCentavos > 0
       ? {
           valorCentavos: Math.max(0, rascunho.valorAjudaMensalCentavos),
-          aPartirDe: compAtual,
+          aPartirDe: primeiroMesFinanciado,
           diaCredito: rascunho.diaAjudaMensal,
           ativa: true,
         }
       : null;
 
   const movimentos: MovimentoCaixa[] = [];
+  if (
+    folha &&
+    adiarParaProximoMes &&
+    dataPrimeiroCreditoPrevisto &&
+    salarioLimpo > 0
+  ) {
+    movimentos.push({
+      id: `mov-salario-ciclo:${primeiroMesFinanciado}`,
+      chaveOcorrencia: `salario:${primeiroMesFinanciado}`,
+      tipo: 'entrada',
+      descricao: `Salário líquido (${formatarCompetenciaBR(primeiroMesFinanciado, true)})`,
+      contaId: contaPrincipalId,
+      categoriaId: null,
+      meioPagamento: 'folha',
+      estado: 'previsto',
+      origem: 'informado',
+      valorPrevistoCentavos: salarioLimpo,
+      valorRealizadoCentavos: null,
+      desvioCentavos: 0,
+      dataOcorrencia: dataPrimeiroCreditoPrevisto,
+      dataVencimento: dataPrimeiroCreditoPrevisto,
+      dataPagamento: null,
+      mesFinanciado: primeiroMesFinanciado,
+      essencial: true,
+      criadoEm: agora,
+    });
+  }
   if (rascunho.temEntradaExtraPrevista && rascunho.valorEntradaExtraCentavos > 0) {
     movimentos.push({
       id: `mov-extra-inicial-${Date.now().toString(36)}`,
