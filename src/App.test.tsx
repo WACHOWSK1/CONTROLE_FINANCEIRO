@@ -878,4 +878,46 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
       );
     });
   });
+
+  it('exibe "Entender esse valor" na previsão do mês em Início/Próximos Meses e permite marcar/desmarcar gasto mensal como "Já foi pago"', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
+    await screen.findByRole('button', { name: /Sair da demonstração/i });
+
+    // 1. In Hoje (Início), both "Livre para extras hoje" and "Previsão de ..." have "Entender esse valor"
+    const botoesEntender = screen.getAllByRole('button', { name: /Entender esse valor/i });
+    expect(botoesEntender.length).toBeGreaterThanOrEqual(2);
+
+    // Click the second "Entender esse valor" (for the monthly forecast card!)
+    fireEvent.click(botoesEntender[1]);
+    const dialogPrev = await screen.findByRole('dialog');
+    expect(within(dialogPrev).getByText(/De onde vem a previsão de/i)).toBeTruthy();
+    expect(within(dialogPrev).getByText(/1\. Entradas consideradas em/i)).toBeTruthy();
+    expect(within(dialogPrev).getByText(/2\. Faturas de cartão com vencimento em/i)).toBeTruthy();
+    expect(within(dialogPrev).getByText(/3\. Gastos mensais fora dos cartões em/i)).toBeTruthy();
+
+    // Jump straight to "Gerenciar gastos do mês" -> lands on Plano -> Limites de gasto
+    fireEvent.click(within(dialogPrev).getByRole('button', { name: /Gerenciar gastos do mês/i }));
+    expect(await screen.findByText(/Orçamento fora dos cartões/i)).toBeTruthy();
+
+    // 2. Mark a monthly expense as "Já foi pago" without debiting current bank balance
+    const botoesJaPago = await screen.findAllByRole('button', { name: /^Já foi pago$/i });
+    expect(botoesJaPago.length).toBeGreaterThan(0);
+    fireEvent.click(botoesJaPago[0]);
+
+    const dialogJaPago = await screen.findByRole('dialog');
+    fireEvent.click(
+      within(dialogJaPago).getByRole('button', {
+        name: /Já estava pago \(não descontar do saldo de hoje\)/i,
+      }),
+    );
+
+    // Badge "Já pago" and button "Desmarcar pago" appear immediately!
+    expect(await screen.findByText(/^Já pago$/i)).toBeTruthy();
+    const btnDesmarcar = screen.getByRole('button', { name: /Desmarcar pago/i });
+    fireEvent.click(btnDesmarcar);
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: /Desmarcar pago/i })).toBeNull();
+    });
+  });
 });

@@ -47,6 +47,7 @@ import {
 import { atualizarEstadoAlerta } from '../domain/actions';
 import {
   adicionarDias,
+  extrairCompetencia,
   formatarCompetenciaBR,
   formatarDataBR,
 } from '../domain/date';
@@ -64,6 +65,7 @@ import {
   CashflowEvolutionChart,
   ExpenseDistributionDonut,
 } from '../components/charts/FinancialCharts';
+import { MonthForecastBreakdownModal } from '../components/cashflow/MonthForecastBreakdownModal';
 
 export const HojePage: React.FC = () => {
   const {
@@ -81,6 +83,7 @@ export const HojePage: React.FC = () => {
   } = useApp();
 
   const [verContaAberto, setVerContaAberto] = useState(false);
+  const [verPrevisaoMesAberto, setVerPrevisaoMesAberto] = useState(false);
   const [criteriosSaudeAberto, setCriteriosSaudeAberto] = useState(false);
   const [detalhesAvancadosAbertos, setDetalhesAvancadosAbertos] = useState(false);
   const [alertaVerCalculo, setAlertaVerCalculo] = useState<AlertaAvaliado | null>(null);
@@ -352,9 +355,21 @@ export const HojePage: React.FC = () => {
                       <MoneyText value={mesRef?.resultadoMesCentavos ?? 0} showSign colorize />
                     </p>
                   )}
-                  <p className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
-                    Reserva separada: <strong className="tabular-nums">{fmtBRL(saldos.saldoReservaSeparadaCentavos)}</strong>
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    {mesRef && (
+                      <button
+                        type="button"
+                        onClick={() => setVerPrevisaoMesAberto(true)}
+                        className="text-[11px] font-semibold underline"
+                        style={{ color: 'var(--color-primary)' }}
+                      >
+                        Entender esse valor
+                      </button>
+                    )}
+                    <span className="text-[11px]" style={{ color: 'var(--color-text-secondary)' }}>
+                      Reserva: <strong className="tabular-nums">{fmtBRL(saldos.saldoReservaSeparadaCentavos)}</strong>
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -1142,14 +1157,28 @@ export const HojePage: React.FC = () => {
                   </p>
                 </div>
                 <div className="pt-1 flex items-center justify-between text-xs border-t gap-2" style={{ borderColor: 'var(--color-border)' }}>
-                  <span className="truncate" style={{ color: 'var(--color-text-muted)' }}>
-                    {proximoCompromisso ? `Próxima: ${proximoCompromisso.titulo}` : 'Sem vencimento próximo'}
-                  </span>
-                  {proximoCompromisso && (
-                    <strong className="tabular-nums shrink-0">
-                      <MoneyText value={proximoCompromisso.valorCentavos} />
-                    </strong>
+                  {mesRef ? (
+                    <button
+                      type="button"
+                      onClick={() => setVerPrevisaoMesAberto(true)}
+                      className="font-semibold underline"
+                      style={{ color: 'var(--color-primary)' }}
+                    >
+                      Entender esse valor
+                    </button>
+                  ) : (
+                    <span className="truncate" style={{ color: 'var(--color-text-muted)' }}>
+                      Sem previsão
+                    </span>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => setRota('plano')}
+                    className="font-medium shrink-0"
+                    style={{ color: 'var(--color-text-secondary)' }}
+                  >
+                    Ver plano →
+                  </button>
                 </div>
               </Card>
             </div>
@@ -1812,6 +1841,27 @@ export const HojePage: React.FC = () => {
             </div>
           </dl>
 
+          {hojeCalc.orcamentoEssencialRestanteCentavos > 0 && (
+            <AlertBanner
+              severity="info"
+              title="Já pagou algum desses gastos essenciais deste mês?"
+              description="Se algum gasto mensal (como contas da casa, mercado ou transporte) já saiu da sua conta antes de hoje, você pode marcá-lo como 'Já foi pago' para liberar esse valor agora."
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerContaAberto(false);
+                    setCompetenciaSelecionada(extrairCompetencia(estado.dataReferenciaHoje));
+                    navegarPara('plano', 'envelopes');
+                  }}
+                  className="btn-base btn-sm btn-primary"
+                >
+                  Marcar gastos já pagos
+                </button>
+              }
+            />
+          )}
+
           {hojeCalc.pendenciasBloqueantes.length > 0 && (
             <AlertBanner
               severity="atencao"
@@ -1833,6 +1883,13 @@ export const HojePage: React.FC = () => {
           )}
         </div>
       </Modal>
+
+      {/* "Entender esse valor" Monthly Forecast Breakdown Modal */}
+      <MonthForecastBreakdownModal
+        open={verPrevisaoMesAberto}
+        onClose={() => setVerPrevisaoMesAberto(false)}
+        mes={mesRef ?? null}
+      />
     </div>
   );
 };

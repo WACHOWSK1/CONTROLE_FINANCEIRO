@@ -6,6 +6,7 @@ import {
   ExternalLink,
   PiggyBank,
   Plus,
+  RotateCcw,
   SlidersHorizontal,
   Target,
   Trash2,
@@ -13,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../state/AppContext';
 import {
+  calcularPrevisaoMensal,
   calcularProjecaoMultiMeses,
   calcularProvisaoAnual,
   calcularRendaExtra,
@@ -36,7 +38,10 @@ import {
   excluirPosicaoReserva,
   excluirProvisaoAnual,
   excluirServicoRendaExtra,
+  marcarCategoriaJaPagaNoMes,
+  marcarTodasCategoriasJaPagasNoMes,
   pagarDespesaComProvisao,
+  registrarMovimentoCaixa,
 } from '../domain/actions';
 import { formatarCompetenciaBR, formatarDataBR } from '../domain/date';
 import { centavosParaInput, formatBRL, mascararTextoSePrivado, parseBRLParaCentavos } from '../domain/money';
@@ -60,6 +65,7 @@ import {
   InvestmentsToolkit,
   ProvableCutCalculator,
 } from '../components/plan/InvestmentsToolkit';
+import { MonthForecastBreakdownModal } from '../components/cashflow/MonthForecastBreakdownModal';
 
 export const PlanoPage: React.FC = () => {
   const {
@@ -131,6 +137,19 @@ export const PlanoPage: React.FC = () => {
   const [catEssencial, setCatEssencial] = useState(true);
   const [catFlex, setCatFlex] = useState(true);
 
+  // Modal: "Entender esse valor" (monthly forecast breakdown) & "Já foi pago" per monthly expense
+  const [modalExplicarMesAberto, setModalExplicarMesAberto] = useState(false);
+  const [catMarcarPaga, setCatMarcarPaga] = useState<{
+    categoriaId: string;
+    nome: string;
+    restanteCentavos: Centavos;
+    competencia: string;
+  } | null>(null);
+  const [pagCatValStr, setPagCatValStr] = useState('');
+  const [pagCatContaId, setPagCatContaId] = useState(
+    estado.contas.find((c) => c.incluirNoCaixaOperacional)?.id ?? estado.contas[0]?.id ?? 'principal',
+  );
+
   const [provAporteId, setProvAporteId] = useState<string | null>(null);
   const [provAporteStr, setProvAporteStr] = useState('');
 
@@ -201,6 +220,14 @@ export const PlanoPage: React.FC = () => {
   const mesFocoAlt =
     projAlternativa.meses.find((m) => m.competencia === competenciaSelecionada) ??
     projAlternativa.meses[0];
+  const mesFocoEnvelopes = useMemo(
+    () => calcularPrevisaoMensal(estado, competenciaSelecionada, 0),
+    [estado, competenciaSelecionada],
+  );
+  const contasOperacionais = useMemo(
+    () => estado.contas.filter((c) => c.incluirNoCaixaOperacional),
+    [estado.contas],
+  );
 
   const diferencaFimHorizonte =
     (projAlternativa.meses[projAlternativa.meses.length - 1]?.caixaAcumuladoCentavos ?? 0) -
@@ -250,6 +277,14 @@ export const PlanoPage: React.FC = () => {
         }
         resumo="Aqui você testa ideias (como cortar gastos ou ver o que acontece sem uma ajuda mensal) sem mexer no seu saldo real. Nada muda de verdade até você clicar em 'Ativar metas'."
         dicaEvitar="Não conte com dinheiro incerto para pagar contas essenciais — experimente desmarcar 'Incluir ajuda mensal' para testar sua segurança."
+        acaoPrincipal={
+          mesFocoBase
+            ? {
+                rotulo: 'Entender esse valor',
+                onClick: () => setModalExplicarMesAberto(true),
+              }
+            : undefined
+        }
       />
 
       {/* Sub-navigation tabs (clean horizontal scroll pill strip on narrow mobile, inline on sm+) */}
@@ -425,6 +460,14 @@ export const PlanoPage: React.FC = () => {
                   <p className="font-display font-bold text-xl mt-0.5">
                     <MoneyText value={mesFocoBase.resultadoMesCentavos} showSign colorize />
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => setModalExplicarMesAberto(true)}
+                    className="text-[11px] font-semibold underline mt-1"
+                    style={{ color: 'var(--color-primary)' }}
+                  >
+                    Entender esse valor
+                  </button>
                 </div>
                 <div className="surface-subtle p-3.5">
                   <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
@@ -478,130 +521,263 @@ export const PlanoPage: React.FC = () => {
       )}
 
       {/* =================================================================== */}
-      {/* TAB 2: CATEGORY ENVELOPES (REALIZED VS PLANNED)                     */}
+      {/* TAB 2: CATEGORY ENVELOPES (REALIZED VS PLANNED + "JÁ FOI PAGO")     */}
       {/* =================================================================== */}
-      {subAba === 'envelopes' && mesFocoBase && (
-        <Card padding="lg" className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="font-display font-bold text-lg">
-                Orçamento fora dos cartões — {formatarCompetenciaBR(mesFocoBase.competencia)}
-              </h2>
-              <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
-                Compras reais consomem o envelope da categoria sem somar duas vezes.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="text-right text-sm tabular-nums">
-                <span style={{ color: 'var(--color-text-muted)' }}>Total planejado: </span>
-                <strong><MoneyText value={mesFocoBase.despesasForaCartoesPrevistasCentavos} /></strong>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setCatEditId(undefined);
-                  setCatNome('');
-                  setCatBaseStr('');
-                  setCatMetaStr('');
-                  setCatDiaVenc('');
-                  setCatEssencial(false);
-                  setCatFlex(true);
-                  setModalCat(true);
-                }}
-                className="btn-base btn-sm btn-primary"
-              >
-                <Plus className="w-4 h-4" /> Nova categoria
-              </button>
-            </div>
-          </div>
+      {subAba === 'envelopes' && (() => {
+        const qtdRestantes = mesFocoEnvelopes.categoriasDetalhe.filter(
+          (c) => c.restanteCentavos > 0,
+        ).length;
+        const qtdJaPagas = mesFocoEnvelopes.categoriasDetalhe.filter(
+          (c) => c.jaPagoSemDebito,
+        ).length;
+        const totalRestanteCategorias = mesFocoEnvelopes.categoriasDetalhe.reduce(
+          (acc, c) => acc + c.restanteCentavos,
+          0,
+        );
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {mesFocoBase.categoriasDetalhe.map((cat) => {
-              const original: CategoriaOrcamento | undefined = estado.categorias.find(
-                (c) => c.id === cat.categoriaId,
-              );
-              return (
-                <div key={cat.categoriaId} className="surface-subtle p-4 space-y-2.5">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <p className="font-semibold text-sm">{cat.nome}</p>
-                      <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
-                        Realizado: <MoneyText value={cat.realizadoCentavos} /> • Planejado:{' '}
-                        <MoneyText value={cat.planejadoCentavos} />
-                        {original && original.metaTesteCentavos < original.baseMensalCentavos && (
-                          <> • Meta de corte: <MoneyText value={original.metaTesteCentavos} /></>
+        return (
+          <Card padding="lg" className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display font-bold text-lg">
+                  Orçamento fora dos cartões — {formatarCompetenciaBR(mesFocoEnvelopes.competencia)}
+                </h2>
+                <p className="text-xs" style={{ color: 'var(--color-text-secondary)' }}>
+                  Compras reais consomem o envelope sem somar duas vezes. Se já pagou alguma conta deste mês antes de hoje, toque em <strong>Já foi pago</strong>.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <div className="text-right text-sm tabular-nums">
+                  <span style={{ color: 'var(--color-text-muted)' }}>Falta pagar no mês: </span>
+                  <strong><MoneyText value={totalRestanteCategorias} /></strong>
+                </div>
+                {qtdRestantes > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void atualizarEstado(
+                        (atual) =>
+                          marcarTodasCategoriasJaPagasNoMes(
+                            atual,
+                            mesFocoEnvelopes.competencia,
+                            true,
+                          ),
+                        {
+                          permitirDesfazer: true,
+                          toast: {
+                            tipo: 'sucesso',
+                            titulo: `Todos os gastos de ${formatarCompetenciaBR(mesFocoEnvelopes.competencia, true)} marcados como já pagos`,
+                            descricao: 'Seu saldo bancário atual não foi alterado.',
+                          },
+                        },
+                      )
+                    }
+                    className="btn-base btn-sm btn-secondary"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    Marcar todos pagos
+                  </button>
+                )}
+                {qtdRestantes === 0 && qtdJaPagas > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void atualizarEstado(
+                        (atual) =>
+                          marcarTodasCategoriasJaPagasNoMes(
+                            atual,
+                            mesFocoEnvelopes.competencia,
+                            false,
+                          ),
+                        {
+                          permitirDesfazer: true,
+                          toast: {
+                            tipo: 'info',
+                            titulo: `Marcação de pagos removida em ${formatarCompetenciaBR(mesFocoEnvelopes.competencia, true)}`,
+                          },
+                        },
+                      )
+                    }
+                    className="btn-base btn-sm btn-secondary"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Desmarcar todos
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCatEditId(undefined);
+                    setCatNome('');
+                    setCatBaseStr('');
+                    setCatMetaStr('');
+                    setCatDiaVenc('');
+                    setCatEssencial(false);
+                    setCatFlex(true);
+                    setModalCat(true);
+                  }}
+                  className="btn-base btn-sm btn-primary"
+                >
+                  <Plus className="w-4 h-4" /> Nova categoria
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {mesFocoEnvelopes.categoriasDetalhe.map((cat) => {
+                const original: CategoriaOrcamento | undefined = estado.categorias.find(
+                  (c) => c.id === cat.categoriaId,
+                );
+                return (
+                  <div key={cat.categoriaId} className="surface-subtle p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm">{cat.nome}</p>
+                        <p className="text-xs" style={{ color: 'var(--color-text-muted)' }}>
+                          {cat.jaPagoSemDebito ? (
+                            <>
+                              {cat.realizadoCentavos > 0 && (
+                                <>Realizado: <MoneyText value={cat.realizadoCentavos} /> • </>
+                              )}
+                              Marcado como já pago fora do saldo • Planejado:{' '}
+                              <MoneyText value={cat.planejadoCentavos} />
+                            </>
+                          ) : (
+                            <>
+                              Realizado: <MoneyText value={cat.realizadoCentavos} /> • Planejado:{' '}
+                              <MoneyText value={cat.planejadoCentavos} />
+                              {original && original.metaTesteCentavos < original.baseMensalCentavos && (
+                                <> • Meta de corte: <MoneyText value={original.metaTesteCentavos} /></>
+                              )}
+                            </>
+                          )}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {cat.jaPagoSemDebito ? (
+                          <Badge variant="positivo">Já pago</Badge>
+                        ) : (
+                          <Badge
+                            variant={
+                              cat.percentualConsumido > 100
+                                ? 'critico'
+                                : cat.percentualConsumido > 80
+                                  ? 'atencao'
+                                  : 'positivo'
+                            }
+                          >
+                            Restam <MoneyText value={cat.restanteCentavos} />
+                          </Badge>
                         )}
-                      </p>
+                        {original && (
+                          <>
+                            <button
+                              type="button"
+                              aria-label={`Editar categoria ${cat.nome}`}
+                              onClick={() => {
+                                setCatEditId(original.id);
+                                setCatNome(original.nome);
+                                setCatBaseStr(centavosParaInput(original.baseMensalCentavos));
+                                setCatMetaStr(centavosParaInput(original.metaTesteCentavos));
+                                setCatDiaVenc(original.diaVencimento?.toString() ?? '');
+                                setCatEssencial(original.essencial);
+                                setCatFlex(original.flexivelSemanal);
+                                setModalCat(true);
+                              }}
+                              className="btn-base btn-sm btn-ghost"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Excluir categoria ${cat.nome}`}
+                              onClick={() =>
+                                void atualizarEstado(
+                                  (atual) => excluirCategoriaOrcamento(atual, original.id),
+                                  {
+                                    permitirDesfazer: true,
+                                    toast: { tipo: 'info', titulo: `Categoria "${cat.nome}" removida` },
+                                  },
+                                )
+                              }
+                              className="btn-base btn-sm btn-ghost"
+                              style={{ color: 'var(--color-danger)' }}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-1.5">
-                      <Badge
-                        variant={
-                          cat.percentualConsumido > 100
+                    <ProgressBar
+                      percent={cat.percentualConsumido}
+                      label={`Consumo de ${cat.nome}`}
+                      tone={
+                        cat.jaPagoSemDebito
+                          ? 'positivo'
+                          : cat.percentualConsumido > 100
                             ? 'critico'
                             : cat.percentualConsumido > 80
                               ? 'atencao'
-                              : 'positivo'
-                        }
-                      >
-                        Restam <MoneyText value={cat.restanteCentavos} />
-                      </Badge>
-                      {original && (
-                        <>
-                          <button
-                            type="button"
-                            aria-label={`Editar categoria ${cat.nome}`}
-                            onClick={() => {
-                              setCatEditId(original.id);
-                              setCatNome(original.nome);
-                              setCatBaseStr(centavosParaInput(original.baseMensalCentavos));
-                              setCatMetaStr(centavosParaInput(original.metaTesteCentavos));
-                              setCatDiaVenc(original.diaVencimento?.toString() ?? '');
-                              setCatEssencial(original.essencial);
-                              setCatFlex(original.flexivelSemanal);
-                              setModalCat(true);
-                            }}
-                            className="btn-base btn-sm btn-ghost"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Excluir categoria ${cat.nome}`}
-                            onClick={() =>
-                              void atualizarEstado(
-                                (atual) => excluirCategoriaOrcamento(atual, original.id),
-                                {
-                                  permitirDesfazer: true,
-                                  toast: { tipo: 'info', titulo: `Categoria "${cat.nome}" removida` },
+                              : 'primary'
+                      }
+                    />
+                    <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+                      {cat.jaPagoSemDebito ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void atualizarEstado(
+                              (atual) =>
+                                marcarCategoriaJaPagaNoMes(
+                                  atual,
+                                  cat.categoriaId,
+                                  mesFocoEnvelopes.competencia,
+                                  false,
+                                ),
+                              {
+                                permitirDesfazer: true,
+                                toast: {
+                                  tipo: 'info',
+                                  titulo: `"${cat.nome}" voltou para pendente em ${formatarCompetenciaBR(mesFocoEnvelopes.competencia, true)}`,
                                 },
-                              )
-                            }
-                            className="btn-base btn-sm btn-ghost"
-                            style={{ color: 'var(--color-danger)' }}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      )}
+                              },
+                            )
+                          }
+                          className="btn-base btn-sm btn-ghost text-xs"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          Desmarcar pago
+                        </button>
+                      ) : cat.restanteCentavos > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCatMarcarPaga({
+                              categoriaId: cat.categoriaId,
+                              nome: cat.nome,
+                              restanteCentavos: cat.restanteCentavos,
+                              competencia: mesFocoEnvelopes.competencia,
+                            });
+                            setPagCatValStr(centavosParaInput(cat.restanteCentavos));
+                            setPagCatContaId(
+                              contasOperacionais[0]?.id ?? estado.contas[0]?.id ?? 'principal',
+                            );
+                          }}
+                          className="btn-base btn-sm btn-secondary text-xs"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Já foi pago
+                        </button>
+                      ) : null}
                     </div>
                   </div>
-                  <ProgressBar
-                    percent={cat.percentualConsumido}
-                    label={`Consumo de ${cat.nome}`}
-                    tone={
-                      cat.percentualConsumido > 100
-                        ? 'critico'
-                        : cat.percentualConsumido > 80
-                          ? 'atencao'
-                          : 'primary'
-                    }
-                  />
-                </div>
-              );
-            })}
-          </div>
-        </Card>
-      )}
+                );
+              })}
+            </div>
+          </Card>
+        );
+      })()}
 
       {subAba === 'envelopes' && <ProvableCutCalculator />}
 
@@ -1790,6 +1966,133 @@ export const PlanoPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      {/* Modal: Mark Monthly Category as Already Paid (Without Double-Debiting OR Deducting Today) */}
+      <Modal
+        open={catMarcarPaga !== null}
+        onClose={() => setCatMarcarPaga(null)}
+        title={
+          catMarcarPaga
+            ? `Marcar "${catMarcarPaga.nome}" como pago`
+            : 'Marcar gasto como pago'
+        }
+        subtitle={
+          catMarcarPaga
+            ? `Escolha se esse gasto de ${formatarCompetenciaBR(catMarcarPaga.competencia, true)} já tinha saído do saldo que você informou no banco ou se você pagou agora.`
+            : undefined
+        }
+        maxWidth="sm"
+      >
+        {catMarcarPaga && (
+          <div className="space-y-4">
+            <div className="surface-subtle p-3.5 rounded-xl space-y-2.5">
+              <p className="text-sm font-semibold">
+                Opção 1 (mais comum): já saiu da sua conta antes de hoje
+              </p>
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                Zera o que falta pagar em {formatarCompetenciaBR(catMarcarPaga.competencia, true)} <strong>sem mexer no seu saldo atual em conta</strong> (não desconta duas vezes). Os próximos meses continuam normais.
+              </p>
+              <button
+                type="button"
+                onClick={async () => {
+                  const alvo = catMarcarPaga;
+                  await atualizarEstado(
+                    (atual) =>
+                      marcarCategoriaJaPagaNoMes(atual, alvo.categoriaId, alvo.competencia, true),
+                    {
+                      permitirDesfazer: true,
+                      toast: {
+                        tipo: 'sucesso',
+                        titulo: `"${alvo.nome}" marcado como já pago`,
+                        descricao: `Zerado em ${formatarCompetenciaBR(alvo.competencia, true)} sem descontar do saldo atual.`,
+                      },
+                    },
+                  );
+                  setCatMarcarPaga(null);
+                }}
+                className="btn-base btn-primary w-full"
+              >
+                <CheckCircle2 className="w-4 h-4" />
+                Já estava pago (não descontar do saldo de hoje)
+              </button>
+            </div>
+
+            <div className="surface-subtle p-3.5 rounded-xl space-y-3">
+              <p className="text-sm font-semibold">
+                Opção 2: acabei de pagar agora (descontar do meu saldo atual)
+              </p>
+              <MoneyInput
+                label="Valor pago agora (R$)"
+                value={pagCatValStr}
+                onChange={(raw) => setPagCatValStr(raw)}
+              />
+              {contasOperacionais.length > 1 && (
+                <div>
+                  <label htmlFor="pag-cat-conta" className="block text-xs font-semibold mb-1">
+                    Conta usada no pagamento
+                  </label>
+                  <select
+                    id="pag-cat-conta"
+                    value={pagCatContaId}
+                    onChange={(e) => setPagCatContaId(e.target.value)}
+                    className="input-field text-sm"
+                  >
+                    {contasOperacionais.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  const alvo = catMarcarPaga;
+                  const val = parseBRLParaCentavos(pagCatValStr);
+                  if (!val || val <= 0) return;
+                  await atualizarEstado(
+                    (atual) =>
+                      registrarMovimentoCaixa(atual, {
+                        tipo: 'saida',
+                        descricao: alvo.nome,
+                        contaId: pagCatContaId,
+                        categoriaId: alvo.categoriaId,
+                        meioPagamento: 'pix',
+                        estadoInicial: 'confirmado',
+                        valorCentavos: val,
+                        data: atual.dataReferenciaHoje,
+                        mesFinanciado: alvo.competencia,
+                        essencial:
+                          atual.categorias.find((c) => c.id === alvo.categoriaId)?.essencial ??
+                          false,
+                      }).estado,
+                    {
+                      permitirDesfazer: true,
+                      toast: {
+                        tipo: 'sucesso',
+                        titulo: `Pagamento de "${alvo.nome}" registrado`,
+                        descricao: `Descontado ${formatBRL(val)} do saldo da conta.`,
+                      },
+                    },
+                  );
+                  setCatMarcarPaga(null);
+                }}
+                className="btn-base btn-secondary w-full"
+              >
+                Paguei agora (descontar do saldo atual)
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Modal: "Entender esse valor" — Monthly Forecast Breakdown */}
+      <MonthForecastBreakdownModal
+        open={modalExplicarMesAberto}
+        onClose={() => setModalExplicarMesAberto(false)}
+        mes={mesFocoBase ?? mesFocoEnvelopes}
+      />
     </div>
   );
 };

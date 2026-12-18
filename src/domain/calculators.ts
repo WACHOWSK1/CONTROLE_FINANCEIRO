@@ -258,6 +258,7 @@ export function calcularFluxo13Semanas(
     if (ehMesOrcamentoBase) {
       for (const cat of estado.categorias) {
         if (!cat.ativa) continue;
+        if (cat.mesesJaPagosSemDebito?.includes(comp)) continue;
         const planejado = usarMetasCorte ? cat.metaTesteCentavos : cat.baseMensalCentavos;
         const jaPrevOuPago = catsComMovPorMes.get(`${cat.id}:${comp}`) ?? 0;
         const restante = Math.max(0, planejado - jaPrevOuPago);

@@ -39,7 +39,7 @@ import {
   resolverDiaNoMes,
 } from './date';
 import { distribuirParcelas, formatBRL } from './money';
-import { calcularRendaExtra } from './cashflow';
+import { calcularPrevisaoMensal, calcularRendaExtra } from './cashflow';
 
 function gerarId(prefixo: string): string {
   const rand = Math.random().toString(36).slice(2, 8);
@@ -2410,5 +2410,83 @@ export function atualizarCicloSalarioEPrimeiroMes(
     },
     ajudaMensal: novaAjuda,
     movimentos: movimentosAtualizados,
+  });
+}
+
+/**
+ * Marks or unmarks a single monthly budget category as already paid outside the app for a given
+ * competence (zeroes its remaining cash obligation for that month without double-debiting current bank balance).
+ */
+export function marcarCategoriaJaPagaNoMes(
+  estado: EstadoApp,
+  categoriaId: string,
+  competencia: Competencia,
+  jaPaga: boolean,
+): EstadoApp {
+  const existe = estado.categorias.some((c) => c.id === categoriaId);
+  if (!existe) return estado;
+
+  return avancarRevisao({
+    ...estado,
+    categorias: estado.categorias.map((c) => {
+      if (c.id !== categoriaId) return c;
+      const atuais = c.mesesJaPagosSemDebito ?? [];
+      const atualizados = jaPaga
+        ? Array.from(new Set([...atuais, competencia])).sort()
+        : atuais.filter((comp) => comp !== competencia);
+      return {
+        ...c,
+        mesesJaPagosSemDebito: atualizados,
+      };
+    }),
+  });
+}
+
+/**
+ * Marks or unmarks all active monthly categories with positive budget as already paid outside the app
+ * for a given competence without touching bank account balances.
+ */
+export function marcarTodasCategoriasJaPagasNoMes(
+  estado: EstadoApp,
+  competencia: Competencia,
+  jaPagas: boolean,
+): EstadoApp {
+  const prevMes = jaPagas ? calcularPrevisaoMensal(estado, competencia, 0) : null;
+  const idsComRestante = new Set(
+    prevMes
+      ? prevMes.categoriasDetalhe
+          .filter((c) => c.restanteCentavos > 0)
+          .map((c) => c.categoriaId)
+      : [],
+  );
+  let alterou = false;
+
+  const categorias = estado.categorias.map((c) => {
+    if (!c.ativa) return c;
+    if (jaPagas && !idsComRestante.has(c.id)) return c;
+
+    const atuais = c.mesesJaPagosSemDebito ?? [];
+    const jaEsta = atuais.includes(competencia);
+    if (jaPagas && !jaEsta) {
+      alterou = true;
+      return {
+        ...c,
+        mesesJaPagosSemDebito: Array.from(new Set([...atuais, competencia])).sort(),
+      };
+    }
+    if (!jaPagas && jaEsta) {
+      alterou = true;
+      return {
+        ...c,
+        mesesJaPagosSemDebito: atuais.filter((comp) => comp !== competencia),
+      };
+    }
+    return c;
+  });
+
+  if (!alterou) return estado;
+  return avancarRevisao({
+    ...estado,
+    categorias,
   });
 }

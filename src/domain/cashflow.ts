@@ -238,12 +238,14 @@ export interface ResumoCategoriaMes {
   nome: string;
   planejadoCentavos: Centavos;
   realizadoCentavos: Centavos;
-  /** Effective budget consumption: max(planejado, realizado) so purchases consume rather than duplicate budget */
+  /** Effective budget consumption: max(planejado, realizado) so purchases consume rather than duplicate budget (0 extra if marked already paid outside app) */
   efetivoProjetadoCentavos: Centavos;
   restanteCentavos: Centavos;
   percentualConsumido: number;
   essencial: boolean;
   flexivelSemanal: boolean;
+  /** True when explicitly marked "Já foi pago" without debiting bank balance again for this competence */
+  jaPagoSemDebito: boolean;
 }
 
 export interface ResumoPrevisaoMensal {
@@ -452,10 +454,21 @@ export function calcularPrevisaoMensal(
         : 0;
       const realizado = gastoRealizadoPorCat[cat.id] ?? 0;
       const previstoCat = gastoPrevistoPorCat[cat.id] ?? 0;
-      const efetivo = Math.max(planejado, realizado + previstoCat);
-      const restante = Math.max(0, planejado - realizado - previstoCat);
-      const percentualConsumido =
-        planejado > 0 ? Math.round((realizado / planejado) * 100) : realizado > 0 ? 100 : 0;
+      const jaPagoSemDebito =
+        planejado > 0 && Boolean(cat.mesesJaPagosSemDebito?.includes(competencia));
+      const efetivo = jaPagoSemDebito
+        ? realizado + previstoCat
+        : Math.max(planejado, realizado + previstoCat);
+      const restante = jaPagoSemDebito
+        ? 0
+        : Math.max(0, planejado - realizado - previstoCat);
+      const percentualConsumido = jaPagoSemDebito
+        ? 100
+        : planejado > 0
+          ? Math.round((realizado / planejado) * 100)
+          : realizado > 0
+            ? 100
+            : 0;
 
       return {
         categoriaId: cat.id,
@@ -467,6 +480,7 @@ export function calcularPrevisaoMensal(
         percentualConsumido,
         essencial: cat.essencial,
         flexivelSemanal: cat.flexivelSemanal,
+        jaPagoSemDebito,
       };
     });
 

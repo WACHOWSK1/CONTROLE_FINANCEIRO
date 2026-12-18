@@ -7,6 +7,7 @@ import {
 } from './fullInterview';
 import {
   calcularDataCreditoSalarioCompetencia,
+  calcularPrevisaoMensal,
   calcularQuantoCabeGastarHoje,
   calcularSaldosContas,
 } from './cashflow';
@@ -14,9 +15,12 @@ import { calcularFaturaMes } from './cards';
 import { avaliarAlertasFinanceiros, calcularValorQueCabeReservarAgora } from './alerts';
 import {
   atualizarCicloSalarioEPrimeiroMes,
+  marcarCategoriaJaPagaNoMes,
   marcarFaturaJaPagaSemDebitarSaldo,
+  marcarTodasCategoriasJaPagasNoMes,
   reabrirFaturaCartao,
   registrarCompraCartao,
+  registrarMovimentoCaixa,
 } from './actions';
 import { calcularFluxo13Semanas } from './calculators';
 import {
@@ -707,5 +711,74 @@ describe('Entrevista Completa (Sem JSON) — Dados Flexíveis e Sem Invenção',
     expect(estado.folha).toBeNull();
     // ajudaMensal stays aligned with current month when folha is null
     expect(estado.ajudaMensal?.aPartirDe).toBe('2026-12');
+  });
+
+  it('marcarCategoriaJaPagaNoMes e marcarTodasCategoriasJaPagasNoMes liberam saldo de hoje e 13 semanas sem debitar conta nem afetar o mês seguinte nem gerar alerta falso de envelope', () => {
+    const r = criarRascunhoEntrevistaCompleta();
+    r.contas[0].situacaoSaldo = 'positivo';
+    r.contas[0].valorSaldoAbsolutoCentavos = 90000; // R$ 900,00
+    r.tipoRenda = 'fixa';
+    r.salarioLiquidoCentavos = 500000; // R$ 5.000,00
+    r.diaCreditoSalario = 30;
+    r.gastosMesAtualJaPagos = false;
+    r.categorias = r.categorias.map((c) => {
+      if (c.id === 'contas') return { ...c, ativa: true, valorMensalCentavos: 50000 };
+      if (c.id === 'alimentacao') return { ...c, ativa: true, valorMensalCentavos: 150000 };
+      if (c.id === 'outros') return { ...c, ativa: true, valorMensalCentavos: 30000, flexivelSemanal: true };
+      return { ...c, ativa: false, valorMensalCentavos: 0 };
+    });
+
+    const base = construirEstadoDaEntrevistaCompleta(r, { dataHoje: '2026-12-18' });
+    // Before marking paid: 900 - (500 + 1500) = -1100
+    expect(calcularQuantoCabeGastarHoje(base, '2026-12-18').menorSaldoProjetadoCentavos).toBe(-110000);
+
+    // Mark 'contas' (R$ 500) as already paid in 2026-12 without debiting bank balance
+    const aposContas = marcarCategoriaJaPagaNoMes(base, 'contas', '2026-12', true);
+    expect(calcularSaldosContas(aposContas).saldoOperacionalRealCentavos).toBe(90000); // untouched!
+    expect(calcularQuantoCabeGastarHoje(aposContas, '2026-12-18').menorSaldoProjetadoCentavos).toBe(-60000);
+
+    // Next month (2027-01) MUST still keep 'contas' planned at R$ 500!
+    const janPrev = calcularPrevisaoMensal(aposContas, '2027-01', 0);
+    const janContas = janPrev.categoriasDetalhe.find((c) => c.categoriaId === 'contas');
+    expect(janContas?.jaPagoSemDebito).toBe(false);
+    expect(janContas?.restanteCentavos).toBe(50000);
+
+    // Mark all remaining categories of 2026-12 as already paid
+    const aposTodas = marcarTodasCategoriasJaPagasNoMes(aposContas, '2026-12', true);
+    expect(calcularSaldosContas(aposTodas).saldoOperacionalRealCentavos).toBe(90000);
+    const hojeLivre = calcularQuantoCabeGastarHoje(aposTodas, '2026-12-18');
+    expect(hojeLivre.orcamentoEssencialRestanteCentavos).toBe(0);
+    expect(hojeLivre.menorSaldoProjetadoCentavos).toBe(90000);
+    expect(hojeLivre.disponivelParaExtrasHojeCentavos).toBe(90000);
+
+    // 13-week forecast Week 1 has zero phantom December category outflows
+    const fluxo13 = calcularFluxo13Semanas(aposTodas, { dataHoje: '2026-12-18' });
+    expect(fluxo13.semanas[0].saidasCentavos).toBe(0);
+
+    // Flexible category marked already paid MUST NOT trigger false "envelope_perto_teto" alert!
+    const alertas = avaliarAlertasFinanceiros(aposTodas, { dataCivil: '2026-12-18' });
+    expect(alertas.ativos.some((a) => a.regra === 'envelope_perto_teto')).toBe(false);
+
+    // Unmarking restores original state cleanly
+    const desmarcado = marcarTodasCategoriasJaPagasNoMes(aposTodas, '2026-12', false);
+    expect(calcularQuantoCabeGastarHoje(desmarcado, '2026-12-18').menorSaldoProjetadoCentavos).toBe(-110000);
+
+    // Category already 100% paid via real statement movement MUST NOT be marked as jaPagoSemDebito by batch action
+    const comMoradiaPagaNoExtrato = registrarMovimentoCaixa(base, {
+      tipo: 'saida',
+      descricao: 'Contas da casa',
+      contaId: 'principal',
+      categoriaId: 'contas',
+      meioPagamento: 'pix',
+      estadoInicial: 'confirmado',
+      valorCentavos: 50000,
+      data: '2026-12-18',
+      mesFinanciado: '2026-12',
+    }).estado;
+    const aposBatch = marcarTodasCategoriasJaPagasNoMes(comMoradiaPagaNoExtrato, '2026-12', true);
+    const catContasBatch = aposBatch.categorias.find((c) => c.id === 'contas');
+    const catAlimBatch = aposBatch.categorias.find((c) => c.id === 'alimentacao');
+    expect(catContasBatch?.mesesJaPagosSemDebito ?? []).not.toContain('2026-12');
+    expect(catAlimBatch?.mesesJaPagosSemDebito ?? []).toContain('2026-12');
   });
 });

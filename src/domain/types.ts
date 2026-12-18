@@ -221,6 +221,8 @@ export interface CategoriaOrcamento {
   flexivelSemanal: boolean;
   icone: string;
   ativa: boolean;
+  /** Competences (YYYY-MM) where this monthly expense was already paid outside the app (zeroes remaining obligation without debiting bank balance again). */
+  mesesJaPagosSemDebito?: Competencia[];
 }
 
 export interface MovimentoCaixa {

@@ -1243,7 +1243,7 @@ export function avaliarAlertasFinanceiros(
   if (mesAtualProj) {
     const diasRest = diasRestantesNoMes(dataCivil, compAtual);
     for (const cat of mesAtualProj.categoriasDetalhe) {
-      if (!cat.flexivelSemanal || cat.planejadoCentavos <= 0) continue;
+      if (!cat.flexivelSemanal || cat.planejadoCentavos <= 0 || cat.jaPagoSemDebito) continue;
       if (cat.realizadoCentavos > cat.planejadoCentavos) {
         const excesso = cat.realizadoCentavos - cat.planejadoCentavos;
         candidatos.push({
