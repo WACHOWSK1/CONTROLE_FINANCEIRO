@@ -291,10 +291,26 @@ export function calcularFluxo13Semanas(
   // 3d) Credit card invoices in window (including overdue unpaid invoices from previous month clamped to today!)
   const competenciasCartao = [adicionarMeses(compInicio, -1), ...competencias];
   for (const comp of competenciasCartao) {
+    const ehMesAnterior = compararCompetencias(comp, compInicio) < 0;
     for (const card of estado.cartoes) {
+      const temRegistroFatura = card.faturas.some((f) => f.mesVencimento === comp);
       const fat = calcularFaturaMes(card, comp, {
         hipotese: estado.planejamento.hipoteseFaturaNoCalendario,
       });
+      // Never synthesize a phantom overdue invoice purely from monthly average on past months
+      if (
+        ehMesAnterior &&
+        fat.modoCalculo === 'media' &&
+        !temRegistroFatura &&
+        !fat.itens.some(
+          (i) =>
+            i.origem === 'compra_nova' ||
+            i.origem === 'estorno' ||
+            i.origem === 'parcelamento_observado',
+        )
+      ) {
+        continue;
+      }
       if (fat.saldoPendenteCentavos <= 0) continue;
       if (fat.dataVencimento) {
         // Unpaid invoices due <= dataHoje are overdue obligations hitting immediately (clamped by registrarEvento)
@@ -1030,7 +1046,7 @@ export function montarInventarioUnificadoDividas(estado: EstadoApp): DividaInven
       for (const fat of card.faturas ?? []) {
         if (!fat.rotativoAtivo) continue;
         const pago = (card.pagamentos ?? [])
-          .filter((p) => p.mesVencimento === fat.mesVencimento)
+          .filter((p) => p.mesVencimento === fat.mesVencimento && !p.cancelado)
           .reduce((acc, p) => acc + p.valorCentavos, 0);
         const totalBase =
           fat.totalAtualizadoCredorCentavos ??

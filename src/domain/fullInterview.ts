@@ -21,7 +21,7 @@ import type {
 } from './types';
 import { criarPerfilFinanceiroPadrao } from './actions';
 import { criarEstadoVazio } from './demoData';
-import { extrairCompetencia, hojeSaoPaulo } from './date';
+import { adicionarMeses, extrairCompetencia, hojeSaoPaulo } from './date';
 
 // ============================================================================
 // Draft Types for Complete Zero-JSON Guided Interview
@@ -32,6 +32,7 @@ export type SituacaoSaldoConta = 'positivo' | 'zerado' | 'negativo';
 export type ModoEncargosEntrevista = 'nao_sei' | 'zero' | 'valor';
 export type TipoRendaPrincipal = 'fixa' | 'variavel' | 'nenhuma';
 export type ModoValorFaturaCartao = 'atual' | 'media' | 'nao_sei';
+export type MesPrimeiraFaturaEntrevista = 'mes_atual' | 'proximo_mes';
 export type TipoEmprestimoEntrevista = 'nenhum' | 'consignado' | 'boleto_debito';
 export type LiquidezReservaEntrevista = 'imediata' | 'alguns_dias' | 'nao_sei';
 
@@ -73,6 +74,7 @@ export interface CartaoRascunho {
   id: string;
   nome: string;
   modoValor: ModoValorFaturaCartao;
+  mesVencimentoFaturaAtual: MesPrimeiraFaturaEntrevista;
   faturaAtualCentavos: Centavos | null;
   mediaMensalCentavos: Centavos | null;
   diaVencimento: number | null;
@@ -80,6 +82,8 @@ export interface CartaoRascunho {
   limiteTotalCentavos: Centavos | null;
   /** Whether listed subscriptions are already inside faturaAtualCentavos */
   coberturaAssinaturas: EstadoCobertura;
+  /** Whether listed ongoing installments are already inside faturaAtualCentavos */
+  coberturaParcelamentos: EstadoCobertura;
   assinaturas: AssinaturaRascunho[];
   parcelamentos: ParcelamentoRascunho[];
 }
@@ -291,12 +295,14 @@ export function criarCartaoRascunho(indice: number): CartaoRascunho {
     id: `card-${indice}-${Date.now().toString(36)}`,
     nome: indice === 1 ? 'Cartão Principal' : `Cartão ${indice}`,
     modoValor: 'atual',
+    mesVencimentoFaturaAtual: 'mes_atual',
     faturaAtualCentavos: null,
     mediaMensalCentavos: null,
     diaVencimento: null,
     diaFechamento: null,
     limiteTotalCentavos: null,
     coberturaAssinaturas: 'a_conferir',
+    coberturaParcelamentos: 'incluida',
     assinaturas: [],
     parcelamentos: [],
   };
@@ -397,6 +403,14 @@ export function resumirRascunhoEntrevista(
       ) {
         itensInformarDepois.push(`Se as assinaturas do ${nome} já estão na fatura atual`);
       }
+      if (
+        card.modoValor === 'atual' &&
+        card.faturaAtualCentavos !== null &&
+        card.parcelamentos.some((p) => p.parcelasRestantes !== null && p.parcelasRestantes > 0) &&
+        card.coberturaParcelamentos === 'a_conferir'
+      ) {
+        itensInformarDepois.push(`Se as parcelas do ${nome} já estão na fatura atual`);
+      }
     }
   }
   if (rascunho.tipoEmprestimo !== 'nenhum' && rascunho.emprestimoParcelaCentavos > 0) {
@@ -445,6 +459,7 @@ export function construirEstadoDaEntrevistaCompleta(
 ): EstadoApp {
   const hoje = opcoes?.dataHoje ?? hojeSaoPaulo();
   const compAtual: Competencia = extrairCompetencia(hoje);
+  const compProximo: Competencia = adicionarMeses(compAtual, 1);
   const agora = new Date().toISOString();
   const base = criarEstadoVazio(false);
 
@@ -672,23 +687,41 @@ export function construirEstadoDaEntrevistaCompleta(
             editadoManual: true,
           }));
 
+        const usaMedia = card.modoValor === 'media' && card.mediaMensalCentavos !== null && card.mediaMensalCentavos > 0;
+        const temRefAtual = card.modoValor === 'atual' && card.faturaAtualCentavos !== null && card.faturaAtualCentavos >= 0;
+
+        const faturaMesAtualJaPaga = card.mesVencimentoFaturaAtual === 'proximo_mes';
+        const compAlvo: Competencia = faturaMesAtualJaPaga ? compProximo : compAtual;
+
         const parcelamentosObservados: ParcelamentoObservado[] = card.parcelamentos
           .filter((p) => p.estabelecimento.trim() && p.valorParcelaCentavos > 0)
           .map((p, pIdx) => {
             const restantes = p.parcelasRestantes;
+            const ancorado = restantes !== null && restantes > 0;
+            const conferencias =
+              ancorado && temRefAtual
+                ? [
+                    {
+                      numeroParcela: 1,
+                      mesVencimento: compAlvo,
+                      estado: card.coberturaParcelamentos ?? 'incluida',
+                      dataLancamento: null,
+                    },
+                  ]
+                : [];
             return {
               id: p.id || `parc-${idx + 1}-${pIdx + 1}`,
               estabelecimento: p.estabelecimento.trim(),
               dataCompra: null,
               mesCompra: null,
-              quantidadeOriginal: restantes !== null && restantes > 0 ? restantes : null,
+              quantidadeOriginal: ancorado ? restantes : null,
               valorParcelaCentavos: Math.max(0, p.valorParcelaCentavos),
               valorAproximadoCentavos: null,
-              proximaParcelaNumero: restantes !== null && restantes > 0 ? 1 : null,
-              proximoMesVencimento: restantes !== null && restantes > 0 ? compAtual : null,
-              primeiroMesVencimento: restantes !== null && restantes > 0 ? compAtual : null,
+              proximaParcelaNumero: ancorado ? 1 : null,
+              proximoMesVencimento: ancorado ? compAlvo : null,
+              primeiroMesVencimento: ancorado ? compAlvo : null,
               diaPrevistoLancamento: null,
-              conferencias: [],
+              conferencias,
               canceladoAPartirDe: null,
               observacao:
                 restantes === null
@@ -698,8 +731,34 @@ export function construirEstadoDaEntrevistaCompleta(
             };
           });
 
-        const usaMedia = card.modoValor === 'media' && card.mediaMensalCentavos !== null && card.mediaMensalCentavos > 0;
-        const temRefAtual = card.modoValor === 'atual' && card.faturaAtualCentavos !== null && card.faturaAtualCentavos >= 0;
+        const faturasCard: CartaoCredito['faturas'] = [];
+        if (faturaMesAtualJaPaga) {
+          // Current month's invoice was already paid before starting the app (already reflected in today's bank balance).
+          faturasCard.push({
+            mesVencimento: compAtual,
+            totalReferenciaCentavos: null,
+            dataConferenciaReferencia: hoje,
+            status: 'paga',
+            totalFechadoCentavos: 0,
+            dataFechamentoEfetiva: null,
+            dataVencimentoEfetiva: null,
+            encargosParcialPendentes: false,
+            divergenciaConciliada: true,
+          });
+        }
+        if (temRefAtual) {
+          faturasCard.push({
+            mesVencimento: compAlvo,
+            totalReferenciaCentavos: card.faturaAtualCentavos,
+            dataConferenciaReferencia: hoje,
+            status: 'aberta',
+            totalFechadoCentavos: null,
+            dataFechamentoEfetiva: null,
+            dataVencimentoEfetiva: null,
+            encargosParcialPendentes: false,
+            divergenciaConciliada: false,
+          });
+        }
 
         return {
           id: card.id || `c${idx + 1}`,
@@ -710,7 +769,7 @@ export function construirEstadoDaEntrevistaCompleta(
           mediaMensalCentavos: usaMedia ? card.mediaMensalCentavos : null,
           mediaCobreApenasDemaisGastos: false,
           origemReferencia: null,
-          primeiroMesVencimentoRecorrencias: compAtual,
+          primeiroMesVencimentoRecorrencias: compAlvo,
           coberturaPadraoRecorrencias: usaMedia
             ? 'media_total'
             : temRefAtual
@@ -719,21 +778,7 @@ export function construirEstadoDaEntrevistaCompleta(
           coberturaPorFatura: [],
           recorrenciasMensais,
           parcelamentosObservados,
-          faturas: temRefAtual
-            ? [
-                {
-                  mesVencimento: compAtual,
-                  totalReferenciaCentavos: card.faturaAtualCentavos,
-                  dataConferenciaReferencia: hoje,
-                  status: 'aberta',
-                  totalFechadoCentavos: null,
-                  dataFechamentoEfetiva: null,
-                  dataVencimentoEfetiva: null,
-                  encargosParcialPendentes: false,
-                  divergenciaConciliada: false,
-                },
-              ]
-            : [],
+          faturas: faturasCard,
           compras: [],
           pagamentos: [],
           editadoManual: true,

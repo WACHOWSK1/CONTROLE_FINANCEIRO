@@ -33,7 +33,13 @@ import {
   type RascunhoEntrevistaCompleta,
 } from '../domain/fullInterview';
 import { criarBackupCompleto } from '../domain/importer';
-import { formatarDataBR, hojeSaoPaulo } from '../domain/date';
+import {
+  adicionarMeses,
+  extrairCompetencia,
+  formatarCompetenciaBR,
+  formatarDataBR,
+  hojeSaoPaulo,
+} from '../domain/date';
 import { centavosParaInput, formatBRL, parseBRLParaCentavos, parsePercentualBR } from '../domain/money';
 import type { EstadoCobertura } from '../domain/types';
 import { Badge, Card, IntegerInput, Modal, MoneyInput, MoneyText } from '../components/ui/Primitives';
@@ -358,6 +364,12 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
   const [provData, setProvData] = useState('');
   const [mostrarFormProv, setMostrarFormProv] = useState(false);
 
+  const dataHojeAtual = useMemo(() => hojeSaoPaulo(), []);
+  const compHojeAtual = useMemo(() => extrairCompetencia(dataHojeAtual), [dataHojeAtual]);
+  const compProximoMes = useMemo(() => adicionarMeses(compHojeAtual, 1), [compHojeAtual]);
+  const diaHojeAtual = Number(dataHojeAtual.slice(8, 10));
+  const [cardMesManual, setCardMesManual] = useState<Record<string, boolean>>({});
+
   const passoAtual = PASSOS[indice] ?? PASSOS[0];
   const progressoPct = Math.round(((indice + 1) / PASSOS.length) * 100);
   const resumo = useMemo(() => resumirRascunhoEntrevista(rascunho), [rascunho]);
@@ -365,10 +377,11 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
     () =>
       passoAtual.id === 'resumo_final'
         ? construirEstadoDaEntrevistaCompleta(rascunho, {
+            dataHoje: dataHojeAtual,
             preferenciasAtuais: estado.preferencias,
           })
         : null,
-    [passoAtual.id, rascunho, estado.preferencias],
+    [passoAtual.id, rascunho, dataHojeAtual, estado.preferencias],
   );
 
   const atualizarPerfil = (patch: Partial<RealityProfileDraft>) => {
@@ -448,6 +461,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
     setSalvando(true);
     try {
       const novoEstado = construirEstadoDaEntrevistaCompleta(rascunho, {
+        dataHoje: dataHojeAtual,
         preferenciasAtuais: estado.preferencias,
       });
       await concluirEntrevistaCompleta(novoEstado);
@@ -458,6 +472,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
 
   const handleBaixarCopiaJSON = () => {
     const novoEstado = construirEstadoDaEntrevistaCompleta(rascunho, {
+      dataHoje: dataHojeAtual,
       preferenciasAtuais: estado.preferencias,
     });
     const backup = criarBackupCompleto(novoEstado);
@@ -467,7 +482,7 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `prumo-entrevista-${hojeSaoPaulo()}.json`;
+    a.download = `prumo-entrevista-${dataHojeAtual}.json`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1527,9 +1542,88 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                         label="Dia de vencimento da fatura"
                         sugestoes={[5, 10, 15, 20, 25]}
                         valor={card.diaVencimento}
-                        onChange={(dia) => atualizarCartao(card.id, { diaVencimento: dia })}
+                        onChange={(dia) => {
+                          const patch: Partial<CartaoRascunho> = { diaVencimento: dia };
+                          if (!cardMesManual[card.id]) {
+                            patch.mesVencimentoFaturaAtual =
+                              dia !== null && dia < diaHojeAtual ? 'proximo_mes' : 'mes_atual';
+                          }
+                          atualizarCartao(card.id, patch);
+                        }}
                         rotuloNaoSei="Não lembro o vencimento — informar depois"
                       />
+
+                      {/* Which invoice month is currently open (current month vs next month if this month is already paid) */}
+                      <div className="space-y-2">
+                        <p className="text-xs font-semibold">
+                          Para qual mês vence esta fatura em aberto?
+                        </p>
+                        <div
+                          className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                          role="radiogroup"
+                          aria-label={`Mês de vencimento da fatura em aberto do ${card.nome || `Cartão ${idx + 1}`}`}
+                        >
+                          {[
+                            {
+                              id: 'mes_atual' as const,
+                              titulo: `Este mês (${formatarCompetenciaBR(compHojeAtual, true)})`,
+                              desc: 'Ainda vou pagar neste mês',
+                            },
+                            {
+                              id: 'proximo_mes' as const,
+                              titulo: `Próximo mês (${formatarCompetenciaBR(compProximoMes, true)})`,
+                              desc: 'A deste mês já foi paga',
+                            },
+                          ].map((opt) => {
+                            const ativo = card.mesVencimentoFaturaAtual === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                role="radio"
+                                aria-checked={ativo}
+                                onClick={() => {
+                                  setCardMesManual((prev) => ({ ...prev, [card.id]: true }));
+                                  atualizarCartao(card.id, { mesVencimentoFaturaAtual: opt.id });
+                                }}
+                                className="p-2.5 rounded-xl text-left border transition-colors min-h-[54px]"
+                                style={{
+                                  backgroundColor: ativo
+                                    ? 'var(--color-primary-subtle)'
+                                    : 'var(--color-surface)',
+                                  borderColor: ativo
+                                    ? 'var(--color-primary)'
+                                    : 'var(--color-border-strong)',
+                                }}
+                              >
+                                <strong
+                                  className="block text-xs leading-tight"
+                                  style={{ color: ativo ? 'var(--color-primary)' : 'var(--color-text)' }}
+                                >
+                                  {opt.titulo}
+                                </strong>
+                                <span
+                                  className="block text-[11px] mt-0.5"
+                                  style={{ color: 'var(--color-text-secondary)' }}
+                                >
+                                  {opt.desc}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                        {card.mesVencimentoFaturaAtual === 'proximo_mes' && (
+                          <p className="text-[11px] leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+                            A fatura de {formatarCompetenciaBR(compHojeAtual, true)} ficará marcada
+                            como já paga (sem descontar do seu saldo atual){' '}
+                            {card.modoValor === 'atual'
+                              ? `e o valor aberto acima entrará em ${formatarCompetenciaBR(compProximoMes, true)}.`
+                              : card.modoValor === 'media'
+                                ? `e a média mensal informada acima começará a valer em ${formatarCompetenciaBR(compProximoMes, true)}.`
+                                : `e você poderá informar o valor da fatura de ${formatarCompetenciaBR(compProximoMes, true)} quando quiser.`}
+                          </p>
+                        )}
+                      </div>
 
                       {/* Collapsible optional technical fields (Closing day & Credit limit) */}
                       <div className="pt-1 border-t" style={{ borderColor: 'var(--color-border)' }}>
@@ -1872,6 +1966,54 @@ export const FullSetupInterviewPage: React.FC<FullSetupInterviewPageProps> = ({
                                   + Incluir parcela
                                 </button>
                               </div>
+
+                              {card.modoValor === 'atual' &&
+                                card.faturaAtualCentavos !== null &&
+                                card.parcelamentos.some(
+                                  (p) => p.parcelasRestantes !== null && p.parcelasRestantes > 0,
+                                ) && (
+                                  <div
+                                    className="pt-2 border-t space-y-1.5"
+                                    style={{ borderColor: 'var(--color-border)' }}
+                                  >
+                                    <p className="text-[11px] font-semibold">
+                                      Essas parcelas já estão dentro do valor da fatura atual informado acima?
+                                    </p>
+                                    <div className="grid grid-cols-3 gap-1.5">
+                                      {(
+                                        [
+                                          { id: 'incluida', label: 'Já estão' },
+                                          { id: 'nao_incluida', label: 'Vão cair' },
+                                          { id: 'a_conferir', label: 'Não sei' },
+                                        ] as Array<{ id: EstadoCobertura; label: string }>
+                                      ).map((op) => (
+                                        <button
+                                          key={op.id}
+                                          type="button"
+                                          aria-pressed={card.coberturaParcelamentos === op.id}
+                                          onClick={() =>
+                                            atualizarCartao(card.id, {
+                                              coberturaParcelamentos: op.id,
+                                            })
+                                          }
+                                          className="min-h-[34px] rounded-lg text-[11px] font-semibold border"
+                                          style={{
+                                            backgroundColor:
+                                              card.coberturaParcelamentos === op.id
+                                                ? 'var(--color-primary-subtle)'
+                                                : 'var(--color-surface)',
+                                            borderColor:
+                                              card.coberturaParcelamentos === op.id
+                                                ? 'var(--color-primary)'
+                                                : 'var(--color-border-strong)',
+                                          }}
+                                        >
+                                          {op.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
                             </div>
                           </div>
                         )}

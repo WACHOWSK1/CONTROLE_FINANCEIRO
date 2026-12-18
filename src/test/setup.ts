@@ -25,15 +25,19 @@ function createMemoryStorage(): Storage {
   };
 }
 
+function isCompleteStorage(candidate: Partial<Storage> | undefined): candidate is Storage {
+  return Boolean(
+    candidate &&
+      typeof candidate.getItem === 'function' &&
+      typeof candidate.setItem === 'function' &&
+      typeof candidate.removeItem === 'function' &&
+      typeof candidate.clear === 'function',
+  );
+}
+
 function ensureWebStorage(prop: 'localStorage' | 'sessionStorage'): void {
   const current = (globalThis as Record<string, unknown>)[prop] as Partial<Storage> | undefined;
-  if (
-    current &&
-    typeof current.getItem === 'function' &&
-    typeof current.setItem === 'function' &&
-    typeof current.removeItem === 'function' &&
-    typeof current.clear === 'function'
-  ) {
+  if (isCompleteStorage(current)) {
     return;
   }
 
@@ -41,10 +45,7 @@ function ensureWebStorage(prop: 'localStorage' | 'sessionStorage'): void {
     typeof window !== 'undefined'
       ? (window[prop] as Partial<Storage> | undefined)
       : undefined;
-  const storage: Storage =
-    winStorage && typeof winStorage.clear === 'function' && typeof winStorage.getItem === 'function'
-      ? (winStorage as Storage)
-      : createMemoryStorage();
+  const storage: Storage = isCompleteStorage(winStorage) ? winStorage : createMemoryStorage();
 
   Object.defineProperty(globalThis, prop, {
     value: storage,

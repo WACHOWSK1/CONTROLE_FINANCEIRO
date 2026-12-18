@@ -58,6 +58,7 @@ export interface ParamsMovimentoRapido {
   meioPagamento: Exclude<TipoMeioPagamento, 'credito' | 'transferencia'>;
   data: DataCivil;
   mesFinanciado?: Competencia;
+  estadoInicial?: 'confirmado' | 'previsto';
   essencial?: boolean;
   extraordinaria?: boolean;
   nota?: string | null;
@@ -77,6 +78,7 @@ export function registrarMovimentoCaixa(
 
   const id = gerarId('mov');
   const mesFin = params.mesFinanciado ?? extrairCompetencia(params.data);
+  const estadoMov = params.estadoInicial ?? 'confirmado';
   const novoMov: MovimentoCaixa = {
     id,
     chaveOcorrencia: null,
@@ -85,14 +87,14 @@ export function registrarMovimentoCaixa(
     contaId: params.contaId,
     categoriaId: params.categoriaId,
     meioPagamento: params.meioPagamento,
-    estado: 'confirmado',
+    estado: estadoMov,
     origem: 'informado',
     valorPrevistoCentavos: params.valorCentavos,
-    valorRealizadoCentavos: params.valorCentavos,
+    valorRealizadoCentavos: estadoMov === 'confirmado' ? params.valorCentavos : null,
     desvioCentavos: 0,
     dataOcorrencia: params.data,
     dataVencimento: params.data,
-    dataPagamento: params.data,
+    dataPagamento: estadoMov === 'confirmado' ? params.data : null,
     mesFinanciado: mesFin,
     essencial: params.essencial ?? false,
     extraordinaria: params.extraordinaria ?? false,
@@ -698,6 +700,100 @@ export function fecharFaturaCartao(
             },
           ];
       return { ...c, faturas };
+    }),
+  });
+}
+
+/**
+ * Marks an invoice as already paid prior to or outside the app WITHOUT debiting any bank account
+ * (prevents double-subtracting from the opening balance when the user starts mid-month).
+ */
+export function marcarFaturaJaPagaSemDebitarSaldo(
+  estado: EstadoApp,
+  cartaoId: string,
+  mesVencimento: Competencia,
+  dataConferencia?: DataCivil,
+): EstadoApp {
+  const alvo = estado.cartoes.find((c) => c.id === cartaoId);
+  if (!alvo) return estado;
+  // Never overwrite an invoice that already has active recorded bank payments (would create phantom credit)
+  const temPagamentoAtivo = alvo.pagamentos.some(
+    (p) => p.mesVencimento === mesVencimento && !p.cancelado && p.valorCentavos > 0,
+  );
+  if (temPagamentoAtivo) return estado;
+
+  const dataRef = dataConferencia ?? estado.dataReferenciaHoje;
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) => {
+      if (c.id !== cartaoId) return c;
+      const existe = c.faturas.some((f) => f.mesVencimento === mesVencimento);
+      const faturas = existe
+        ? c.faturas.map((f) =>
+            f.mesVencimento === mesVencimento
+              ? {
+                  ...f,
+                  status: 'paga' as const,
+                  totalFechadoCentavos: 0,
+                  totalAtualizadoCredorCentavos: null,
+                  dataConferenciaReferencia: dataRef,
+                  encargosParcialPendentes: false,
+                  divergenciaConciliada: true,
+                  rotativoAtivo: false,
+                }
+              : f,
+          )
+        : [
+            ...c.faturas,
+            {
+              mesVencimento,
+              totalReferenciaCentavos: null,
+              dataConferenciaReferencia: dataRef,
+              status: 'paga' as const,
+              totalFechadoCentavos: 0,
+              totalAtualizadoCredorCentavos: null,
+              dataFechamentoEfetiva: null,
+              dataVencimentoEfetiva: null,
+              encargosParcialPendentes: false,
+              divergenciaConciliada: true,
+              rotativoAtivo: false,
+            },
+          ];
+      return { ...c, faturas };
+    }),
+  });
+}
+
+/**
+ * Reopens a closed or already-paid invoice so the user can edit its reference/closed total again.
+ * Preserves any recorded bank payments intact.
+ */
+export function reabrirFaturaCartao(
+  estado: EstadoApp,
+  cartaoId: string,
+  mesVencimento: Competencia,
+): EstadoApp {
+  return avancarRevisao({
+    ...estado,
+    cartoes: estado.cartoes.map((c) => {
+      if (c.id !== cartaoId) return c;
+      return {
+        ...c,
+        faturas: c.faturas.map((f) => {
+          if (f.mesVencimento !== mesVencimento) return f;
+          const eraPagaSinteticaZerada =
+            f.status === 'paga' &&
+            f.totalFechadoCentavos === 0 &&
+            f.totalReferenciaCentavos === 0;
+          return {
+            ...f,
+            status: 'aberta' as const,
+            totalReferenciaCentavos: eraPagaSinteticaZerada ? null : f.totalReferenciaCentavos,
+            totalFechadoCentavos: null,
+            divergenciaConciliada: false,
+          };
+        }),
+      };
     }),
   });
 }

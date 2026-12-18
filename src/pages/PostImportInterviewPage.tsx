@@ -30,9 +30,11 @@ import {
   gerarPassosEntrevista,
   listarMesesProximosParaSelecao,
   listarParcelamentosPendentes,
+  listarParcelasObservadasAConferirNaFatura,
   listarRecorrenciasAConferirNaFatura,
   obterPrimeiraFaturaAbertaComReferencia,
   type DecisaoParcelamentoEntrevista,
+  type ParcelaObservadaAConferir,
   type PassoEntrevista,
 } from '../domain/interview';
 import { calcularSaldosContas } from '../domain/cashflow';
@@ -318,6 +320,17 @@ export const PostImportInterviewPage: React.FC = () => {
       const fat = obterPrimeiraFaturaAbertaComReferencia(c);
       if (fat) {
         mapa[c.id] = listarRecorrenciasAConferirNaFatura(c, fat.mesVencimento).map((r) => r.id);
+      }
+    }
+    return mapa;
+  });
+
+  const [parcelasAConferirPorCartao] = useState<Record<string, ParcelaObservadaAConferir[]>>(() => {
+    const mapa: Record<string, ParcelaObservadaAConferir[]> = {};
+    for (const c of estado.cartoes) {
+      const fat = obterPrimeiraFaturaAbertaComReferencia(c);
+      if (fat) {
+        mapa[c.id] = listarParcelasObservadasAConferirNaFatura(c, fat.mesVencimento);
       }
     }
     return mapa;
@@ -628,6 +641,10 @@ export const PostImportInterviewPage: React.FC = () => {
         }
       } else if (p.tipo === 'cobertura_fatura' && p.cartaoId && p.mesReferenciaFatura) {
         const ids = recorrenciasAConferirPorCartao[p.cartaoId] ?? [];
+        const parcelasAlvo = (parcelasAConferirPorCartao[p.cartaoId] ?? []).map((pa) => ({
+          parcelamentoId: pa.parcelamentoId,
+          numeroParcela: pa.numeroParcela,
+        }));
         const cob = coberturaCartoes[p.cartaoId] ?? 'a_conferir';
         ok = await atualizarEstado((atual) =>
           aplicarRespostaCoberturaFaturaEmLote(
@@ -636,6 +653,7 @@ export const PostImportInterviewPage: React.FC = () => {
             p.mesReferenciaFatura!,
             ids,
             cob,
+            parcelasAlvo,
           ),
         );
       } else if (p.tipo === 'parcelas_revisao' && p.cartaoId) {
@@ -1292,7 +1310,18 @@ export const PostImportInterviewPage: React.FC = () => {
             const refCentavos = fat?.totalReferenciaCentavos ?? 0;
             const ids = recorrenciasAConferirPorCartao[cartaoDoPasso.id] ?? [];
             const itens = cartaoDoPasso.recorrenciasMensais.filter((r) => ids.includes(r.id));
-            const somaItens = itens.reduce((acc, r) => acc + r.valorPrevistoCentavos, 0);
+            const itensParc = parcelasAConferirPorCartao[cartaoDoPasso.id] ?? [];
+            const somaItens =
+              itens.reduce((acc, r) => acc + r.valorPrevistoCentavos, 0) +
+              itensParc.reduce((acc, pa) => acc + pa.valorCentavos, 0);
+            const temRec = itens.length > 0;
+            const temParc = itensParc.length > 0;
+            const rotuloGrupo =
+              temRec && temParc
+                ? 'assinaturas e parcelas'
+                : temParc
+                  ? 'parcelas'
+                  : 'assinaturas';
             const escolha = coberturaCartoes[cartaoDoPasso.id] ?? 'a_conferir';
 
             return (
@@ -1309,7 +1338,7 @@ export const PostImportInterviewPage: React.FC = () => {
                     {cartaoDoPasso.nome} • {formatarCompetenciaBR(passoAtual.mesReferenciaFatura, true)}
                   </div>
                   <h1 className="font-display font-extrabold text-2xl leading-tight">
-                    As assinaturas do {cartaoDoPasso.nome} já estão dentro dos{' '}
+                    As {rotuloGrupo} do {cartaoDoPasso.nome} já estão dentro dos{' '}
                     {fmtValor(refCentavos)}?
                   </h1>
                   <p
@@ -1317,7 +1346,7 @@ export const PostImportInterviewPage: React.FC = () => {
                     style={{ color: 'var(--color-text-secondary)' }}
                   >
                     Sua fatura aberta está em <strong>{fmtValor(refCentavos)}</strong>. Queremos
-                    saber se estas cobranças mensais já foram lançadas nela:
+                    saber se estes lançamentos já foram incluídos nela:
                   </p>
                 </div>
 
@@ -1331,17 +1360,36 @@ export const PostImportInterviewPage: React.FC = () => {
                         </strong>
                       </li>
                     ))}
+                    {itensParc.map((pa) => (
+                      <li
+                        key={`parc:${pa.parcelamentoId}:${pa.numeroParcela}`}
+                        className="py-2 flex items-center justify-between gap-2"
+                      >
+                        <span className="truncate">
+                          {pa.estabelecimento} ({pa.numeroParcela}/{pa.quantidadeOriginal})
+                        </span>
+                        <strong className="tabular-nums shrink-0">
+                          {fmtValor(pa.valorCentavos)}
+                        </strong>
+                      </li>
+                    ))}
                   </ul>
                   <div
                     className="pt-2 border-t flex items-center justify-between text-xs font-bold"
                     style={{ borderColor: 'var(--color-border)' }}
                   >
-                    <span>Soma destas assinaturas</span>
+                    <span>
+                      {temRec && temParc
+                        ? 'Soma destes itens'
+                        : temParc
+                          ? 'Soma destas parcelas'
+                          : 'Soma destas assinaturas'}
+                    </span>
                     <span className="tabular-nums">{fmtValor(somaItens)}</span>
                   </div>
                 </Card>
 
-                <div className="space-y-3" role="radiogroup" aria-label="Cobertura das assinaturas na fatura">
+                <div className="space-y-3" role="radiogroup" aria-label={`Cobertura das ${rotuloGrupo} na fatura`}>
                   <OptionCard
                     selected={escolha === 'incluida'}
                     onClick={() =>

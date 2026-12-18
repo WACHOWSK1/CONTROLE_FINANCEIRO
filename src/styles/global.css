@@ -23,8 +23,17 @@
     background-color: var(--color-bg);
     color: var(--color-text);
     line-height: 1.5;
+    caret-color: transparent;
     /* Use overflow-x: clip (NEVER overflow-x: hidden on html+body) so Android Chrome native vertical scrolling & sticky headers never lock */
     overflow-x: clip;
+  }
+
+  input,
+  textarea,
+  [contenteditable='true'],
+  [contenteditable=''],
+  [contenteditable='plaintext-only'] {
+    caret-color: auto;
   }
 
   h1,
@@ -59,6 +68,12 @@
     font: inherit;
     color: inherit;
     -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  [role='button'],
+  [role='tab'] {
+    user-select: none;
   }
 
   button:not(:disabled) {

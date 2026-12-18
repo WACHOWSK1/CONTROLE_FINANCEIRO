@@ -326,6 +326,87 @@ export function calcularAportePorPrazo(
   };
 }
 
+function listarEntradasFirmesAgenda(
+  estado: EstadoApp,
+  dataCivil: DataCivil,
+  dataFim: DataCivil,
+  contasOpIds: Set<string>,
+  contaPadraoId: string,
+): Array<{
+  dataVencimento: DataCivil;
+  contaId: string;
+  valorPrevistoCentavos: Centavos;
+  fonte: 'movimento' | 'folha';
+}> {
+  const resultado: Array<{
+    dataVencimento: DataCivil;
+    contaId: string;
+    valorPrevistoCentavos: Centavos;
+    fonte: 'movimento' | 'folha';
+  }> = [];
+  const chavesSalarioRegistradas = new Set<string>();
+
+  for (const m of estado.movimentos) {
+    if (m.estado === 'cancelado') continue;
+    if (m.chaveOcorrencia?.startsWith('salario:')) {
+      chavesSalarioRegistradas.add(m.chaveOcorrencia);
+    }
+    if (
+      m.estado === 'previsto' &&
+      m.tipo === 'entrada' &&
+      contasOpIds.has(m.contaId) &&
+      m.dataVencimento !== null &&
+      compararDatas(m.dataVencimento, dataFim) <= 0
+    ) {
+      const ehSalarioFolha =
+        Boolean(m.chaveOcorrencia?.startsWith('salario:')) && m.meioPagamento === 'folha';
+      const dataValida =
+        m.origem !== 'estimativa'
+          ? compararDatas(m.dataVencimento, dataCivil) >= 0
+          : ehSalarioFolha && compararDatas(m.dataVencimento, dataCivil) > 0;
+      if (dataValida) {
+        resultado.push({
+          dataVencimento: m.dataVencimento,
+          contaId: m.contaId,
+          valorPrevistoCentavos: m.valorPrevistoCentavos,
+          fonte: 'movimento',
+        });
+      }
+    }
+  }
+
+  // Include scheduled monthly salary from estado.folha when habitual credit day is known (e.g., FullSetupInterview)
+  if (
+    estado.folha &&
+    estado.folha.diaHabitualCredito !== null &&
+    estado.folha.liquidoCreditadoCentavos > 0
+  ) {
+    let cur = extrairCompetencia(dataCivil);
+    const compFim = extrairCompetencia(dataFim);
+    for (let i = 0; i < 16; i++) {
+      const chave = `salario:${cur}`;
+      if (
+        compararCompetencias(cur, estado.folha.primeiroMesFinanciado) >= 0 &&
+        !chavesSalarioRegistradas.has(chave)
+      ) {
+        const dtSal = resolverDiaNoMes(cur, estado.folha.diaHabitualCredito);
+        if (compararDatas(dtSal, dataCivil) > 0 && compararDatas(dtSal, dataFim) <= 0) {
+          resultado.push({
+            dataVencimento: dtSal,
+            contaId: contaPadraoId,
+            valorPrevistoCentavos: estado.folha.liquidoCreditadoCentavos,
+            fonte: 'folha',
+          });
+        }
+      }
+      if (compararCompetencias(cur, compFim) >= 0) break;
+      cur = adicionarMeses(cur, 1);
+    }
+  }
+
+  return resultado.sort((a, b) => compararDatas(a.dataVencimento, b.dataVencimento));
+}
+
 /**
  * Computes safe reserve capacity right now:
  * min(usable cash today, lowest projected free cash over the next 30 days), floored at 0.
@@ -373,10 +454,11 @@ export function calcularValorQueCabeReservarAgora(
     }
   }
 
+  const compAtualCheck = extrairCompetencia(dataCivil);
   const dataLimiteCheck = adicionarDias(dataCivil, 30);
   const comps30Check: Competencia[] = [];
   {
-    let cur = extrairCompetencia(dataCivil);
+    let cur = compAtualCheck;
     const fimC = extrairCompetencia(dataLimiteCheck);
     for (let i = 0; i < 4; i++) {
       comps30Check.push(cur);
@@ -392,8 +474,13 @@ export function calcularValorQueCabeReservarAgora(
       const fat = calcularFaturaMes(card, comp, {
         hipotese: estado.planejamento.hipoteseFaturaNoCalendario,
       });
+      const antesDoInicioCartao = Boolean(
+        card.primeiroMesVencimentoRecorrencias &&
+          compararCompetencias(comp, card.primeiroMesVencimentoRecorrencias) < 0,
+      );
       // Only block on incomplete invoices due inside the 30-day window
-      // (or with unknown due date, or explicitly tracked as open/unpaid in card.faturas)
+      // (or with unknown due date, or explicitly tracked as open/unpaid in card.faturas,
+      // or current-month incomplete invoice when not prior to card start)
       const temFaturaExplicitaAberta = card.faturas.some(
         (f) => f.mesVencimento === comp && f.status !== 'paga',
       );
@@ -401,8 +488,9 @@ export function calcularValorQueCabeReservarAgora(
         !fat.dataVencimento ||
         (compararDatas(fat.dataVencimento, dataCivil) >= 0 &&
           compararDatas(fat.dataVencimento, dataLimiteCheck) <= 0) ||
-        (compararDatas(fat.dataVencimento, dataCivil) < 0 && temFaturaExplicitaAberta);
-      if (fat.incompleta && venceDentroJanela) {
+        (compararDatas(fat.dataVencimento, dataCivil) < 0 &&
+          (temFaturaExplicitaAberta || (comp === compAtualCheck && !antesDoInicioCartao)));
+      if (fat.incompleta && venceDentroJanela && (!antesDoInicioCartao || temFaturaExplicitaAberta)) {
         motivosBloqueio.push(fat.mensagemIncompleta ?? `o valor da fatura do ${card.nome}`);
       }
     }
@@ -436,6 +524,13 @@ export function calcularValorQueCabeReservarAgora(
     mapaEventos.set(dEf, arr);
   };
 
+  const entradasAgenda30 = listarEntradasFirmesAgenda(
+    estado,
+    dataCivil,
+    dataLimite,
+    contasOpIds,
+    contaPadraoId,
+  );
   for (const m of estado.movimentos) {
     if (m.estado !== 'previsto') continue;
     if (!contasOpIds.has(m.contaId)) continue;
@@ -449,17 +544,78 @@ export function calcularValorQueCabeReservarAgora(
       if (valorLiq > 0) {
         pushEv(d, { tipo: 'saida', valor: valorLiq, contaId: m.contaId });
       }
-    } else if (m.tipo === 'entrada' && m.origem !== 'estimativa') {
-      pushEv(d, { tipo: 'entrada', valor: m.valorPrevistoCentavos, contaId: m.contaId });
+    } else if (m.tipo === 'entrada') {
+      const ehSalarioFolhaFuturo =
+        Boolean(m.chaveOcorrencia?.startsWith('salario:')) &&
+        m.meioPagamento === 'folha' &&
+        m.dataVencimento !== null &&
+        compararDatas(m.dataVencimento, dataCivil) > 0;
+      if (m.origem !== 'estimativa' || ehSalarioFolhaFuturo) {
+        pushEv(d, { tipo: 'entrada', valor: m.valorPrevistoCentavos, contaId: m.contaId });
+      }
+    }
+  }
+  for (const ent of entradasAgenda30) {
+    if (ent.fonte === 'folha') {
+      pushEv(ent.dataVencimento, {
+        tipo: 'entrada',
+        valor: ent.valorPrevistoCentavos,
+        contaId: ent.contaId,
+      });
     }
   }
 
-  const comps30: Competencia[] = [adicionarMeses(extrairCompetencia(dataCivil), -1), ...comps30Check];
+  // Reserve unspent essential category budgets falling inside the 30-day window (aligned with calcularQuantoCabeGastarHoje)
+  for (const comp of comps30Check) {
+    if (estado.folha && compararCompetencias(comp, estado.folha.primeiroMesFinanciado) < 0) continue;
+    const prevComp = calcularPrevisaoMensal(estado, comp, 0);
+    for (const cat of prevComp.categoriasDetalhe) {
+      if (!cat.essencial || cat.restanteCentavos <= 0) continue;
+      const catObj = estado.categorias.find((c) => c.id === cat.categoriaId);
+      if (comp === compAtualCheck) {
+        const dtCat =
+          catObj && catObj.diaVencimento !== null
+            ? resolverDiaNoMes(comp, catObj.diaVencimento)
+            : dataCivil;
+        pushEv(compararDatas(dtCat, dataCivil) >= 0 ? dtCat : dataCivil, {
+          tipo: 'saida',
+          valor: cat.restanteCentavos,
+          contaId: contaPadraoId,
+        });
+      } else if (catObj && catObj.diaVencimento !== null) {
+        const dtCat = resolverDiaNoMes(comp, catObj.diaVencimento);
+        if (compararDatas(dtCat, dataLimite) <= 0) {
+          pushEv(dtCat, {
+            tipo: 'saida',
+            valor: cat.restanteCentavos,
+            contaId: contaPadraoId,
+          });
+        }
+      }
+    }
+  }
+
+  const comps30: Competencia[] = [adicionarMeses(compAtualCheck, -1), ...comps30Check];
   for (const card of estado.cartoes) {
     for (const comp of comps30) {
+      const ehMesAnterior = compararCompetencias(comp, compAtualCheck) < 0;
+      const temRegistroFatura = card.faturas.some((f) => f.mesVencimento === comp);
       const fat = calcularFaturaMes(card, comp, {
         hipotese: estado.planejamento.hipoteseFaturaNoCalendario,
       });
+      if (
+        ehMesAnterior &&
+        fat.modoCalculo === 'media' &&
+        !temRegistroFatura &&
+        !fat.itens.some(
+          (i) =>
+            i.origem === 'compra_nova' ||
+            i.origem === 'estorno' ||
+            i.origem === 'parcelamento_observado',
+        )
+      ) {
+        continue;
+      }
       if (fat.dataVencimento && fat.saldoPendenteCentavos > 0) {
         pushEv(fat.dataVencimento, {
           tipo: 'saida',
@@ -548,18 +704,14 @@ export function avaliarAlertasFinanceiros(
   const contasOpIds = new Set(porConta.map((c) => c.contaId));
   const contaPadraoId = porConta[0]?.contaId ?? 'principal';
 
-  // Determine next firm credit date (confirmed date & non-estimate origin)
-  const entradasFirmesFuturas = estado.movimentos
-    .filter(
-      (m) =>
-        m.estado === 'previsto' &&
-        m.tipo === 'entrada' &&
-        contasOpIds.has(m.contaId) &&
-        m.origem !== 'estimativa' &&
-        m.dataVencimento !== null &&
-        compararDatas(m.dataVencimento, dataCivil) >= 0,
-    )
-    .sort((a, b) => compararDatas(a.dataVencimento!, b.dataVencimento!));
+  // Determine next firm credit date (confirmed-date movements + scheduled folha salary)
+  const entradasFirmesFuturas = listarEntradasFirmesAgenda(
+    estado,
+    dataCivil,
+    adicionarDias(dataCivil, 120),
+    contasOpIds,
+    contaPadraoId,
+  );
 
   const proximaEntradaFirme = entradasFirmesFuturas[0] ?? null;
   const janelaParcial = proximaEntradaFirme === null;
@@ -631,14 +783,31 @@ export function avaliarAlertasFinanceiros(
   const compsCartao = Array.from(compsCartaoSet);
   for (const card of estado.cartoes) {
     for (const comp of compsCartao) {
+      const ehMesAnterior = compararCompetencias(comp, compAtual) < 0;
       const fatObj = card.faturas.find((f) => f.mesVencimento === comp);
       const fat = calcularFaturaMes(card, comp, {
         hipotese: estado.planejamento.hipoteseFaturaNoCalendario,
       });
+      // Never synthesize a phantom overdue invoice purely from monthly average on past months
+      if (
+        ehMesAnterior &&
+        fat.modoCalculo === 'media' &&
+        !fatObj &&
+        !fat.itens.some(
+          (i) =>
+            i.origem === 'compra_nova' ||
+            i.origem === 'estorno' ||
+            i.origem === 'parcelamento_observado',
+        )
+      ) {
+        continue;
+      }
       const valorAberto =
-        fatObj?.totalAtualizadoCredorCentavos != null
-          ? Math.max(0, fatObj.totalAtualizadoCredorCentavos - fat.totalPagoCentavos)
-          : fat.saldoPendenteCentavos;
+        fatObj?.status === 'paga' && fat.saldoPendenteCentavos === 0
+          ? 0
+          : fatObj?.totalAtualizadoCredorCentavos != null
+            ? Math.max(0, fatObj.totalAtualizadoCredorCentavos - fat.totalPagoCentavos)
+            : fat.saldoPendenteCentavos;
 
       if (valorAberto > 0 && (fatObj?.rotativoAtivo || fat.dataVencimento)) {
         const venc = fat.dataVencimento ?? dataCivil;
@@ -1553,7 +1722,7 @@ export function avaliarAlertasFinanceiros(
         const dtSal = resolverDiaNoMes(cur, estado.folha.diaHabitualCredito);
         if (compararDatas(dtSal, dataAlvo) >= 0) break;
         if (
-          compararDatas(dtSal, dataCivil) >= 0 &&
+          compararDatas(dtSal, dataCivil) > 0 &&
           compararCompetencias(cur, estado.folha.primeiroMesFinanciado) >= 0
         ) {
           datasSet.add(dtSal);

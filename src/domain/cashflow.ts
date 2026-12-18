@@ -756,11 +756,30 @@ export function calcularQuantoCabeGastarHoje(
 
     for (const comp of compsParaFaturas) {
       const ehMesAnterior = compararCompetencias(comp, compHoje) < 0;
+      const temRegistroFatura = cartao.faturas.some((f) => f.mesVencimento === comp);
+      const antesDoInicioCartao = Boolean(
+        cartao.primeiroMesVencimentoRecorrencias &&
+          compararCompetencias(comp, cartao.primeiroMesVencimentoRecorrencias) < 0,
+      );
       const fatura = calcularFaturaMes(cartao, comp, {
         hipotese: estado.planejamento.hipoteseFaturaNoCalendario,
       });
 
-      if (!ehMesAnterior && fatura.incompleta) {
+      if (
+        ehMesAnterior &&
+        fatura.modoCalculo === 'media' &&
+        !temRegistroFatura &&
+        !fatura.itens.some(
+          (i) =>
+            i.origem === 'compra_nova' ||
+            i.origem === 'estorno' ||
+            i.origem === 'parcelamento_observado',
+        )
+      ) {
+        continue;
+      }
+
+      if (!ehMesAnterior && fatura.incompleta && (!antesDoInicioCartao || temRegistroFatura)) {
         pendenciasBloqueantes.push(fatura.mensagemIncompleta ?? `Falta a fatura do ${cartao.nome}.`);
       }
 
@@ -1117,6 +1136,22 @@ export interface ParametrosSimulacaoCompra {
   quantidadeParcelas: number;
   primeiroMesVencimento: Competencia;
   categoriaId?: string | null;
+  /** For cash/Pix/debit in the current month: true checks today's balance before next salary; false evaluates after salary credit */
+  gastarAntesDoProximoSalario?: boolean;
+}
+
+export interface AvaliacaoCaixaAntesSalario {
+  aplicavel: boolean;
+  totalImediatoCentavos: Centavos;
+  proximaEntradaSalarialData: DataCivil | null;
+  saldoAtualContaCentavos: Centavos;
+  saldoLivreAntesSalarioCentavos: Centavos;
+  disponivelHojeCentavos: Centavos | null;
+  conclusivo: boolean;
+  inconclusivoHoje: boolean;
+  cabeHojeAntesSalario: boolean;
+  faltaHojeCentavos: Centavos;
+  cabeAposProximoSalario: boolean;
 }
 
 export interface ImpactoMesCompra {
@@ -1133,6 +1168,9 @@ export interface ImpactoMesCompra {
 export interface ResultadoSimulacaoCompra {
   parcelasValores: Centavos[];
   mesesAfetados: ImpactoMesCompra[];
+  /** Full multi-month horizon (before vs after), including any pre-horizon affected months */
+  projecaoCompletaMeses: ImpactoMesCompra[];
+  avaliacaoCaixaHoje: AvaliacaoCaixaAntesSalario;
   primeiroMesNegativo: Competencia | null;
   impactoNaReservaCentavos: Centavos;
   avisoMediaCartao: string | null;
@@ -1140,18 +1178,113 @@ export interface ResultadoSimulacaoCompra {
   cabeSemNegativar: boolean;
 }
 
+function avaliarCaixaImediatoAntesSalario(
+  estado: EstadoApp,
+  totalImediatoCentavos: Centavos,
+  cabeMensalSemNegativar: boolean,
+): AvaliacaoCaixaAntesSalario {
+  const hojeCalc = calcularQuantoCabeGastarHoje(estado);
+  const inconclusivoBase = !hojeCalc.conclusivo && hojeCalc.disponivelParaExtrasHojeCentavos === null;
+
+  if (totalImediatoCentavos <= 0) {
+    return {
+      aplicavel: false,
+      totalImediatoCentavos: 0,
+      proximaEntradaSalarialData: hojeCalc.proximaEntradaSalarialData,
+      saldoAtualContaCentavos: hojeCalc.saldoInicialOperacionalCentavos,
+      saldoLivreAntesSalarioCentavos: hojeCalc.menorSaldoProjetadoCentavos,
+      disponivelHojeCentavos: hojeCalc.disponivelParaExtrasHojeCentavos,
+      conclusivo: hojeCalc.conclusivo,
+      inconclusivoHoje: inconclusivoBase,
+      cabeHojeAntesSalario: !inconclusivoBase,
+      faltaHojeCentavos: 0,
+      cabeAposProximoSalario: cabeMensalSemNegativar,
+    };
+  }
+
+  if (inconclusivoBase) {
+    return {
+      aplicavel: true,
+      totalImediatoCentavos,
+      proximaEntradaSalarialData: hojeCalc.proximaEntradaSalarialData,
+      saldoAtualContaCentavos: hojeCalc.saldoInicialOperacionalCentavos,
+      saldoLivreAntesSalarioCentavos: hojeCalc.menorSaldoProjetadoCentavos,
+      disponivelHojeCentavos: null,
+      conclusivo: false,
+      inconclusivoHoje: true,
+      cabeHojeAntesSalario: false,
+      faltaHojeCentavos: 0,
+      cabeAposProximoSalario: cabeMensalSemNegativar,
+    };
+  }
+
+  const margemReal = Math.min(
+    hojeCalc.saldoInicialOperacionalCentavos,
+    hojeCalc.menorSaldoProjetadoCentavos,
+  );
+  const cabeHojeAntesSalario = margemReal >= totalImediatoCentavos;
+  const faltaHojeCentavos = cabeHojeAntesSalario
+    ? 0
+    : Math.max(0, totalImediatoCentavos - Math.max(0, margemReal));
+
+  return {
+    aplicavel: true,
+    totalImediatoCentavos,
+    proximaEntradaSalarialData: hojeCalc.proximaEntradaSalarialData,
+    saldoAtualContaCentavos: hojeCalc.saldoInicialOperacionalCentavos,
+    saldoLivreAntesSalarioCentavos: hojeCalc.menorSaldoProjetadoCentavos,
+    disponivelHojeCentavos: hojeCalc.disponivelParaExtrasHojeCentavos,
+    conclusivo: hojeCalc.conclusivo,
+    inconclusivoHoje: false,
+    cabeHojeAntesSalario,
+    faltaHojeCentavos,
+    cabeAposProximoSalario: cabeMensalSemNegativar,
+  };
+}
+
+function calcularDeltaCartaoNaCompetencia(
+  estado: EstadoApp,
+  cartaoId: string,
+  comp: Competencia,
+  acrescimoCentavos: Centavos,
+  hipotese: 'prudente' | 'minima',
+): { deltaCentavos: Centavos; incompleta: boolean; usaMedia: boolean } {
+  const cartao = estado.cartoes.find((c) => c.id === cartaoId);
+  if (!cartao || acrescimoCentavos === 0) {
+    return { deltaCentavos: acrescimoCentavos, incompleta: false, usaMedia: false };
+  }
+  const resumo = calcularFaturaMes(cartao, comp, { hipotese });
+  if (resumo.modoCalculo === 'media' && !cartao.mediaCobreApenasDemaisGastos) {
+    const novoTotal = Math.max(
+      resumo.totalSelecionadoCentavos,
+      resumo.pisoConhecidoCentavos + acrescimoCentavos,
+    );
+    return {
+      deltaCentavos: novoTotal - resumo.totalSelecionadoCentavos,
+      incompleta: resumo.incompleta,
+      usaMedia: true,
+    };
+  }
+  return {
+    deltaCentavos: acrescimoCentavos,
+    incompleta: resumo.incompleta,
+    usaMedia: resumo.modoCalculo === 'media',
+  };
+}
+
 export function simularCompraCabeComprar(
   estado: EstadoApp,
   params: ParametrosSimulacaoCompra,
   opcoesCenario: OpcoesCenario = {},
 ): ResultadoSimulacaoCompra {
-  const parcelasValores =
-    params.meioPagamento === 'credito'
-      ? distribuirParcelas(params.valorTotalCentavos, Math.max(1, params.quantidadeParcelas))
-      : [params.valorTotalCentavos];
+  const ehCartaoValido = params.meioPagamento === 'credito' && Boolean(params.cartaoId);
+  const parcelasValores = ehCartaoValido
+    ? distribuirParcelas(params.valorTotalCentavos, Math.max(1, params.quantidadeParcelas))
+    : [params.valorTotalCentavos];
 
   const virada = calcularVirada(estado);
   const inicioProjecao = virada.primeiroMesFinanciado;
+  const hipotese = opcoesCenario.hipoteseFatura ?? estado.planejamento.hipoteseFaturaNoCalendario;
 
   const mesesCompra = parcelasValores.map((_, idx) =>
     adicionarMeses(params.primeiroMesVencimento, idx),
@@ -1171,67 +1304,146 @@ export function simularCompraCabeComprar(
     ...(opcoesCenario.acrescimoFaturaSimulado ?? {}),
   };
 
-  if (params.meioPagamento === 'credito' && params.cartaoId) {
+  // Track simulated impacts falling strictly before inicioProjecao (e.g., rollover month Dec before Jan)
+  const preInicioBruto = new Map<Competencia, Centavos>();
+  const preInicioDelta = new Map<Competencia, Centavos>();
+  const preInicioMeta = new Map<Competencia, { incompleta: boolean; usaMedia: boolean }>();
+
+  if (ehCartaoValido && params.cartaoId) {
     const cartao = estado.cartoes.find((c) => c.id === params.cartaoId);
     mesesCompra.forEach((comp, idx) => {
-      const key = `${params.cartaoId}:${comp}`;
-      acrescimoFaturaSimulado[key] = (acrescimoFaturaSimulado[key] ?? 0) + parcelasValores[idx];
+      const val = parcelasValores[idx];
+      if (compararCompetencias(comp, inicioProjecao) < 0) {
+        const calc = calcularDeltaCartaoNaCompetencia(estado, params.cartaoId!, comp, val, hipotese);
+        preInicioBruto.set(comp, (preInicioBruto.get(comp) ?? 0) + val);
+        preInicioDelta.set(comp, (preInicioDelta.get(comp) ?? 0) + calc.deltaCentavos);
+        const prevM = preInicioMeta.get(comp);
+        preInicioMeta.set(comp, {
+          incompleta: Boolean(prevM?.incompleta || calc.incompleta),
+          usaMedia: Boolean(prevM?.usaMedia || calc.usaMedia),
+        });
+      } else {
+        const key = `${params.cartaoId}:${comp}`;
+        acrescimoFaturaSimulado[key] = (acrescimoFaturaSimulado[key] ?? 0) + val;
+      }
     });
     if (cartao && cartao.mediaMensalCentavos !== null && !cartao.mediaCobreApenasDemaisGastos) {
       avisoMediaCartao = `O ${cartao.nome} usa média mensal como previsão. Esta parcela pode ocupar parte da previsão existente sem elevar o total estimado, mas passa a ser um compromisso certo na fatura.`;
     }
+  } else if (compararCompetencias(params.primeiroMesVencimento, inicioProjecao) < 0) {
+    preInicioBruto.set(params.primeiroMesVencimento, params.valorTotalCentavos);
+    preInicioDelta.set(params.primeiroMesVencimento, params.valorTotalCentavos);
   }
 
-  const depois =
-    params.meioPagamento === 'credito'
-      ? calcularProjecaoMultiMeses(estado, totalMesesProj, {
-          ...opcoesCenario,
-          acrescimoFaturaSimulado,
-        })
-      : {
+  let deltaTotalPreInicio = 0;
+  for (const d of preInicioDelta.values()) deltaTotalPreInicio += d;
+
+  const depoisBase = ehCartaoValido
+    ? calcularProjecaoMultiMeses(estado, totalMesesProj, {
+        ...opcoesCenario,
+        acrescimoFaturaSimulado,
+      })
+    : {
           virada: antes.virada,
           meses: antes.meses.map((m) => {
             if (compararCompetencias(m.competencia, params.primeiroMesVencimento) < 0) return m;
-            const deltaMes = m.competencia === params.primeiroMesVencimento ? -params.valorTotalCentavos : 0;
+            const deltaMes =
+              m.competencia === params.primeiroMesVencimento ? -params.valorTotalCentavos : 0;
+            const subAcum =
+              compararCompetencias(params.primeiroMesVencimento, inicioProjecao) >= 0
+                ? params.valorTotalCentavos
+                : 0;
             return {
               ...m,
               resultadoMesCentavos: m.resultadoMesCentavos + deltaMes,
-              caixaAcumuladoCentavos: m.caixaAcumuladoCentavos - params.valorTotalCentavos,
+              caixaAcumuladoCentavos: m.caixaAcumuladoCentavos - subAcum,
             };
           }),
         };
 
-  const mesesAfetados: ImpactoMesCompra[] = mesesCompra.map((comp, idx) => {
-    const mAntes = antes.meses.find((m) => m.competencia === comp);
-    const mDepois = depois.meses.find((m) => m.competencia === comp);
-    const fatAntes = params.cartaoId
-      ? mAntes?.faturasDetalhe.find((f) => f.cartaoId === params.cartaoId)
-      : undefined;
+  const depois =
+    deltaTotalPreInicio !== 0
+      ? {
+          virada: depoisBase.virada,
+          meses: depoisBase.meses.map((m) => ({
+            ...m,
+            caixaAcumuladoCentavos: m.caixaAcumuladoCentavos - deltaTotalPreInicio,
+          })),
+        }
+      : depoisBase;
 
-    // If purchase falls before projection start (e.g., cash purchase in rollover month), evaluate against operational cash
-    const saldoTransicao = antes.virada.caixaTransicaoCentavos;
-    const resAntesFallback = mAntes ? mAntes.resultadoMesCentavos : saldoTransicao;
-    const resDepoisFallback = mDepois ? mDepois.resultadoMesCentavos : saldoTransicao - parcelasValores[idx];
-    const acumAntesFallback = mAntes ? mAntes.caixaAcumuladoCentavos : saldoTransicao;
-    const acumDepoisFallback = mDepois ? mDepois.caixaAcumuladoCentavos : saldoTransicao - parcelasValores[idx];
+  const parcelaPorMes = new Map<Competencia, Centavos>();
+  mesesCompra.forEach((comp, idx) => {
+    parcelaPorMes.set(comp, (parcelaPorMes.get(comp) ?? 0) + parcelasValores[idx]);
+  });
 
+  // Build pre-horizon rows chronologically if purchase hits months before inicioProjecao
+  const compsPreInicio = Array.from(preInicioBruto.keys()).sort(compararCompetencias);
+  const saldoTrans = antes.virada.caixaTransicaoCentavos;
+  let deltaPreInicioAcum = 0;
+  const linhasPreInicio: ImpactoMesCompra[] = compsPreInicio.map((comp) => {
+    const bruto = preInicioBruto.get(comp) ?? 0;
+    const delta = preInicioDelta.get(comp) ?? 0;
+    const meta = preInicioMeta.get(comp);
+    const resAntes = saldoTrans - deltaPreInicioAcum;
+    deltaPreInicioAcum += delta;
+    const resDepois = saldoTrans - deltaPreInicioAcum;
     return {
       competencia: comp,
-      parcelaCentavos: parcelasValores[idx],
-      resultadoAntesCentavos: resAntesFallback,
-      resultadoDepoisCentavos: resDepoisFallback,
-      acumuladoAntesCentavos: acumAntesFallback,
-      acumuladoDepoisCentavos: acumDepoisFallback,
-      incompleto: Boolean(mAntes?.incompleto),
-      usaMediaNoCartao: fatAntes?.modoCalculo === 'media',
+      parcelaCentavos: bruto,
+      resultadoAntesCentavos: resAntes,
+      resultadoDepoisCentavos: resDepois,
+      acumuladoAntesCentavos: saldoTrans,
+      acumuladoDepoisCentavos: resDepois,
+      incompleto: Boolean(meta?.incompleta),
+      usaMediaNoCartao: Boolean(meta?.usaMedia),
+    };
+  });
+
+  const projecaoCompletaMeses: ImpactoMesCompra[] = [
+    ...linhasPreInicio,
+    ...antes.meses.map((mAntes, idx) => {
+      const mDepois = depois.meses[idx] ?? mAntes;
+      const fatAntes = params.cartaoId
+        ? mAntes.faturasDetalhe.find((f) => f.cartaoId === params.cartaoId)
+        : undefined;
+      return {
+        competencia: mAntes.competencia,
+        parcelaCentavos: parcelaPorMes.get(mAntes.competencia) ?? 0,
+        resultadoAntesCentavos: mAntes.resultadoMesCentavos,
+        resultadoDepoisCentavos: mDepois.resultadoMesCentavos,
+        acumuladoAntesCentavos: mAntes.caixaAcumuladoCentavos,
+        acumuladoDepoisCentavos: mDepois.caixaAcumuladoCentavos,
+        incompleto: mAntes.incompleto,
+        usaMediaNoCartao: fatAntes?.modoCalculo === 'media',
+      };
+    }),
+  ];
+
+  const mesesAfetados: ImpactoMesCompra[] = mesesCompra.map((comp) => {
+    const linha = projecaoCompletaMeses.find((m) => m.competencia === comp);
+    if (linha) return linha;
+    const saldoTransicao = antes.virada.caixaTransicaoCentavos;
+    const bruto = parcelaPorMes.get(comp) ?? 0;
+    return {
+      competencia: comp,
+      parcelaCentavos: bruto,
+      resultadoAntesCentavos: saldoTransicao,
+      resultadoDepoisCentavos: saldoTransicao - bruto,
+      acumuladoAntesCentavos: saldoTransicao,
+      acumuladoDepoisCentavos: saldoTransicao - bruto,
+      incompleto: false,
+      usaMediaNoCartao: false,
     };
   });
 
   const primeiroMesNegativo =
-    depois.meses.find(
+    projecaoCompletaMeses.find(
       (m) =>
         compararCompetencias(m.competencia, params.primeiroMesVencimento) >= 0 &&
-        (m.resultadoMesCentavos < 0 || m.caixaAcumuladoCentavos < 0),
+        ((m.parcelaCentavos > 0 &&
+          (m.resultadoDepoisCentavos < 0 || m.acumuladoDepoisCentavos < 0)) ||
+          (m.acumuladoDepoisCentavos < 0 && m.acumuladoAntesCentavos >= 0)),
     )?.competencia ??
     mesesAfetados.find((m) => m.resultadoDepoisCentavos < 0 || m.acumuladoDepoisCentavos < 0)
       ?.competencia ??
@@ -1245,25 +1457,289 @@ export function simularCompraCabeComprar(
   const ultimoDepois = depois.meses[depois.meses.length - 1]?.caixaAcumuladoCentavos ?? 0;
   const impactoNaReservaCentavos = ultimoDepois - ultimoAntes;
 
-  const geraNovoNegativoPosterior = depois.meses.some((mDepois) => {
-    if (compararCompetencias(mDepois.competencia, params.primeiroMesVencimento) < 0) return false;
-    const mAntes = antes.meses.find((m) => m.competencia === mDepois.competencia);
-    return (
-      mDepois.caixaAcumuladoCentavos < 0 &&
-      (mAntes === undefined || mAntes.caixaAcumuladoCentavos >= 0)
-    );
+  const geraNovoNegativoPosterior = projecaoCompletaMeses.some((m) => {
+    if (compararCompetencias(m.competencia, params.primeiroMesVencimento) < 0) return false;
+    return m.acumuladoDepoisCentavos < 0 && m.acumuladoAntesCentavos >= 0;
   });
+
+  const cabeMensalSemNegativar =
+    mesesAfetados.every(
+      (m) => m.resultadoDepoisCentavos >= 0 && m.acumuladoDepoisCentavos >= 0,
+    ) && !geraNovoNegativoPosterior;
+
+  const compHoje = extrairCompetencia(estado.dataReferenciaHoje);
+  const ehGastoAVistaHoje =
+    !ehCartaoValido &&
+    compararCompetencias(params.primeiroMesVencimento, compHoje) <= 0 &&
+    params.gastarAntesDoProximoSalario !== false;
+
+  const avaliacaoCaixaHoje = avaliarCaixaImediatoAntesSalario(
+    estado,
+    ehGastoAVistaHoje ? params.valorTotalCentavos : 0,
+    cabeMensalSemNegativar,
+  );
 
   return {
     parcelasValores,
     mesesAfetados,
+    projecaoCompletaMeses,
+    avaliacaoCaixaHoje,
     primeiroMesNegativo,
     impactoNaReservaCentavos,
     avisoMediaCartao,
     mesesComConferenciaNecessaria,
     cabeSemNegativar:
-      mesesAfetados.every(
-        (m) => m.resultadoDepoisCentavos >= 0 && m.acumuladoDepoisCentavos >= 0,
-      ) && !geraNovoNegativoPosterior,
+      cabeMensalSemNegativar &&
+      (!avaliacaoCaixaHoje.aplicavel || avaliacaoCaixaHoje.cabeHojeAntesSalario),
+  };
+}
+
+// ============================================================================
+// Multi-Expense Future Spending Planner (Prospecção de Gastos Futuros)
+// ============================================================================
+
+export interface ItemGastoFuturoSimulado {
+  id: string;
+  descricao: string;
+  valorTotalCentavos: Centavos;
+  meioPagamento: 'pix' | 'debito' | 'dinheiro' | 'credito';
+  cartaoId?: string | null;
+  categoriaId?: string | null;
+  quantidadeParcelas: number;
+  primeiroMesVencimento: Competencia;
+  gastarAntesDoProximoSalario?: boolean;
+}
+
+export interface ResultadoPlanoGastosFuturos {
+  totalPlanejadoCentavos: Centavos;
+  meses: ImpactoMesCompra[];
+  avaliacaoCaixaHoje: AvaliacaoCaixaAntesSalario;
+  primeiroMesNegativo: Competencia | null;
+  impactoNaReservaCentavos: Centavos;
+  avisoMediaCartao: string | null;
+  menorAcumuladoDepoisCentavos: Centavos;
+  margemLivreMinimaHorizonteCentavos: Centavos;
+  mesesComConferenciaNecessaria: Competencia[];
+  cabeSemNegativar: boolean;
+}
+
+/**
+ * Projects a combined basket of planned future expenses (cash/Pix/debit and/or card installments)
+ * against the user's current balance, upcoming salary dates, recurring expenses and invoices.
+ */
+export function simularPlanoGastosFuturos(
+  estado: EstadoApp,
+  itens: ItemGastoFuturoSimulado[],
+  opcoesCenario: OpcoesCenario = {},
+  horizonteMeses = 6,
+): ResultadoPlanoGastosFuturos {
+  const validos = itens.filter((i) => i.valorTotalCentavos > 0);
+  const virada = calcularVirada(estado);
+  const inicioProjecao = virada.primeiroMesFinanciado;
+  const compHoje = extrairCompetencia(estado.dataReferenciaHoje);
+  const hipotese = opcoesCenario.hipoteseFatura ?? estado.planejamento.hipoteseFaturaNoCalendario;
+
+  let ultimoMesNecessario = adicionarMeses(inicioProjecao, Math.max(1, horizonteMeses) - 1);
+  const acrescimoFaturaSimulado: Record<string, Centavos> = {
+    ...(opcoesCenario.acrescimoFaturaSimulado ?? {}),
+  };
+  const saidaAVistaPorMes = new Map<Competencia, Centavos>();
+  const impactoBrutoPorMes = new Map<Competencia, Centavos>();
+  const preInicioCartaoPorChave = new Map<string, { cartaoId: string; comp: Competencia; valor: Centavos }>();
+  const cartoesComMediaUsados = new Set<string>();
+  let totalImediatoAntesSalario = 0;
+
+  for (const item of validos) {
+    if (item.meioPagamento === 'credito' && item.cartaoId) {
+      const cartao = estado.cartoes.find((c) => c.id === item.cartaoId);
+      if (cartao && cartao.mediaMensalCentavos !== null && !cartao.mediaCobreApenasDemaisGastos) {
+        cartoesComMediaUsados.add(cartao.nome);
+      }
+      const parcelas = distribuirParcelas(
+        item.valorTotalCentavos,
+        Math.max(1, item.quantidadeParcelas),
+      );
+      parcelas.forEach((val, idx) => {
+        const comp = adicionarMeses(item.primeiroMesVencimento, idx);
+        impactoBrutoPorMes.set(comp, (impactoBrutoPorMes.get(comp) ?? 0) + val);
+        if (compararCompetencias(comp, inicioProjecao) < 0) {
+          const chave = `${item.cartaoId}:${comp}`;
+          const prev = preInicioCartaoPorChave.get(chave);
+          preInicioCartaoPorChave.set(chave, {
+            cartaoId: item.cartaoId!,
+            comp,
+            valor: (prev?.valor ?? 0) + val,
+          });
+        } else {
+          const key = `${item.cartaoId}:${comp}`;
+          acrescimoFaturaSimulado[key] = (acrescimoFaturaSimulado[key] ?? 0) + val;
+          if (compararCompetencias(comp, ultimoMesNecessario) > 0) {
+            ultimoMesNecessario = comp;
+          }
+        }
+      });
+    } else {
+      const comp = item.primeiroMesVencimento;
+      saidaAVistaPorMes.set(comp, (saidaAVistaPorMes.get(comp) ?? 0) + item.valorTotalCentavos);
+      impactoBrutoPorMes.set(comp, (impactoBrutoPorMes.get(comp) ?? 0) + item.valorTotalCentavos);
+      if (compararCompetencias(comp, ultimoMesNecessario) > 0) {
+        ultimoMesNecessario = comp;
+      }
+      if (
+        compararCompetencias(comp, compHoje) <= 0 &&
+        item.gastarAntesDoProximoSalario !== false
+      ) {
+        totalImediatoAntesSalario += item.valorTotalCentavos;
+      }
+    }
+  }
+
+  const distanciaFim =
+    (Number(ultimoMesNecessario.slice(0, 4)) - Number(inicioProjecao.slice(0, 4))) * 12 +
+    (Number(ultimoMesNecessario.slice(5, 7)) - Number(inicioProjecao.slice(5, 7))) +
+    1;
+  const totalMesesProj = Math.max(horizonteMeses, Math.min(24, distanciaFim));
+
+  const antes = calcularProjecaoMultiMeses(estado, totalMesesProj, opcoesCenario);
+  const depoisCartoes = calcularProjecaoMultiMeses(estado, totalMesesProj, {
+    ...opcoesCenario,
+    acrescimoFaturaSimulado,
+  });
+
+  // Compute combined pre-horizon deltas (cash + card installments falling strictly before inicioProjecao)
+  const preInicioDeltaPorMes = new Map<Competencia, Centavos>();
+  const preInicioMeta = new Map<Competencia, { incompleta: boolean; usaMedia: boolean }>();
+
+  for (const [comp, val] of saidaAVistaPorMes.entries()) {
+    if (compararCompetencias(comp, inicioProjecao) < 0) {
+      preInicioDeltaPorMes.set(comp, (preInicioDeltaPorMes.get(comp) ?? 0) + val);
+    }
+  }
+  for (const entry of preInicioCartaoPorChave.values()) {
+    const calc = calcularDeltaCartaoNaCompetencia(
+      estado,
+      entry.cartaoId,
+      entry.comp,
+      entry.valor,
+      hipotese,
+    );
+    preInicioDeltaPorMes.set(
+      entry.comp,
+      (preInicioDeltaPorMes.get(entry.comp) ?? 0) + calc.deltaCentavos,
+    );
+    const prevM = preInicioMeta.get(entry.comp);
+    preInicioMeta.set(entry.comp, {
+      incompleta: Boolean(prevM?.incompleta || calc.incompleta),
+      usaMedia: Boolean(prevM?.usaMedia || calc.usaMedia),
+    });
+  }
+
+  const compsPreInicio = Array.from(
+    new Set(
+      Array.from(impactoBrutoPorMes.keys()).filter(
+        (c) => compararCompetencias(c, inicioProjecao) < 0,
+      ),
+    ),
+  ).sort(compararCompetencias);
+
+  const saldoTrans = antes.virada.caixaTransicaoCentavos;
+  let deltaPreInicioAcum = 0;
+  const linhasPreInicio: ImpactoMesCompra[] = compsPreInicio.map((comp) => {
+    const bruto = impactoBrutoPorMes.get(comp) ?? 0;
+    const delta = preInicioDeltaPorMes.get(comp) ?? 0;
+    const meta = preInicioMeta.get(comp);
+    const resAntes = saldoTrans - deltaPreInicioAcum;
+    deltaPreInicioAcum += delta;
+    const resDepois = saldoTrans - deltaPreInicioAcum;
+    return {
+      competencia: comp,
+      parcelaCentavos: bruto,
+      resultadoAntesCentavos: resAntes,
+      resultadoDepoisCentavos: resDepois,
+      acumuladoAntesCentavos: saldoTrans,
+      acumuladoDepoisCentavos: resDepois,
+      incompleto: Boolean(meta?.incompleta),
+      usaMediaNoCartao: Boolean(meta?.usaMedia),
+    };
+  });
+
+  // Apply cash/Pix/debit outflows + pre-horizon deltas cumulatively across projected months
+  let acumuladoExtra = deltaPreInicioAcum;
+  const meses: ImpactoMesCompra[] = [
+    ...linhasPreInicio,
+    ...antes.meses.map((mAntes, idx) => {
+      const mDepoisC = depoisCartoes.meses[idx] ?? mAntes;
+      const gastoAVistaMes = saidaAVistaPorMes.get(mAntes.competencia) ?? 0;
+      acumuladoExtra += gastoAVistaMes;
+      return {
+        competencia: mAntes.competencia,
+        parcelaCentavos: impactoBrutoPorMes.get(mAntes.competencia) ?? 0,
+        resultadoAntesCentavos: mAntes.resultadoMesCentavos,
+        resultadoDepoisCentavos: mDepoisC.resultadoMesCentavos - gastoAVistaMes,
+        acumuladoAntesCentavos: mAntes.caixaAcumuladoCentavos,
+        acumuladoDepoisCentavos: mDepoisC.caixaAcumuladoCentavos - acumuladoExtra,
+        incompleto: mAntes.incompleto,
+        usaMediaNoCartao: mAntes.faturasDetalhe.some((f) => f.modoCalculo === 'media'),
+      };
+    }),
+  ];
+
+  const mesesComGasto = meses.filter((m) => m.parcelaCentavos > 0);
+  const primeiroMesComGasto = mesesComGasto[0]?.competencia ?? inicioProjecao;
+
+  const geraNovoNegativoPosterior = meses.some((m) => {
+    if (compararCompetencias(m.competencia, primeiroMesComGasto) < 0) return false;
+    return m.acumuladoDepoisCentavos < 0 && m.acumuladoAntesCentavos >= 0;
+  });
+
+  const primeiroMesNegativo =
+    meses.find(
+      (m) =>
+        compararCompetencias(m.competencia, primeiroMesComGasto) >= 0 &&
+        ((m.parcelaCentavos > 0 &&
+          (m.resultadoDepoisCentavos < 0 || m.acumuladoDepoisCentavos < 0)) ||
+          (m.acumuladoDepoisCentavos < 0 && m.acumuladoAntesCentavos >= 0)),
+    )?.competencia ?? null;
+
+  const mesesComConferenciaNecessaria = meses
+    .filter((m) => m.incompleto && m.parcelaCentavos > 0)
+    .map((m) => m.competencia);
+
+  const ultimoAntes = meses[meses.length - 1]?.acumuladoAntesCentavos ?? 0;
+  const ultimoDepois = meses[meses.length - 1]?.acumuladoDepoisCentavos ?? 0;
+  const impactoNaReservaCentavos = ultimoDepois - ultimoAntes;
+  const menorAcumuladoDepoisCentavos =
+    meses.length > 0 ? Math.min(...meses.map((m) => m.acumuladoDepoisCentavos)) : 0;
+
+  // Aligned with simularCompraCabeComprar (A14): every affected month must stay >= 0 and no later healthy month may turn negative
+  const cabeMensalSemNegativar =
+    mesesComGasto.every(
+      (m) => m.resultadoDepoisCentavos >= 0 && m.acumuladoDepoisCentavos >= 0,
+    ) && !geraNovoNegativoPosterior;
+
+  const avaliacaoCaixaHoje = avaliarCaixaImediatoAntesSalario(
+    estado,
+    totalImediatoAntesSalario,
+    cabeMensalSemNegativar,
+  );
+
+  const avisoMediaCartao =
+    cartoesComMediaUsados.size > 0
+      ? `Cartão(ões) com previsão por média mensal (${Array.from(cartoesComMediaUsados).join(', ')}): as parcelas podem ocupar parte da média estimada sem elevar o total previsto, mas passam a ser compromisso certo na fatura.`
+      : null;
+
+  return {
+    totalPlanejadoCentavos: validos.reduce((acc, i) => acc + i.valorTotalCentavos, 0),
+    meses,
+    avaliacaoCaixaHoje,
+    primeiroMesNegativo,
+    impactoNaReservaCentavos,
+    avisoMediaCartao,
+    menorAcumuladoDepoisCentavos,
+    margemLivreMinimaHorizonteCentavos: Math.max(0, menorAcumuladoDepoisCentavos),
+    mesesComConferenciaNecessaria,
+    cabeSemNegativar:
+      cabeMensalSemNegativar &&
+      (!avaliacaoCaixaHoje.aplicavel || avaliacaoCaixaHoje.cabeHojeAntesSalario),
   };
 }

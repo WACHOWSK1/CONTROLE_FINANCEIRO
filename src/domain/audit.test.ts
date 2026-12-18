@@ -26,9 +26,15 @@ import {
   calcularQuantoCabeGastarHoje,
   calcularSaldosContas,
   simularCompraCabeComprar,
+  simularPlanoGastosFuturos,
 } from './cashflow';
 import { gerarDiagnosticoFinanceiro, gerarGuiaAssistenteLeigo } from './assistant';
 import { detectarPlataforma } from './platform';
+import {
+  avaliarAlertasFinanceiros,
+  calcularValorQueCabeReservarAgora,
+} from './alerts';
+import { calcularFluxo13Semanas, montarInventarioUnificadoDividas } from './calculators';
 import { criarCartaoRascunho, criarRascunhoEntrevistaCompleta, resumirRascunhoEntrevista } from './fullInterview';
 import { apagarBase, carregarEstado, migrarEstadoSeNecessario, salvarEstado } from '../storage/db';
 import type { EstadoApp } from './types';
@@ -495,5 +501,730 @@ describe('Auditoria Completa — Regressões de Integridade, Cálculos, Armazena
     expect(desktop.so).toBe('desktop');
     expect(desktop.ehDesktop).toBe(true);
     expect(desktop.ehMobile).toBe(false);
+  });
+
+  it('avalia gasto à vista antes do salário do dia 30 e prospecta lista combinada de gastos futuros nos próximos 6 meses', () => {
+    const base = criarEstadoVazio(false);
+    base.inicializado = true;
+    base.entrevistaConcluida = true;
+    base.dataReferenciaHoje = '2026-12-18';
+    base.contas = [
+      {
+        id: 'principal',
+        nome: 'Conta principal',
+        tipo: 'corrente',
+        saldoInicialSemLimiteCentavos: 20000, // R$ 200 today before salary
+        dataBaseSaldo: '2026-12-18',
+        incluirNoCaixaOperacional: true,
+        encargosPendentesCentavos: 0,
+        encargosPendentesData: null,
+      },
+    ];
+    base.folha = {
+      competenciaReferencia: '2026-12',
+      liquidoCreditadoCentavos: 400000, // R$ 4.000/month
+      liquidoAntesConsignadoCentavos: 400000,
+      consignadoJaRetido: false,
+      primeiroMesFinanciado: '2026-12',
+      dataPrimeiroCreditoPrevisto: null,
+      diaHabitualCredito: 30,
+    };
+    base.categorias = [
+      {
+        id: 'fixas',
+        nome: 'Gastos do mês',
+        baseMensalCentavos: 250000, // R$ 2.500/month -> R$ 1.500 surplus/month
+        metaTesteCentavos: 250000,
+        diaVencimento: 10,
+        essencial: false,
+        flexivelSemanal: false,
+        icone: 'Home',
+        ativa: true,
+      },
+    ];
+
+    // 1. Pix of R$ 500 TODAY (before Dec 30 salary) -> does NOT fit today (short R$ 300), DOES fit after salary!
+    const simHoje = simularCompraCabeComprar(base, {
+      valorTotalCentavos: 50000,
+      meioPagamento: 'pix',
+      quantidadeParcelas: 1,
+      primeiroMesVencimento: '2026-12',
+      gastarAntesDoProximoSalario: true,
+    });
+    expect(simHoje.avaliacaoCaixaHoje.aplicavel).toBe(true);
+    expect(simHoje.avaliacaoCaixaHoje.proximaEntradaSalarialData).toBe('2026-12-30');
+    expect(simHoje.avaliacaoCaixaHoje.cabeHojeAntesSalario).toBe(false);
+    expect(simHoje.avaliacaoCaixaHoje.faltaHojeCentavos).toBe(30000);
+    expect(simHoje.avaliacaoCaixaHoje.cabeAposProximoSalario).toBe(true);
+    expect(simHoje.cabeSemNegativar).toBe(false);
+    expect(simHoje.projecaoCompletaMeses).toHaveLength(6);
+
+    // 2. Waiting until AFTER Dec 30 salary -> fits cleanly across all 6 months!
+    const simPosSalario = simularCompraCabeComprar(base, {
+      valorTotalCentavos: 50000,
+      meioPagamento: 'pix',
+      quantidadeParcelas: 1,
+      primeiroMesVencimento: '2026-12',
+      gastarAntesDoProximoSalario: false,
+    });
+    expect(simPosSalario.avaliacaoCaixaHoje.aplicavel).toBe(false);
+    expect(simPosSalario.cabeSemNegativar).toBe(true);
+
+    // 3. Multi-expense future basket: R$ 600 in Jan + R$ 900 in Feb -> both fit; adding R$ 2.000 in Feb breaks Feb!
+    const planoOk = simularPlanoGastosFuturos(base, [
+      {
+        id: 'g1',
+        descricao: 'Manutenção',
+        valorTotalCentavos: 60000,
+        meioPagamento: 'pix',
+        quantidadeParcelas: 1,
+        primeiroMesVencimento: '2027-01',
+      },
+      {
+        id: 'g2',
+        descricao: 'Curso',
+        valorTotalCentavos: 90000,
+        meioPagamento: 'pix',
+        quantidadeParcelas: 1,
+        primeiroMesVencimento: '2027-02',
+      },
+    ]);
+    expect(planoOk.cabeSemNegativar).toBe(true);
+    expect(planoOk.totalPlanejadoCentavos).toBe(150000);
+    expect(planoOk.meses).toHaveLength(6);
+    expect(planoOk.impactoNaReservaCentavos).toBe(-150000);
+
+    const planoEstouro = simularPlanoGastosFuturos(base, [
+      {
+        id: 'g1',
+        descricao: 'Viagem grande',
+        valorTotalCentavos: 200000,
+        meioPagamento: 'pix',
+        quantidadeParcelas: 1,
+        primeiroMesVencimento: '2027-02',
+      },
+    ]);
+    expect(planoEstouro.cabeSemNegativar).toBe(false);
+    expect(planoEstouro.primeiroMesNegativo).toBe('2027-02');
+  });
+
+  it('cobre regressões A3, A5, A6 e A9: compra no mês da virada, caixa inconclusivo hoje, essenciais na reserva, folha em alertas e pagamento cancelado no rotativo', () => {
+    // A3: Card purchase in rollover month (< primeiroMesFinanciado) MUST hit impact and fail when exceeding transition cash
+    const demo = criarEstadoDemo();
+    demo.contas[0].saldoInicialSemLimiteCentavos = 100000; // R$ 1.000 positive
+    const simVirada = simularCompraCabeComprar(demo, {
+      valorTotalCentavos: 300000, // 3x R$ 1.000 starting 2030-12 (rollover month!)
+      meioPagamento: 'credito',
+      cartaoId: 'c1',
+      quantidadeParcelas: 3,
+      primeiroMesVencimento: '2030-12',
+    });
+    expect(simVirada.projecaoCompletaMeses[0].competencia).toBe('2030-12');
+    expect(simVirada.impactoNaReservaCentavos).toBe(-300000);
+
+    const cestaVirada = simularPlanoGastosFuturos(demo, [
+      {
+        id: 'vir-1',
+        descricao: 'Compra grande dez',
+        valorTotalCentavos: 1000000, // R$ 10.000 in 2030-12
+        meioPagamento: 'credito',
+        cartaoId: 'c1',
+        quantidadeParcelas: 1,
+        primeiroMesVencimento: '2030-12',
+      },
+    ]);
+    expect(cestaVirada.cabeSemNegativar).toBe(false);
+    expect(cestaVirada.impactoNaReservaCentavos).toBe(-1000000);
+    expect(cestaVirada.meses[0].competencia).toBe('2030-12');
+
+    // A5: Inconclusive today cash (unknown charges on positive account) MUST NOT approve Pix today
+    const incomp = criarEstadoVazio(false);
+    incomp.inicializado = true;
+    incomp.dataReferenciaHoje = '2026-12-10';
+    incomp.contas = [
+      {
+        id: 'principal',
+        nome: 'Principal',
+        tipo: 'corrente',
+        saldoInicialSemLimiteCentavos: 200000,
+        dataBaseSaldo: '2026-12-10',
+        incluirNoCaixaOperacional: true,
+        encargosPendentesCentavos: null, // unknown!
+        encargosPendentesData: null,
+      },
+    ];
+    incomp.folha = {
+      competenciaReferencia: '2026-12',
+      liquidoCreditadoCentavos: 400000,
+      liquidoAntesConsignadoCentavos: 400000,
+      consignadoJaRetido: false,
+      primeiroMesFinanciado: '2026-12',
+      dataPrimeiroCreditoPrevisto: null,
+      diaHabitualCredito: 30,
+    };
+    const simIncomp = simularCompraCabeComprar(incomp, {
+      valorTotalCentavos: 50000,
+      meioPagamento: 'pix',
+      quantidadeParcelas: 1,
+      primeiroMesVencimento: '2026-12',
+      gastarAntesDoProximoSalario: true,
+    });
+    expect(simIncomp.avaliacaoCaixaHoje.inconclusivoHoje).toBe(true);
+    expect(simIncomp.avaliacaoCaixaHoje.cabeHojeAntesSalario).toBe(false);
+    expect(simIncomp.cabeSemNegativar).toBe(false);
+
+    // A6: calcularValorQueCabeReservarAgora reserves essential categories & considers folha salary
+    incomp.contas[0].encargosPendentesCentavos = 0;
+    incomp.categorias = [
+      {
+        id: 'moradia',
+        nome: 'Moradia',
+        baseMensalCentavos: 180000,
+        metaTesteCentavos: 180000,
+        diaVencimento: 15,
+        essencial: true,
+        flexivelSemanal: false,
+        icone: 'Home',
+        ativa: true,
+      },
+    ];
+    const capRes = calcularValorQueCabeReservarAgora(incomp, '2026-12-10');
+    expect(capRes.completo).toBe(true);
+    // R$ 2.000 balance minus R$ 1.800 essential housing on Dec 15 -> at most R$ 200 safe to reserve!
+    expect(capRes.valorCentavos).toBe(20000);
+    // And avaliarAlertasFinanceiros detects firm salary from folha (not stuck on 7-day partial window!)
+    // Add an essential bill on day 22 (12 days ahead, between day 8 and day 29) exceeding current balance -> MUST be caught in full window!
+    const comObrigDia22: EstadoApp = {
+      ...incomp,
+      movimentos: [
+        {
+          id: 'obrig-dia-22',
+          tipo: 'saida',
+          descricao: 'Escola',
+          contaId: 'principal',
+          categoriaId: null,
+          meioPagamento: 'pix',
+          estado: 'previsto',
+          origem: 'informado',
+          valorPrevistoCentavos: 250000,
+          valorRealizadoCentavos: null,
+          desvioCentavos: 0,
+          dataOcorrencia: '2026-12-22',
+          dataVencimento: '2026-12-22',
+          dataPagamento: null,
+          mesFinanciado: '2026-12',
+          essencial: true,
+          criadoEm: '2026-12-10T00:00:00Z',
+        },
+      ],
+    };
+    const alFolha = avaliarAlertasFinanceiros(comObrigDia22, { dataCivil: '2026-12-10' });
+    expect(alFolha.janelaParcial).toBe(false);
+    expect(
+      alFolha.ativos.some(
+        (a) =>
+          (a.regra === 'essencial_sem_cobertura' || a.regra === 'falta_antes_da_entrada') &&
+          a.dataCritica === '2026-12-22' &&
+          a.cenario === 'prudente',
+      ),
+    ).toBe(true);
+
+    // A9: Canceled card payments on revolving invoice MUST NOT reduce revolving debt in inventory
+    const rot = criarEstadoVazio(false);
+    rot.cartoes = [
+      {
+        id: 'c-rot',
+        nome: 'Cartão Rotativo',
+        diaFechamento: 1,
+        diaVencimento: 10,
+        limiteTotalCentavos: 500000,
+        mediaMensalCentavos: null,
+        mediaCobreApenasDemaisGastos: false,
+        origemReferencia: null,
+        primeiroMesVencimentoRecorrencias: '2026-12',
+        coberturaPadraoRecorrencias: 'incluida',
+        coberturaPorFatura: [],
+        recorrenciasMensais: [],
+        parcelamentosObservados: [],
+        compras: [],
+        faturas: [
+          {
+            mesVencimento: '2026-12',
+            status: 'fechada',
+            totalReferenciaCentavos: 100000,
+            totalFechadoCentavos: 100000,
+            dataConferenciaReferencia: '2026-12-01',
+            dataFechamentoEfetiva: '2026-12-01',
+            dataVencimentoEfetiva: '2026-12-10',
+            encargosParcialPendentes: true,
+            divergenciaConciliada: true,
+            rotativoAtivo: true,
+          },
+        ],
+        pagamentos: [
+          {
+            id: 'pag-cancel',
+            cartaoId: 'c-rot',
+            mesVencimento: '2026-12',
+            contaId: 'principal',
+            dataPagamento: '2026-12-10',
+            valorCentavos: 60000,
+            movimentoId: 'm1',
+            idempotencyKey: 'k1',
+            cancelado: true,
+          },
+        ],
+      },
+    ];
+    const inv = montarInventarioUnificadoDividas(rot);
+    expect(inv).toHaveLength(1);
+    expect(inv[0].saldoQuitacaoCentavos).toBe(100000);
+  });
+
+  it('cobre regressões S3, S5 e S6: salário importado/estimativa, salário no próprio dia, A1 com recorrências, fatura incompleta vencida e simuladores alinhados', () => {
+    // S3-A: Imported salary movement with origem: 'estimativa' must NOT be discarded in alerts or reserve capacity
+    const estImportSal = criarEstadoVazio(false);
+    estImportSal.inicializado = true;
+    estImportSal.dataReferenciaHoje = '2026-12-10';
+    estImportSal.contas = [
+      {
+        id: 'principal',
+        nome: 'Principal',
+        tipo: 'corrente',
+        saldoInicialSemLimiteCentavos: 100000, // R$ 1.000
+        dataBaseSaldo: '2026-12-10',
+        incluirNoCaixaOperacional: true,
+        encargosPendentesCentavos: 0,
+        encargosPendentesData: null,
+      },
+    ];
+    estImportSal.folha = {
+      competenciaReferencia: '2026-12',
+      liquidoCreditadoCentavos: 300000,
+      liquidoAntesConsignadoCentavos: 300000,
+      consignadoJaRetido: false,
+      primeiroMesFinanciado: '2026-12',
+      dataPrimeiroCreditoPrevisto: '2026-12-28',
+      diaHabitualCredito: 28,
+    };
+    estImportSal.movimentos = [
+      {
+        id: 'sal-imp',
+        chaveOcorrencia: 'salario:2026-12',
+        tipo: 'entrada',
+        descricao: 'Salário importado',
+        contaId: 'principal',
+        categoriaId: null,
+        meioPagamento: 'folha',
+        estado: 'previsto',
+        origem: 'estimativa',
+        valorPrevistoCentavos: 300000,
+        valorRealizadoCentavos: null,
+        desvioCentavos: 0,
+        dataOcorrencia: '2026-12-28',
+        dataVencimento: '2026-12-28',
+        dataPagamento: null,
+        mesFinanciado: '2026-12',
+        criadoEm: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'conta-dia-22',
+        tipo: 'saida',
+        descricao: 'Condomínio',
+        contaId: 'principal',
+        categoriaId: null,
+        meioPagamento: 'pix',
+        estado: 'previsto',
+        origem: 'informado',
+        valorPrevistoCentavos: 120000, // R$ 1.200 on Dec 22 (> R$ 1.000 balance before Dec 28 salary)
+        valorRealizadoCentavos: null,
+        desvioCentavos: 0,
+        dataOcorrencia: '2026-12-22',
+        dataVencimento: '2026-12-22',
+        dataPagamento: null,
+        mesFinanciado: '2026-12',
+        essencial: true,
+        criadoEm: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'conta-dia-30',
+        tipo: 'saida',
+        descricao: 'Internet pós-salário',
+        contaId: 'principal',
+        categoriaId: null,
+        meioPagamento: 'pix',
+        estado: 'previsto',
+        origem: 'informado',
+        valorPrevistoCentavos: 50000,
+        valorRealizadoCentavos: null,
+        desvioCentavos: 0,
+        dataOcorrencia: '2026-12-30',
+        dataVencimento: '2026-12-30',
+        dataPagamento: null,
+        mesFinanciado: '2026-12',
+        essencial: true,
+        criadoEm: '2026-12-10T00:00:00Z',
+      },
+    ];
+    const alSalImp = avaliarAlertasFinanceiros(estImportSal, { dataCivil: '2026-12-10' });
+    expect(alSalImp.janelaParcial).toBe(false);
+    expect(
+      alSalImp.ativos.some(
+        (a) => a.regra === 'essencial_sem_cobertura' && a.dataCritica === '2026-12-22',
+      ),
+    ).toBe(true);
+
+    // Reserve capacity with imported estimativa salary: balance R$ 1.000, bill Dec 22 R$ 400 (balance -> 600), salary Dec 28 +3.000 (-> 3.600), bill Dec 30 R$ 800 (-> 2.800) => min is R$ 600 (if salary were dropped, min would be -200 -> 0!)
+    const estResSalImp: EstadoApp = {
+      ...estImportSal,
+      movimentos: [
+        estImportSal.movimentos[0],
+        { ...estImportSal.movimentos[1], valorPrevistoCentavos: 40000 },
+        { ...estImportSal.movimentos[2], valorPrevistoCentavos: 80000 },
+      ],
+    };
+    const capSalImp = calcularValorQueCabeReservarAgora(estResSalImp, '2026-12-10');
+    expect(capSalImp.completo).toBe(true);
+    expect(capSalImp.valorCentavos).toBe(60000);
+
+    // S3-B: Salary on the exact same day (dataCivil === dtSal) must NOT double-credit today nor collapse alert window to 0 days
+    const estSalHoje = criarEstadoVazio(false);
+    estSalHoje.inicializado = true;
+    estSalHoje.dataReferenciaHoje = '2026-12-10';
+    estSalHoje.contas = [
+      {
+        id: 'principal',
+        nome: 'Principal',
+        tipo: 'corrente',
+        saldoInicialSemLimiteCentavos: 50000, // R$ 500 today (salary already in balance!)
+        dataBaseSaldo: '2026-12-10',
+        incluirNoCaixaOperacional: true,
+        encargosPendentesCentavos: 0,
+        encargosPendentesData: null,
+      },
+    ];
+    estSalHoje.folha = {
+      competenciaReferencia: '2026-12',
+      liquidoCreditadoCentavos: 300000,
+      liquidoAntesConsignadoCentavos: 300000,
+      consignadoJaRetido: false,
+      primeiroMesFinanciado: '2026-12',
+      dataPrimeiroCreditoPrevisto: null,
+      diaHabitualCredito: 10, // Same day as dataCivil!
+    };
+    estSalHoje.movimentos = [
+      {
+        id: 'conta-dia-15',
+        tipo: 'saida',
+        descricao: 'Energia',
+        contaId: 'principal',
+        categoriaId: null,
+        meioPagamento: 'pix',
+        estado: 'previsto',
+        origem: 'informado',
+        valorPrevistoCentavos: 40000,
+        valorRealizadoCentavos: null,
+        desvioCentavos: 0,
+        dataOcorrencia: '2026-12-15',
+        dataVencimento: '2026-12-15',
+        dataPagamento: null,
+        mesFinanciado: '2026-12',
+        essencial: true,
+        criadoEm: '2026-12-10T00:00:00Z',
+      },
+      {
+        id: 'conta-dia-20',
+        tipo: 'saida',
+        descricao: 'Aluguel',
+        contaId: 'principal',
+        categoriaId: null,
+        meioPagamento: 'pix',
+        estado: 'previsto',
+        origem: 'informado',
+        valorPrevistoCentavos: 30000,
+        valorRealizadoCentavos: null,
+        desvioCentavos: 0,
+        dataOcorrencia: '2026-12-20',
+        dataVencimento: '2026-12-20',
+        dataPagamento: null,
+        mesFinanciado: '2026-12',
+        essencial: true,
+        criadoEm: '2026-12-10T00:00:00Z',
+      },
+    ];
+    // Balance R$ 500 - R$ 400 (day 15) - R$ 300 (day 20) = -R$ 200 -> reserve capacity MUST be 0 (not boosted by phantom R$ 3.000 today!)
+    const capSalHoje = calcularValorQueCabeReservarAgora(estSalHoje, '2026-12-10');
+    expect(capSalHoje.completo).toBe(true);
+    expect(capSalHoje.valorCentavos).toBe(0);
+    // And alert window MUST advance to 2027-01-10 (not collapse to 2026-12-10) catching the day-20 shortage!
+    const alSalHoje = avaliarAlertasFinanceiros(estSalHoje, { dataCivil: '2026-12-10' });
+    expect(alSalHoje.janelaParcial).toBe(false);
+    expect(
+      alSalHoje.ativos.some(
+        (a) => a.regra === 'essencial_sem_cobertura' && a.dataCritica === '2026-12-20',
+      ),
+    ).toBe(true);
+
+    // S5-A: Average-based card WITH recurring subscription in previous month (no faturas entry, no purchases/installments) must NOT generate phantom overdue invoice
+    const estMediaRec = criarEstadoVazio(false);
+    estMediaRec.inicializado = true;
+    estMediaRec.dataReferenciaHoje = '2026-12-18';
+    estMediaRec.contas = [
+      {
+        id: 'principal',
+        nome: 'Principal',
+        tipo: 'corrente',
+        saldoInicialSemLimiteCentavos: 300000,
+        dataBaseSaldo: '2026-12-18',
+        incluirNoCaixaOperacional: true,
+        encargosPendentesCentavos: 0,
+        encargosPendentesData: null,
+      },
+    ];
+    estMediaRec.folha = {
+      competenciaReferencia: '2026-12',
+      liquidoCreditadoCentavos: 400000,
+      liquidoAntesConsignadoCentavos: 400000,
+      consignadoJaRetido: false,
+      primeiroMesFinanciado: '2026-12',
+      dataPrimeiroCreditoPrevisto: null,
+      diaHabitualCredito: 30,
+    };
+    estMediaRec.cartoes = [
+      {
+        id: 'c-media-rec',
+        nome: 'Cartão Média Rec',
+        diaFechamento: 5,
+        diaVencimento: 10,
+        limiteTotalCentavos: 500000,
+        mediaMensalCentavos: 60000,
+        mediaCobreApenasDemaisGastos: false,
+        origemReferencia: null,
+        primeiroMesVencimentoRecorrencias: '2026-11', // Recurrence already active in previous month!
+        coberturaPadraoRecorrencias: 'media_total',
+        coberturaPorFatura: [],
+        recorrenciasMensais: [
+          {
+            id: 'rec-1',
+            nome: 'Streaming',
+            valorPrevistoCentavos: 5000,
+            tipo: 'assinatura',
+            situacao: 'confirmada',
+            observacao: null,
+            diaIndicativoConferencia: null,
+            pausadaAPartirDe: null,
+            substituidaPorDetalhes: false,
+            agrupamentoPaiId: null,
+            ajustesPorMes: {},
+          },
+        ],
+        parcelamentosObservados: [],
+        faturas: [
+          {
+            mesVencimento: '2026-12',
+            totalReferenciaCentavos: null,
+            dataConferenciaReferencia: '2026-12-18',
+            status: 'paga',
+            totalFechadoCentavos: 0,
+            dataFechamentoEfetiva: null,
+            dataVencimentoEfetiva: null,
+            encargosParcialPendentes: false,
+            divergenciaConciliada: true,
+          },
+        ],
+        compras: [],
+        pagamentos: [],
+      },
+    ];
+    expect(
+      avaliarAlertasFinanceiros(estMediaRec, { dataCivil: '2026-12-18' }).ativos.some(
+        (a) => a.regra === 'fatura_vencida_em_aberto',
+      ),
+    ).toBe(false);
+    expect(calcularQuantoCabeGastarHoje(estMediaRec, '2026-12-18').compromissosNoHorizonteCentavos).toBe(0);
+    expect(calcularValorQueCabeReservarAgora(estMediaRec, '2026-12-18').valorCentavos).toBe(300000);
+    expect(calcularFluxo13Semanas(estMediaRec, { dataHoje: '2026-12-18' }).semanas[0].saidasCentavos).toBe(0);
+
+    // S5-B: Incomplete invoice in compAtual with due date < dataCivil (and compAtual >= primeiroMesVencimentoRecorrencias) MUST block reserve capacity and today's safe-to-spend
+    const estFatIncomp = criarEstadoVazio(false);
+    estFatIncomp.inicializado = true;
+    estFatIncomp.dataReferenciaHoje = '2026-12-18';
+    estFatIncomp.contas = estMediaRec.contas;
+    estFatIncomp.folha = estMediaRec.folha;
+    estFatIncomp.cartoes = [
+      {
+        id: 'c-incomp',
+        nome: 'Cartão Incompleto',
+        diaFechamento: 3,
+        diaVencimento: 10, // Dec 10 < Dec 18
+        limiteTotalCentavos: null,
+        mediaMensalCentavos: null,
+        mediaCobreApenasDemaisGastos: false,
+        origemReferencia: null,
+        primeiroMesVencimentoRecorrencias: '2026-12',
+        coberturaPadraoRecorrencias: 'a_conferir',
+        coberturaPorFatura: [],
+        recorrenciasMensais: [],
+        parcelamentosObservados: [],
+        faturas: [],
+        compras: [],
+        pagamentos: [],
+      },
+    ];
+    const capIncomp = calcularValorQueCabeReservarAgora(estFatIncomp, '2026-12-18');
+    expect(capIncomp.completo).toBe(false);
+    expect(capIncomp.valorCentavos).toBeNull();
+    const hojeIncomp = calcularQuantoCabeGastarHoje(estFatIncomp, '2026-12-18');
+    expect(hojeIncomp.conclusivo).toBe(false);
+    expect(hojeIncomp.disponivelParaExtrasHojeCentavos).toBeNull();
+
+    // S6: simularCompraCabeComprar aligns primeiroMesNegativo, 2+ pre-horizon months, and credit without cartaoId
+    const estS6 = criarEstadoVazio(false);
+    estS6.inicializado = true;
+    estS6.dataReferenciaHoje = '2026-12-05';
+    estS6.contas = [
+      {
+        id: 'principal',
+        nome: 'Principal',
+        tipo: 'corrente',
+        saldoInicialSemLimiteCentavos: 200000,
+        dataBaseSaldo: '2026-12-05',
+        incluirNoCaixaOperacional: true,
+        encargosPendentesCentavos: 0,
+        encargosPendentesData: null,
+      },
+    ];
+    estS6.folha = {
+      competenciaReferencia: '2026-12',
+      liquidoCreditadoCentavos: 300000,
+      liquidoAntesConsignadoCentavos: 300000,
+      consignadoJaRetido: false,
+      primeiroMesFinanciado: '2027-02', // 2 months ahead -> 2026-12 and 2027-01 are both pre-horizon!
+      dataPrimeiroCreditoPrevisto: '2027-01-29',
+      diaHabitualCredito: 29,
+    };
+    const simSemCartao = simularCompraCabeComprar(estS6, {
+      valorTotalCentavos: 50000,
+      meioPagamento: 'credito',
+      cartaoId: null,
+      quantidadeParcelas: 3,
+      primeiroMesVencimento: '2027-02',
+    });
+    expect(simSemCartao.impactoNaReservaCentavos).toBe(-50000);
+
+    const plano2Pre = simularPlanoGastosFuturos(estS6, [
+      {
+        id: 'pre-1',
+        descricao: 'Gasto Dez',
+        valorTotalCentavos: 40000,
+        meioPagamento: 'pix',
+        quantidadeParcelas: 1,
+        primeiroMesVencimento: '2026-12',
+      },
+      {
+        id: 'pre-2',
+        descricao: 'Gasto Jan',
+        valorTotalCentavos: 60000,
+        meioPagamento: 'pix',
+        quantidadeParcelas: 1,
+        primeiroMesVencimento: '2027-01',
+      },
+    ]);
+    expect(plano2Pre.meses[0].competencia).toBe('2026-12');
+    expect(plano2Pre.meses[0].resultadoAntesCentavos).toBe(200000);
+    expect(plano2Pre.meses[0].resultadoDepoisCentavos).toBe(160000);
+    expect(plano2Pre.meses[0].acumuladoDepoisCentavos).toBe(160000);
+    expect(plano2Pre.meses[1].competencia).toBe('2027-01');
+    expect(plano2Pre.meses[1].resultadoAntesCentavos).toBe(160000);
+    expect(plano2Pre.meses[1].resultadoDepoisCentavos).toBe(100000);
+    expect(plano2Pre.meses[1].acumuladoAntesCentavos).toBe(200000);
+    expect(plano2Pre.meses[1].acumuladoDepoisCentavos).toBe(100000);
+    expect(plano2Pre.cabeSemNegativar).toBe(true);
+    expect(plano2Pre.primeiroMesNegativo).toBeNull();
+
+    // S10: When the 2nd pre-horizon month exceeds the remaining R$ 1.600 transition cash (R$ 1.800 in 2027-01), it MUST flag 2027-01
+    const plano2PreEstouro = simularPlanoGastosFuturos(estS6, [
+      {
+        id: 'pre-1',
+        descricao: 'Gasto Dez',
+        valorTotalCentavos: 40000,
+        meioPagamento: 'pix',
+        quantidadeParcelas: 1,
+        primeiroMesVencimento: '2026-12',
+      },
+      {
+        id: 'pre-2-alto',
+        descricao: 'Gasto Jan alto',
+        valorTotalCentavos: 180000,
+        meioPagamento: 'pix',
+        quantidadeParcelas: 1,
+        primeiroMesVencimento: '2027-01',
+      },
+    ]);
+    expect(plano2PreEstouro.meses[1].resultadoAntesCentavos).toBe(160000);
+    expect(plano2PreEstouro.meses[1].resultadoDepoisCentavos).toBe(-20000);
+    expect(plano2PreEstouro.cabeSemNegativar).toBe(false);
+    expect(plano2PreEstouro.primeiroMesNegativo).toBe('2027-01');
+
+    // Same 2-month pre-horizon transition-cash behavior in simularCompraCabeComprar (2x card across 2026-12 and 2027-01)
+    const estS10Card: EstadoApp = {
+      ...estS6,
+      cartoes: [
+        {
+          id: 'c-pre',
+          nome: 'Cartão Pré',
+          diaFechamento: 5,
+          diaVencimento: 10,
+          limiteTotalCentavos: 500000,
+          mediaMensalCentavos: null,
+          mediaCobreApenasDemaisGastos: false,
+          origemReferencia: null,
+          primeiroMesVencimentoRecorrencias: '2026-12',
+          coberturaPadraoRecorrencias: 'incluida',
+          coberturaPorFatura: [],
+          recorrenciasMensais: [],
+          parcelamentosObservados: [],
+          faturas: [
+            {
+              mesVencimento: '2026-12',
+              totalReferenciaCentavos: 0,
+              dataConferenciaReferencia: '2026-12-05',
+              status: 'aberta',
+              totalFechadoCentavos: null,
+              dataFechamentoEfetiva: null,
+              dataVencimentoEfetiva: null,
+              encargosParcialPendentes: false,
+              divergenciaConciliada: false,
+            },
+            {
+              mesVencimento: '2027-01',
+              totalReferenciaCentavos: 0,
+              dataConferenciaReferencia: '2026-12-05',
+              status: 'aberta',
+              totalFechadoCentavos: null,
+              dataFechamentoEfetiva: null,
+              dataVencimentoEfetiva: null,
+              encargosParcialPendentes: false,
+              divergenciaConciliada: false,
+            },
+          ],
+          compras: [],
+          pagamentos: [],
+        },
+      ],
+    };
+    const sim2PreOk = simularCompraCabeComprar(estS10Card, {
+      valorTotalCentavos: 100000, // 2x R$ 500 -> Dez: 2000->1500, Jan: 1500->1000 (both >= 0!)
+      meioPagamento: 'credito',
+      cartaoId: 'c-pre',
+      quantidadeParcelas: 2,
+      primeiroMesVencimento: '2026-12',
+    });
+    expect(sim2PreOk.projecaoCompletaMeses[0].resultadoAntesCentavos).toBe(200000);
+    expect(sim2PreOk.projecaoCompletaMeses[0].resultadoDepoisCentavos).toBe(150000);
+    expect(sim2PreOk.projecaoCompletaMeses[1].resultadoAntesCentavos).toBe(150000);
+    expect(sim2PreOk.projecaoCompletaMeses[1].resultadoDepoisCentavos).toBe(100000);
+    expect(sim2PreOk.cabeSemNegativar).toBe(true);
+    expect(sim2PreOk.primeiroMesNegativo).toBeNull();
   });
 });

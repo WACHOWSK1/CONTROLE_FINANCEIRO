@@ -79,6 +79,50 @@ export function listarRecorrenciasAConferirNaFatura(
   });
 }
 
+export interface ParcelaObservadaAConferir {
+  parcelamentoId: string;
+  estabelecimento: string;
+  numeroParcela: number;
+  quantidadeOriginal: number;
+  mesVencimento: Competencia;
+  valorCentavos: Centavos;
+}
+
+/**
+ * Lists anchored observed installments on a card whose conference status is explicitly
+ * 'a_conferir' on the given open invoice month.
+ */
+export function listarParcelasObservadasAConferirNaFatura(
+  cartao: CartaoCredito,
+  mesVencimento: Competencia,
+): ParcelaObservadaAConferir[] {
+  const resultado: ParcelaObservadaAConferir[] = [];
+  for (const p of cartao.parcelamentosObservados) {
+    if (p.canceladoAPartirDe && mesVencimento >= p.canceladoAPartirDe) continue;
+    const cron = gerarCronogramaParcelamentoObservado(cartao.id, p, cartao.origemReferencia);
+    if (cron.emRevisao) continue;
+    const parcMes = cron.parcelas.find((x) => x.mesVencimento === mesVencimento);
+    if (!parcMes) continue;
+    const confAConferir = p.conferencias.some(
+      (cf) =>
+        cf.mesVencimento === mesVencimento &&
+        cf.numeroParcela === parcMes.numeroParcela &&
+        cf.estado === 'a_conferir',
+    );
+    if (confAConferir) {
+      resultado.push({
+        parcelamentoId: p.id,
+        estabelecimento: p.estabelecimento,
+        numeroParcela: parcMes.numeroParcela,
+        quantidadeOriginal: parcMes.quantidadeOriginal,
+        mesVencimento,
+        valorCentavos: parcMes.valorCentavos,
+      });
+    }
+  }
+  return resultado;
+}
+
 /**
  * Lists observed installments on a card that still lack an anchor date/installment index.
  */
@@ -184,7 +228,11 @@ export function gerarPassosEntrevista(estado: EstadoApp): PassoEntrevista[] {
     const fatAberta = obterPrimeiraFaturaAbertaComReferencia(cartao);
     if (fatAberta) {
       const aConferir = listarRecorrenciasAConferirNaFatura(cartao, fatAberta.mesVencimento);
-      if (aConferir.length > 0) {
+      const parcelasAConferir = listarParcelasObservadasAConferirNaFatura(
+        cartao,
+        fatAberta.mesVencimento,
+      );
+      if (aConferir.length > 0 || parcelasAConferir.length > 0) {
         passos.push({
           id: `cobertura_fatura:${cartao.id}`,
           tipo: 'cobertura_fatura',
@@ -399,10 +447,50 @@ export function aplicarRespostaCoberturaFaturaEmLote(
   mesVencimento: Competencia,
   recorrenciaIds: string[],
   cobertura: EstadoCobertura,
+  parcelasAlvo: Array<{ parcelamentoId: string; numeroParcela: number }> = [],
 ): EstadoApp {
   let prox = estado;
   for (const id of recorrenciaIds) {
     prox = definirCoberturaRecorrenciaMes(prox, cartaoId, mesVencimento, id, cobertura);
+  }
+  if (parcelasAlvo.length > 0) {
+    prox = {
+      ...prox,
+      cartoes: prox.cartoes.map((c) => {
+        if (c.id !== cartaoId) return c;
+        return {
+          ...c,
+          parcelamentosObservados: c.parcelamentosObservados.map((p) => {
+            const alvos = parcelasAlvo.filter((a) => a.parcelamentoId === p.id);
+            if (alvos.length === 0) return p;
+            let conferencias = [...p.conferencias];
+            for (const alvo of alvos) {
+              const existe = conferencias.some(
+                (cf) =>
+                  cf.mesVencimento === mesVencimento &&
+                  cf.numeroParcela === alvo.numeroParcela,
+              );
+              if (existe) {
+                conferencias = conferencias.map((cf) =>
+                  cf.mesVencimento === mesVencimento &&
+                  cf.numeroParcela === alvo.numeroParcela
+                    ? { ...cf, estado: cobertura }
+                    : cf,
+                );
+              } else {
+                conferencias.push({
+                  numeroParcela: alvo.numeroParcela,
+                  mesVencimento,
+                  estado: cobertura,
+                  dataLancamento: null,
+                });
+              }
+            }
+            return { ...p, conferencias, editadoManual: true };
+          }),
+        };
+      }),
+    };
   }
   return prox;
 }

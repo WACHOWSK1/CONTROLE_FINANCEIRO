@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto';
 import { describe, it, expect, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
-import { apagarBase } from './storage/db';
+import { apagarBase, carregarEstado } from './storage/db';
 import { PLANO_DEMONSTRACAO_FICTICIO } from './domain/demoData';
 import App from './App';
 
@@ -563,5 +563,201 @@ describe('Testes de interface, acessibilidade e fluxos principais (Prumo PWA)', 
     ) as HTMLInputElement;
     expect(inputTotalInline.value).toBe('300,00');
     fireEvent.click(within(modalConciliar).getByRole('button', { name: /^Cancelar$/i }));
+  });
+
+  it('permite marcar fatura como já paga e reabrir restaurando valor, desmarcar compra à vista na conciliação e efetivar cesta futura sem debitar hoje (S9)', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Abrir demonstração/i }));
+    await screen.findByRole('button', { name: /Sair da demonstração/i });
+
+    // (A) Register a 1x R$ 200,00 cash-like purchase on Cartão 1 (2031-01) to test unchecking in "Atualizar total bancário"
+    fireEvent.click(screen.getAllByRole('button', { name: /^Registrar$/i })[0]);
+    fireEvent.change(await screen.findByLabelText(/^Valor$/i), { target: { value: '200,00' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Cartão$/i }));
+    fireEvent.change(screen.getByLabelText(/^Parcelamento$/i), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText(/Mês da 1ª fatura/i), { target: { value: '2031-01' } });
+    fireEvent.change(screen.getByLabelText(/Descrição \(opcional\)/i), {
+      target: { value: 'Farmácia Teste' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Salvar lançamento/i }));
+    expect(await screen.findByText(/Compra registrada no Cartão 1/i)).toBeTruthy();
+
+    // Go to Cartões -> open "Atualizar total bancário", mark "Farmácia Teste" as included, save, reopen and UNCHECK it!
+    fireEvent.click(screen.getAllByRole('button', { name: /Cartões/i })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /Atualizar total bancário/i }));
+    let modalConc = await screen.findByRole('dialog', { name: /Conferir e organizar fatura/i });
+    const chkFarmacia1 = within(modalConc).getByRole('checkbox', { name: /Farmácia Teste/i });
+    expect(chkFarmacia1.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(chkFarmacia1);
+    expect(chkFarmacia1.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(within(modalConc).getByRole('button', { name: /Salvar fatura organizada/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Conferir e organizar fatura/i })).toBeNull();
+    });
+
+    // Reopen -> Farmácia Teste MUST start checked; uncheck it and save -> MUST persist unchecked!
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar total bancário/i }));
+    modalConc = await screen.findByRole('dialog', { name: /Conferir e organizar fatura/i });
+    const chkFarmacia2 = within(modalConc).getByRole('checkbox', { name: /Farmácia Teste/i });
+    expect(chkFarmacia2.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(chkFarmacia2);
+    expect(chkFarmacia2.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(within(modalConc).getByRole('button', { name: /Salvar fatura organizada/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Conferir e organizar fatura/i })).toBeNull();
+    });
+
+    // Verify unchecked state persisted in storage & UI
+    const estadoAposDesmarcar = await carregarEstado(true);
+    const compraFarmacia = estadoAposDesmarcar?.cartoes
+      .find((c) => c.id === 'c1')
+      ?.compras.find((comp) => comp.descricao === 'Farmácia Teste');
+    expect(compraFarmacia?.parcelas[0].incluidaNaReferencia).toBe(false);
+
+    fireEvent.click(screen.getByRole('button', { name: /Atualizar total bancário/i }));
+    modalConc = await screen.findByRole('dialog', { name: /Conferir e organizar fatura/i });
+    expect(
+      within(modalConc).getByRole('checkbox', { name: /Farmácia Teste/i }).getAttribute('aria-checked'),
+    ).toBe('false');
+    fireEvent.click(within(modalConc).getByRole('button', { name: /^Cancelar$/i }));
+
+    // (B) Click "Já estava paga" -> marks invoice as Paga without changing checking balance (-600,00), then click "Reabrir fatura" -> restores original reference (1.050,00)!
+    fireEvent.click(screen.getByRole('button', { name: /Já estava paga/i }));
+    const modalJaPaga = await screen.findByRole('dialog', { name: /Fatura já paga/i });
+    fireEvent.click(
+      within(modalJaPaga).getByRole('button', { name: /Confirmar \(sem debitar saldo\)/i }),
+    );
+    expect(await screen.findByText(/Fatura marcada como já paga/i)).toBeTruthy();
+
+    // Click "Reabrir fatura" and confirm reference total is restored (not stuck at R$ 0,00)
+    fireEvent.click(await screen.findByRole('button', { name: /Reabrir fatura/i }));
+    expect(await screen.findByText(/Fatura reaberta para edição/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Atualizar total bancário/i })).toBeTruthy();
+    const estadoAposReabrir = await carregarEstado(true);
+    const fatJanC1 = estadoAposReabrir?.cartoes
+      .find((c) => c.id === 'c1')
+      ?.faturas.find((f) => f.mesVencimento === '2031-01');
+    expect(fatJanC1?.status).toBe('aberta');
+    expect(fatJanC1?.totalReferenciaCentavos).toBe(105000);
+
+    // Return to Hoje and verify real checking balance is STILL -600,00 (untouched!)
+    fireEvent.click(screen.getAllByRole('button', { name: /Início/i })[0]);
+    expect(await screen.findByText(/Saldo real em conta/i)).toBeTruthy();
+    expect(screen.getAllByText(/600,00/).length).toBeGreaterThan(0);
+
+    // (C) Navigate to Posso Comprar? and add a future Pix expense in a specific category to the basket, then register it WITHOUT debiting today's balance!
+    fireEvent.click(screen.getAllByRole('button', { name: /Posso Comprar\?/i })[0]);
+    expect(await screen.findByText(/Saldo real hoje/i)).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText(/Meio de pagamento/i), { target: { value: 'pix' } });
+    fireEvent.change(screen.getByLabelText(/^Categoria$/i), { target: { value: 'transporte' } });
+    fireEvent.change(screen.getByLabelText(/Em qual mês você pretende fazer este gasto/i), {
+      target: { value: '2031-02' },
+    });
+    fireEvent.change(screen.getByLabelText(/O que você pretende comprar/i), {
+      target: { value: 'Troca de óleo futura' },
+    });
+    fireEvent.change(screen.getByLabelText(/Valor total da compra/i), {
+      target: { value: '250,00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Somar à lista de gastos futuros/i }));
+    expect(await screen.findByText(/Prospecção acumulada \(1 gasto na lista\)/i)).toBeTruthy();
+    // Future-month item must NOT show "(pós-salário)" label
+    expect(screen.queryByText(/PIX \(pós-salário\)/i)).toBeNull();
+
+    // Register the basket item -> scheduled as 'previsto', preserves categoriaId 'transporte', does NOT touch today's balance (-600,00)!
+    fireEvent.click(screen.getByRole('button', { name: /Registrar compra/i }));
+    expect(await screen.findByText(/Gasto futuro agendado no calendário/i)).toBeTruthy();
+
+    const estadoAposFuturo = await carregarEstado(true);
+    const movFuturo = estadoAposFuturo?.movimentos.find(
+      (m) => m.descricao === 'Troca de óleo futura',
+    );
+    expect(movFuturo).toBeDefined();
+    expect(movFuturo?.estado).toBe('previsto');
+    expect(movFuturo?.categoriaId).toBe('transporte');
+    expect(movFuturo?.mesFinanciado).toBe('2031-02');
+    expect(movFuturo?.dataVencimento).toBe('2031-02-05');
+
+    // Return to Hoje and confirm real balance is STILL -600,00 (future expense did not debit today)
+    fireEvent.click(screen.getAllByRole('button', { name: /Início/i })[0]);
+    expect(await screen.findByText(/Saldo real em conta/i)).toBeTruthy();
+    expect(screen.getAllByText(/600,00/).length).toBeGreaterThan(0);
+
+    // Also verify deep-link "Ver 13 semanas" from Posso Comprar?
+    fireEvent.click(screen.getAllByRole('button', { name: /Posso Comprar\?/i })[0]);
+    fireEvent.click(await screen.findByRole('button', { name: /Ver 13 semanas/i }));
+    expect(await screen.findByText(/Previsão móvel de 13 semanas/i)).toBeTruthy();
+  });
+
+  it('permite selecionar "Próximo mês" na FullSetupInterviewPage com texto adaptado por modoValor e grava mês atual pago sem debitar saldo (S9)', async () => {
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: /Fazer entrevista completa/i }));
+    expect(
+      await screen.findByText(/Vamos montar seu painel passo a passo/i),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Começar entrevista/i }));
+
+    // Step 2: Balance R$ 1.500,00
+    fireEvent.change(await screen.findByLabelText(/Qual o saldo disponível hoje nesta conta/i), {
+      target: { value: '1.500,00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 3: Income R$ 4.000,00, Dia 5
+    fireEvent.change(await screen.findByLabelText(/Quanto cai líquido na conta por mês/i), {
+      target: { value: '4.000,00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^Dia 5$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 4: Quick monthly expenses R$ 1.200,00
+    fireEvent.click(await screen.findByRole('button', { name: /Só valor total/i }));
+    fireEvent.change(screen.getByLabelText(/Estimativa total mensal fora dos cartões/i), {
+      target: { value: '1.200,00' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Step 5: Credit card -> select "Não sei agora" + "Próximo mês" -> verify adapted copy (no "valor aberto acima")
+    fireEvent.click(await screen.findByRole('radio', { name: /Sim, uso cartão de crédito/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^Não sei agora$/i }));
+    fireEvent.click(screen.getByRole('radio', { name: /Próximo mês/i }));
+    expect(screen.getByText(/você poderá informar o valor da fatura de/i)).toBeTruthy();
+    expect(screen.queryByText(/valor aberto acima/i)).toBeNull();
+
+    // Switch to "Sei a fatura atual", enter R$ 850,00 -> copy now mentions "valor aberto acima"
+    fireEvent.click(screen.getByRole('button', { name: /Sei a fatura atual/i }));
+    fireEvent.change(screen.getByLabelText(/Valor atual que aparece no app do cartão/i), {
+      target: { value: '850,00' },
+    });
+    expect(screen.getByText(/o valor aberto acima entrará em/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /^Dia 10$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+
+    // Steps 6..9 -> advance to summary and finish
+    for (let i = 0; i < 4; i++) {
+      await screen.findByRole('button', { name: /Continuar/i });
+      fireEvent.click(screen.getByRole('button', { name: /Continuar/i }));
+    }
+    expect(await screen.findByText(/Tudo pronto! Montamos o seu painel\./i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Abrir meu painel agora/i }));
+
+    // Dashboard preserves R$ 1.500,00 balance and persisted card has current month paid (ref null) + next month R$ 850,00
+    expect(await screen.findByText(/O que fazer agora/i)).toBeTruthy();
+    expect(screen.getByText(/Saldo real em conta/i)).toBeTruthy();
+    expect(screen.getAllByText(/1\.500,00/).length).toBeGreaterThan(0);
+
+    await waitFor(async () => {
+      const estadoSalvo = await carregarEstado(false);
+      expect(estadoSalvo?.cartoes).toHaveLength(1);
+      const faturasCard = estadoSalvo!.cartoes[0].faturas;
+      expect(faturasCard).toHaveLength(2);
+      expect(faturasCard.some((f) => f.status === 'paga' && f.totalReferenciaCentavos === null)).toBe(
+        true,
+      );
+      expect(
+        faturasCard.some((f) => f.status === 'aberta' && f.totalReferenciaCentavos === 85000),
+      ).toBe(true);
+    });
   });
 });

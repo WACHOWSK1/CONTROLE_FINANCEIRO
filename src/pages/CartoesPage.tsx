@@ -31,8 +31,10 @@ import {
   excluirParcelamentoObservado,
   excluirRecorrenciaCartao,
   fecharFaturaCartao,
+  marcarFaturaJaPagaSemDebitarSaldo,
   pagarFaturaCartao,
   pausarRecorrenciaAPartirDe,
+  reabrirFaturaCartao,
   registrarCompraCartao,
   vincularValorRealRecorrenciaMes,
 } from '../domain/actions';
@@ -139,6 +141,7 @@ export const CartoesPage: React.FC = () => {
   const [modalFechar, setModalFechar] = useState(false);
   const [totalFechadoStr, setTotalFechadoStr] = useState('');
   const [totalFechadoCentavos, setTotalFechadoCentavos] = useState<Centavos | null>(null);
+  const [modalJaPaga, setModalJaPaga] = useState(false);
 
   const [modalPagar, setModalPagar] = useState(false);
   const [valorPagarStr, setValorPagarStr] = useState('');
@@ -727,6 +730,36 @@ export const CartoesPage: React.FC = () => {
                 className="btn-base btn-sm btn-secondary"
               >
                 Fechar fatura
+              </button>
+            )}
+            {resumoFatura.modoCalculo === 'fechada' && (
+              <button
+                type="button"
+                onClick={() =>
+                  void atualizarEstado(
+                    (atual) => reabrirFaturaCartao(atual, cartaoAtivo.id, competenciaSelecionada),
+                    {
+                      permitirDesfazer: true,
+                      toast: {
+                        tipo: 'info',
+                        titulo: 'Fatura reaberta para edição',
+                        descricao: `Você já pode atualizar o valor ou conferir itens em ${formatarCompetenciaBR(competenciaSelecionada, true)}.`,
+                      },
+                    },
+                  )
+                }
+                className="btn-base btn-sm btn-secondary"
+              >
+                Reabrir fatura
+              </button>
+            )}
+            {resumoFatura.status !== 'paga' && resumoFatura.totalPagoCentavos === 0 && (
+              <button
+                type="button"
+                onClick={() => setModalJaPaga(true)}
+                className="btn-base btn-sm btn-ghost"
+              >
+                Já estava paga
               </button>
             )}
             {resumoFatura.saldoPendenteCentavos > 0 && (
@@ -1718,10 +1751,10 @@ export const CartoesPage: React.FC = () => {
                   )
                   .map((p) => ({ parcelamentoId: p.entidadeId, numeroParcela: p.numeroParcela! }));
 
-                const comprasDesmarcadasIds = parcelasALancar
+                const comprasDesmarcadasIds = [...parcelasALancar, ...comprasAVistaEEstornos]
                   .filter(
                     (p) =>
-                      p.origem === 'compra_nova' &&
+                      (p.origem === 'compra_nova' || p.origem === 'estorno') &&
                       !idsComprasIncluidas.includes(p.entidadeId) &&
                       p.cobertura === 'incluida',
                   )
@@ -2510,6 +2543,59 @@ export const CartoesPage: React.FC = () => {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Modal: Mark Invoice Already Paid Outside App (No Bank Debit) */}
+      <Modal
+        open={modalJaPaga}
+        onClose={() => setModalJaPaga(false)}
+        title={`Fatura já paga — ${cartaoAtivo.nome}`}
+        subtitle={`Use se a fatura de ${formatarCompetenciaBR(competenciaSelecionada, true)} já estava paga antes de você informar seu saldo atual.`}
+        maxWidth="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm leading-relaxed" style={{ color: 'var(--color-text-secondary)' }}>
+            Esta opção marca a fatura de{' '}
+            <strong>{formatarCompetenciaBR(competenciaSelecionada, true)}</strong> como quitada{' '}
+            <strong>sem descontar nada do saldo das suas contas</strong>. Se precisar, você pode
+            desfazer logo em seguida.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setModalJaPaga(false)}
+              className="btn-base btn-secondary"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                await atualizarEstado(
+                  (atual) =>
+                    marcarFaturaJaPagaSemDebitarSaldo(
+                      atual,
+                      cartaoAtivo.id,
+                      competenciaSelecionada,
+                      atual.dataReferenciaHoje,
+                    ),
+                  {
+                    permitirDesfazer: true,
+                    toast: {
+                      tipo: 'sucesso',
+                      titulo: 'Fatura marcada como já paga',
+                      descricao: `A fatura de ${formatarCompetenciaBR(competenciaSelecionada, true)} foi encerrada sem alterar o saldo bancário.`,
+                    },
+                  },
+                );
+                setModalJaPaga(false);
+              }}
+              className="btn-base btn-primary"
+            >
+              Confirmar (sem debitar saldo)
+            </button>
+          </div>
+        </div>
       </Modal>
 
       {/* Modal: Pay Invoice (Full or Partial, Idempotent!) */}

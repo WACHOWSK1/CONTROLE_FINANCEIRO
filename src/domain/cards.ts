@@ -448,13 +448,15 @@ export function calcularFaturaMes(
     totalMinimoCentavos = fatura.totalFechadoCentavos;
     totalPrudenteCentavos = fatura.totalFechadoCentavos;
 
-    // Divergence against known detailed items or prior reference
-    const baseEsperada =
-      fatura.totalReferenciaCentavos !== null
-        ? fatura.totalReferenciaCentavos + ausentesConfirmadosLiquidos
-        : pisoConhecidoMin;
-    if (baseEsperada !== 0 && baseEsperada !== fatura.totalFechadoCentavos) {
-      divergenciaFechamentoCentavos = fatura.totalFechadoCentavos - baseEsperada;
+    // Divergence against known detailed items or prior reference (skip when already reconciled or paid)
+    if (!fatura.divergenciaConciliada && fatura.status !== 'paga') {
+      const baseEsperada =
+        fatura.totalReferenciaCentavos !== null
+          ? fatura.totalReferenciaCentavos + ausentesConfirmadosLiquidos
+          : pisoConhecidoMin;
+      if (baseEsperada !== 0 && baseEsperada !== fatura.totalFechadoCentavos) {
+        divergenciaFechamentoCentavos = fatura.totalFechadoCentavos - baseEsperada;
+      }
     }
   } else if (temReferencia && fatura && fatura.totalReferenciaCentavos !== null) {
     modoCalculo = 'referencia';
@@ -464,17 +466,30 @@ export function calcularFaturaMes(
     totalMinimoCentavos = Math.max(minBruto, pisoConhecidoMin);
     totalPrudenteCentavos = Math.max(prudBruto, pisoConhecidoPrudente);
   } else if (cartao.mediaMensalCentavos !== null) {
-    modoCalculo = 'media';
-    const media = cartao.mediaMensalCentavos;
-    if (cartao.mediaCobreApenasDemaisGastos) {
-      totalMinimoCentavos = media + positivosConhecidosMin - totalEstornosAbs;
-      totalPrudenteCentavos = media + positivosConhecidosPrudente - totalEstornosAbs;
-      espacoRestanteMediaCentavos = media;
+    const antesDoInicioCartao =
+      Boolean(
+        cartao.primeiroMesVencimentoRecorrencias &&
+          compararCompetencias(mesVencimento, cartao.primeiroMesVencimentoRecorrencias) < 0,
+      ) &&
+      fatura === null &&
+      itens.length === 0;
+    if (antesDoInicioCartao) {
+      modoCalculo = 'referencia';
+      totalMinimoCentavos = 0;
+      totalPrudenteCentavos = 0;
     } else {
-      const mediaLiquida = media - estornosForaReferencia;
-      totalMinimoCentavos = Math.max(mediaLiquida, pisoConhecidoMin);
-      totalPrudenteCentavos = Math.max(mediaLiquida, pisoConhecidoPrudente);
-      espacoRestanteMediaCentavos = Math.max(0, media - positivosConhecidosPrudente);
+      modoCalculo = 'media';
+      const media = cartao.mediaMensalCentavos;
+      if (cartao.mediaCobreApenasDemaisGastos) {
+        totalMinimoCentavos = media + positivosConhecidosMin - totalEstornosAbs;
+        totalPrudenteCentavos = media + positivosConhecidosPrudente - totalEstornosAbs;
+        espacoRestanteMediaCentavos = media;
+      } else {
+        const mediaLiquida = media - estornosForaReferencia;
+        totalMinimoCentavos = Math.max(mediaLiquida, pisoConhecidoMin);
+        totalPrudenteCentavos = Math.max(mediaLiquida, pisoConhecidoPrudente);
+        espacoRestanteMediaCentavos = Math.max(0, media - positivosConhecidosPrudente);
+      }
     }
   } else {
     modoCalculo = 'incompleta';

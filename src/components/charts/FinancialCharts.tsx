@@ -50,15 +50,20 @@ export const CashflowEvolutionChart: React.FC<{
 
   const fmt = (v: Centavos) => formatBRL(v, { privacidade });
   const periodo = `${formatarCompetenciaBR(meses[0].competencia, true)} a ${formatarCompetenciaBR(meses[meses.length - 1].competencia, true)}`;
+  const saidasTotaisMes = (m: ResumoPrevisaoMensal): Centavos =>
+    m.despesasForaCartoesPrevistasCentavos +
+    m.faturasCartoesPrevistasCentavos +
+    m.provisoesMesCentavos +
+    m.extraAmortizacaoCentavos;
+  const temProvisoes = meses.some((m) => m.provisoesMesCentavos > 0);
+  const temExtraAmort = meses.some((m) => m.extraAmortizacaoCentavos > 0);
 
   const maxBar = Math.max(
     10000,
     ...meses.map((m) =>
       Math.max(
         m.receitasPrevistasCentavos,
-        m.despesasForaCartoesPrevistasCentavos +
-          m.faturasCartoesPrevistasCentavos +
-          m.provisoesMesCentavos,
+        saidasTotaisMes(m),
         Math.abs(m.caixaAcumuladoCentavos),
       ),
     ),
@@ -102,7 +107,7 @@ export const CashflowEvolutionChart: React.FC<{
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="w-3 h-3 rounded-sm" style={{ backgroundColor: 'var(--color-chart-navy)' }} />
-              Saídas totais (fora + cartões)
+              Saídas totais
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span
@@ -131,10 +136,7 @@ export const CashflowEvolutionChart: React.FC<{
               {meses.map((m, i) => {
                 const cx = padL + i * colW + colW / 2;
                 const barW = Math.min(24, colW * 0.28);
-                const despesasTotais =
-                  m.despesasForaCartoesPrevistasCentavos +
-                  m.faturasCartoesPrevistasCentavos +
-                  m.provisoesMesCentavos;
+                const despesasTotais = saidasTotaisMes(m);
                 const yRec = yOf(m.receitasPrevistasCentavos);
                 const yDesp = yOf(despesasTotais);
                 const isSelected = ativoIdx === i;
@@ -238,11 +240,7 @@ export const CashflowEvolutionChart: React.FC<{
               <div className="flex flex-wrap gap-3 tabular-nums">
                 <span>Receitas: {fmt(ativo.receitasPrevistasCentavos)}</span>
                 <span>
-                  Saídas:{' '}
-                  {fmt(
-                    ativo.despesasForaCartoesPrevistasCentavos +
-                      ativo.faturasCartoesPrevistasCentavos,
-                  )}
+                  Saídas: {fmt(saidasTotaisMes(ativo))}
                 </span>
                 <span
                   style={{
@@ -278,6 +276,12 @@ export const CashflowEvolutionChart: React.FC<{
                 <th className="py-2 px-2 text-right">Receitas</th>
                 <th className="py-2 px-2 text-right">Fora cartões</th>
                 <th className="py-2 px-2 text-right">Faturas</th>
+                {temProvisoes && (
+                  <th className="py-2 px-2 text-right">Provisões</th>
+                )}
+                {temExtraAmort && (
+                  <th className="py-2 px-2 text-right">Amort. extra</th>
+                )}
                 <th className="py-2 px-2 text-right">Resultado</th>
                 <th className="py-2 pl-2 text-right">Acumulado</th>
               </tr>
@@ -304,6 +308,16 @@ export const CashflowEvolutionChart: React.FC<{
                   <td className="py-2.5 px-2 text-right tabular-nums">
                     {fmt(m.faturasCartoesPrevistasCentavos)}
                   </td>
+                  {temProvisoes && (
+                    <td className="py-2.5 px-2 text-right tabular-nums">
+                      {fmt(m.provisoesMesCentavos)}
+                    </td>
+                  )}
+                  {temExtraAmort && (
+                    <td className="py-2.5 px-2 text-right tabular-nums">
+                      {fmt(m.extraAmortizacaoCentavos)}
+                    </td>
+                  )}
                   <td
                     className="py-2.5 px-2 text-right tabular-nums font-semibold"
                     style={{
@@ -699,8 +713,19 @@ export const CashWaterfallChart: React.FC<{
             label: 'Provisões',
             delta: -mes.provisoesMesCentavos,
             inicio: mes.resultadoAntesProvisoesCentavos,
-            fim: mes.resultadoMesCentavos,
+            fim: mes.resultadoAntesProvisoesCentavos - mes.provisoesMesCentavos,
             cor: 'var(--color-info)',
+          },
+        ]
+      : []),
+    ...(mes.extraAmortizacaoCentavos > 0
+      ? [
+          {
+            label: 'Amort. extra',
+            delta: -mes.extraAmortizacaoCentavos,
+            inicio: mes.resultadoAntesProvisoesCentavos - mes.provisoesMesCentavos,
+            fim: mes.resultadoMesCentavos,
+            cor: 'var(--color-danger)',
           },
         ]
       : []),
